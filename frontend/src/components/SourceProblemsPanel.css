@@ -1,0 +1,61 @@
+/* Source problems panel.
+   Afwerking slice 1: grouped by reason, the explanation once per group, one compact row per file.
+   Tokens only: no literal colours, no !important, only the system breakpoints
+   (enforced by designSystemBudget.test.ts). */
+
+.source-problems {
+  min-width: 0; margin-bottom: var(--ds-space-4); border: 1px solid var(--ds-line); border-left: 3px solid var(--ds-danger);
+  border-radius: var(--ds-radius); background: transparent; overflow: hidden;
+}
+.source-problems__head { padding: var(--ds-space-3) var(--ds-space-4); border-bottom: 1px solid var(--ds-line-soft); }
+.source-problems__count {
+  min-width: 28px; padding: 2px 9px; border-radius: var(--ds-radius-sm); background: var(--ds-danger-soft); color: var(--ds-danger);
+  font: 600 var(--ds-text-xs) var(--ds-font-mono); text-align: center; white-space: nowrap;
+}
+
+.source-problems__group { min-width: 0; padding: var(--ds-space-3) var(--ds-space-4); display: grid; gap: var(--ds-space-2); border-bottom: 1px solid var(--ds-line-soft); }
+.source-problems__group:last-child { border-bottom: 0; }
+.source-problems__group-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--ds-space-1) var(--ds-space-3); }
+.source-problems .source-problems__group-head h4 { margin: 0; color: var(--ds-text); font: var(--ds-weight-strong) var(--ds-text-base) / var(--ds-leading-tight) var(--ds-font); }
+.source-problems__group--source-damaged .source-problems__group-head h4 { color: var(--ds-danger); }
+.source-problems__group--source-irregular .source-problems__group-head h4 { color: var(--ds-warning); }
+.source-problems__group-head > span { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+
+.source-problems__explanation { display: grid; gap: var(--ds-space-1); min-width: 0; }
+.source-problems__explanation p, .source-problems__action { max-width: var(--ds-measure); margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+.source-problems__action strong { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
+
+.source-problems ul { margin: 0; padding: 0; list-style: none; }
+.source-problems li { min-width: 0; padding: var(--ds-space-2) 0; display: grid; gap: 2px; border-top: 1px solid var(--ds-line-soft); }
+/* One line on a wide screen: title, source, the path that gives way first, then the copy buttons. */
+.source-problems__row {
+  display: grid; grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr) auto; align-items: center;
+  gap: var(--ds-space-2) var(--ds-space-3); min-width: 0;
+}
+.source-problems .source-problems__name { min-width: 0; overflow: hidden; color: var(--ds-text); font-size: var(--ds-text-sm); white-space: nowrap; text-overflow: ellipsis; }
+.source-problems__path {
+  min-width: 0; overflow: hidden; color: var(--ds-text-subtle);
+  font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font-mono); white-space: nowrap; text-overflow: ellipsis;
+}
+.source-problems__actions { display: flex; align-items: center; gap: var(--ds-space-1); }
+.source-problems__btn {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); background: transparent; color: var(--ds-text-muted); cursor: pointer;
+}
+.source-problems__btn:hover { border-color: var(--ds-accent); background: var(--ds-raised); color: var(--ds-text); }
+.source-problems__btn:focus-visible { outline: none; box-shadow: var(--ds-focus); }
+.source-problems li small { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
+.source-problems li details summary { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); cursor: pointer; }
+.source-problems li details p { margin: var(--ds-space-1) 0 0; color: var(--ds-text-muted); font: var(--ds-weight-regular) var(--ds-text-sm) / var(--ds-leading-body) var(--ds-font-mono); overflow-wrap: anywhere; }
+.source-problems__explanation details summary { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: 600; cursor: pointer; }
+.source-problems__unknown { margin: 0 0 var(--ds-space-3); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+
+@media (max-width: 780px) {
+  /* Title and buttons on the first line; source and path below, the path still on one line with an ellipsis. */
+  .source-problems__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .source-problems__row > .ds-tag { grid-row: 2; grid-column: 1; justify-self: start; }
+  .source-problems__path { grid-row: 3; grid-column: 1 / -1; }
+  .source-problems__actions { grid-row: 1; grid-column: 2; }
+  .source-problems__btn { width: var(--ds-tap-target); height: var(--ds-tap-target); }
+  .source-problems li details summary, .source-problems__explanation details summary { min-height: var(--ds-tap-target); display: flex; align-items: center; }
+}

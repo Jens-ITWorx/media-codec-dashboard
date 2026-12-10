@@ -1,0 +1,30 @@
+diff --git a/src/xpsnr.rs b/src/xpsnr.rs
+index ff82ba8..6d3a8ca 100644
+--- a/src/xpsnr.rs
++++ b/src/xpsnr.rs
+@@ -94,7 +94,9 @@ impl XpsnrOut {
+ fn score_from_line(line: &str) -> Option<f32> {
+     const MIN_PREFIX: &str = "minimum: ";
+ 
+-    if !line.contains("XPSNR") {
++    // FFmpeg may interleave a muxer warning between the channel scores and
++    // the minimum. Its continuation still identifies the xpsnr filter.
++    if !line.contains("XPSNR") && !line.trim_start().starts_with("[Parsed_xpsnr_") {
+         return None;
+     }
+ 
+@@ -116,6 +118,14 @@ fn score_from_line(line: &str) -> Option<f32> {
+ mod test {
+     use super::*;
+ 
++    #[test]
++    fn parse_interleaved_summary_minimum() {
++        assert_eq!(score_from_line("[Parsed_xpsnr_2 @ 0x123] XPSNR y: 42.6680 u: 49.2896 v: 50.6953Application provided invalid, non monotonically increasing dts"), None);
++        assert_eq!(score_from_line("[Parsed_xpsnr_2 @ 0x123]   (minimum: 42.6680)"), Some(42.6680));
++        assert_eq!(score_from_line("[other_filter @ 0x123] (minimum: 99.0)"), None);
++        assert_eq!(score_from_line("[Parsed_xpsnr_2 @ 0x123] (minimum: unknown)"), None);
++    }
++
+     #[test]
+     fn parse_rgb_line() {
+         let score = score_from_line(

@@ -1,0 +1,232 @@
+/* Kwaliteit (Regiekamer spec 6.3). Tokens only: no literal colours, no !important,
+   only the three system breakpoints (designSystemBudget.test.ts). The blocks that
+   keep their own component (playback, AV1 verification, evidence facets, pilot,
+   exact status, follow-ups, audit status, poster cards and the evidence panels
+   inside the dossier) keep their legacy classes for now.
+   Selectors carry two classes where a legacy `.dashboard button|input|select|small|dt`
+   rule (one class and one element, loaded later) would otherwise win. The dossier
+   and the file picker also render in the drawer, outside `.kw` and `.dashboard`:
+   their selectors start at `.kw-dossier` or `.kw-pick`. */
+
+/* One column that never grows past the page: a legacy block with a wide min-content (the exact-status drawer) stretched
+   it to 562 px on a phone. */
+.kw { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-4); min-width: 0; color: var(--ds-text); font-family: var(--ds-font); }
+.kw--loading { gap: var(--ds-space-5); }
+.kw .ds-button, .kw-dossier .ds-button, .kw-pick .ds-button, .kw-side__error .ds-button { font-size: var(--ds-text-sm); }
+.kw .ds-rows__select { font-size: inherit; }
+.kw .ds-rows .ds-tag { height: auto; min-height: 22px; padding-block: 2px; white-space: normal; overflow-wrap: normal; line-height: var(--ds-leading-tight); }
+.kw .ds-empty { padding: var(--ds-space-4) 0; }
+
+.kw-error {
+  display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0;
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-danger); border-radius: var(--ds-radius-sm);
+  overflow-wrap: anywhere;
+}
+.kw-error strong { color: var(--ds-danger); font-weight: var(--ds-weight-strong); }
+.kw-error p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.kw-command {
+  display: block; min-width: 0; padding: var(--ds-space-3);
+  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  color: var(--ds-text-muted); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-body) var(--ds-font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* Filter row (Afwerking slice 3): segments, decision tabs, search, sorting and Meer filters on one row with one
+   control height, bottoms aligned under the field labels; the active filters below it. */
+.kw-filters { display: grid; gap: var(--ds-space-3); min-width: 0; padding-bottom: var(--ds-space-3); border-bottom: 1px solid var(--ds-line); }
+.kw-filters__row { display: flex; flex-wrap: wrap; align-items: end; gap: var(--ds-space-2) var(--ds-space-4); min-width: 0; }
+/* The Filters button exists on a phone only (rule after `.kw .kw-chip`); wider, the wrappers give their controls to
+   the row unchanged. */
+.kw-filters__views, .kw-filters__more { display: contents; }
+.kw-filters__count {
+  min-width: var(--ds-space-4); padding: 0 var(--ds-space-1); border-radius: var(--ds-radius-sm);
+  background: var(--ds-accent); color: var(--ds-on-accent); font-size: var(--ds-text-xs); font-variant-numeric: tabular-nums; text-align: center;
+}
+.kw-seg { display: inline-flex; flex: none; max-width: 100%; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); overflow-x: auto; }
+.kw .kw-seg button {
+  min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
+  border: 0; border-radius: 0; background: none; color: var(--ds-text-subtle);
+  font: 600 var(--ds-text-sm) / 1 var(--ds-font); white-space: nowrap; cursor: pointer;
+}
+/* The segment draws a 1px border around its buttons: the whole segment is as tall as a chip or a field. */
+.kw .kw-filters .kw-seg button { min-height: calc(var(--ds-control-height) - 2px); }
+.kw .kw-seg button + button { border-left: 1px solid var(--ds-line); }
+.kw .kw-seg button:hover { color: var(--ds-text); }
+.kw .kw-seg button:focus-visible, .kw .kw-chip:focus-visible { outline: none; box-shadow: var(--ds-focus); }
+/* The chosen segment is raised and underlined, so it does not depend on colour alone. */
+.kw .kw-seg button[aria-pressed="true"], .kw .kw-seg button[aria-current="page"] {
+  background: var(--ds-raised); color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent);
+}
+.kw-chips { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); min-width: 0; }
+.kw .kw-chip {
+  display: inline-flex; align-items: center; gap: var(--ds-space-1);
+  min-height: var(--ds-control-height); padding: var(--ds-space-1) var(--ds-space-3);
+  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  background: none; color: var(--ds-text-muted);
+  font: var(--ds-weight-regular) var(--ds-text-sm) / var(--ds-leading-tight) var(--ds-font);
+  font-variant-numeric: tabular-nums; text-align: left; cursor: pointer;
+}
+.kw .kw-chip:hover { border-color: var(--ds-accent); color: var(--ds-text); }
+.kw .kw-chip[aria-pressed="true"], .kw .kw-chip[aria-expanded="true"] { border-color: var(--ds-accent); background: var(--ds-accent-soft); color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
+/* After the chosen states: a focused chosen segment or chip shows the ring, not only its underline. */
+.kw .kw-seg button[aria-pressed="true"]:focus-visible, .kw .kw-seg button[aria-current="page"]:focus-visible, .kw .kw-chip[aria-pressed="true"]:focus-visible, .kw .kw-chip[aria-expanded="true"]:focus-visible { box-shadow: var(--ds-focus); }
+.kw .kw-chip--reset { border-color: transparent; color: var(--ds-accent); }
+.kw .kw-filters__toggle { display: none; }
+
+.kw-field { display: grid; gap: var(--ds-space-1); min-width: 0; }
+.kw-field > span, .kw-more__body > label > span { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
+.kw-field--search { flex: 1 1 240px; }
+.kw .kw-field :is(input, select), .kw .kw-more__body select, .kw-pick .kw-field select {
+  width: 100%; min-width: 0; min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
+  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  background: var(--ds-canvas); color: var(--ds-text);
+  font: var(--ds-weight-regular) var(--ds-text-sm) / 1 var(--ds-font);
+}
+.kw .kw-field :is(input, select):focus-visible, .kw .kw-more__body select:focus-visible, .kw-pick .kw-field select:focus-visible { outline: none; box-shadow: var(--ds-focus); }
+.kw-more { min-width: 0; }
+.kw-more[open] { flex: 1 0 100%; }
+.kw-more > summary, .kw-disc > summary {
+  display: inline-flex; align-items: center; gap: var(--ds-space-2); min-height: var(--ds-control-height);
+  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: 600; cursor: pointer;
+}
+.kw-more > summary:focus-visible, .kw-disc > summary:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
+.kw-more__body { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ds-space-3); padding-top: var(--ds-space-2); }
+.kw-more__body > label { display: grid; gap: var(--ds-space-1); min-width: 0; }
+.kw-more__why { grid-column: 1 / -1; margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+
+.kw-active {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ds-space-2) var(--ds-space-4); min-width: 0;
+  padding: var(--ds-space-2) var(--ds-space-3); border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+}
+.kw-active p { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.kw-active p > span, .kw .kw-active small { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+
+/* List on the left, dossier on the right (1 : 1.15); below 1181 px the list only. */
+.kw-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; gap: var(--ds-space-6); min-width: 0; }
+.kw-cols--single { grid-template-columns: minmax(0, 1fr); }
+.kw-list { display: grid; gap: var(--ds-space-3); min-width: 0; }
+.kw-list__count { font-variant-numeric: tabular-nums; }
+/* What would be the same in every row, said once above the rows (Afwerking slice 3). */
+.kw-list__legend { display: grid; gap: var(--ds-space-1); max-width: var(--ds-measure); margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.kw-list__legend p { margin: 0; }
+.kw-list__legend-value { color: var(--ds-text); }
+.kw-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kw-list__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ds-space-2) var(--ds-space-4); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.kw-pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2) var(--ds-space-3); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+
+.kw-group { display: grid; gap: 2px; min-width: 0; }
+.kw-group__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ds-space-1) var(--ds-space-3); }
+.kw .kw-group h3 { margin: 0; color: var(--ds-text); font-size: var(--ds-text-base); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.kw-group__head > span { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-regular); font-variant-numeric: tabular-nums; }
+.kw-group p { max-width: var(--ds-measure); margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-regular); line-height: var(--ds-leading-body); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+
+.kw-cell { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.kw-cell--end { justify-items: end; }
+.kw .kw-cell--end .ds-tag { white-space: nowrap; }
+.kw-dossier-note { margin: 0 0 var(--ds-space-3); padding: var(--ds-space-2) var(--ds-space-3); border-left: 2px solid var(--ds-line); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+.kw-cell__name { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
+.kw-cell__text { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+
+.kw-posters { display: grid; gap: var(--ds-space-5); min-width: 0; }
+.kw-posters__group { display: grid; gap: var(--ds-space-3); min-width: 0; }
+/* The chosen title in the poster view, marked like the chosen row: edge and underline, not colour alone. */
+.kw .quality-collection-card footer button[aria-pressed="true"] { border-color: var(--ds-accent); color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
+.kw .quality-collection-card footer button[aria-pressed="true"]:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 2px; }
+
+.kw-side { display: grid; gap: var(--ds-space-3); min-width: 0; }
+.kw-side__status { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+/* A failed load of the chosen dossier, in the column or in the drawer (outside `.kw`). */
+.kw-side__error {
+  display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0; padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-danger); border-radius: var(--ds-radius-sm); font-family: var(--ds-font); overflow-wrap: anywhere;
+}
+.kw-side__error p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+.kw-pick { display: grid; gap: var(--ds-space-2); min-width: 0; padding-bottom: var(--ds-space-3); border-bottom: 1px solid var(--ds-line); font-family: var(--ds-font); }
+
+/* Dossier: what it is, the verdict, the action, the path of the file, then the evidence. */
+.kw-dossier { display: grid; gap: var(--ds-space-4); min-width: 0; color: var(--ds-text); font-family: var(--ds-font); }
+.kw-dossier__head { display: flex; align-items: flex-start; gap: var(--ds-space-4); min-width: 0; }
+.kw-dossier__identity { display: grid; gap: var(--ds-space-1); min-width: 0; }
+.kw-dossier__kind { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: 600; }
+.kw-dossier .kw-dossier__identity h2 { margin: 0; font-size: var(--ds-text-lg); font-weight: 600; line-height: var(--ds-leading-tight); overflow-wrap: anywhere; }
+.kw-dossier__facts { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-base); }
+.kw-dossier__file { margin: 0; color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font-mono); overflow-wrap: anywhere; }
+
+.kw-verdict {
+  display: grid; gap: var(--ds-space-1); min-width: 0; padding: var(--ds-space-3) var(--ds-space-4);
+  border-left: 3px solid var(--ds-line); background: var(--ds-raised);
+}
+.kw-verdict p { margin: 0; line-height: var(--ds-leading-body); overflow-wrap: anywhere; }
+.kw-verdict .kw-verdict__label { display: flex; align-items: center; gap: var(--ds-space-2); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: 600; }
+.kw-dossier .kw-verdict strong { font-weight: var(--ds-weight-strong); }
+.kw-verdict .kw-verdict__next { color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+/* Safeguards as short tags (kort dossier); a long tag wraps instead of widening the drawer on a phone. */
+.kw-verdict__safeguards { display: flex; flex-wrap: wrap; gap: var(--ds-space-1); margin: var(--ds-space-1) 0 0; padding: 0; list-style: none; }
+.kw-verdict__safeguards li { min-width: 0; }
+.kw-verdict__safeguards .ds-tag { height: auto; min-height: 22px; padding-block: 2px; line-height: var(--ds-leading-tight); white-space: normal; }
+.kw-verdict__more > summary {
+  display: inline-flex; align-items: center; min-height: var(--ds-space-5); color: var(--ds-text-subtle);
+  font-size: var(--ds-text-xs); font-weight: 600; cursor: pointer;
+}
+.kw-verdict__more > summary:hover { color: var(--ds-text); }
+.kw-verdict__more > div { display: grid; gap: var(--ds-space-2); max-width: var(--ds-measure); padding-top: var(--ds-space-1); color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.kw-verdict--danger { border-left-color: var(--ds-danger); }
+.kw-verdict--danger .kw-verdict__label { color: var(--ds-danger); }
+.kw-verdict--warning { border-left-color: var(--ds-warning); }
+.kw-verdict--warning .kw-verdict__label { color: var(--ds-warning); }
+.kw-verdict--ok { border-left-color: var(--ds-ok); }
+.kw-verdict--ok .kw-verdict__label { color: var(--ds-ok); }
+
+.kw-dossier__actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--ds-space-3); min-width: 0; }
+/* The guarded action keeps its own markup; only its box follows the dossier. */
+.kw-dossier .source-upgrade-action { flex: 1 1 100%; min-width: 0; margin: 0; border-radius: var(--ds-radius-sm); }
+
+.kw-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ds-space-3) var(--ds-space-5); min-width: 0; margin: 0; }
+.kw-facts > div { display: grid; align-content: start; gap: 2px; min-width: 0; }
+.kw-dossier .kw-facts dt { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.kw-dossier .kw-facts dd { margin: 0; color: var(--ds-text); font-size: var(--ds-text-base); overflow-wrap: anywhere; }
+.kw-dossier .kw-facts small { display: block; color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
+
+.kw-disc { min-width: 0; border-top: 1px solid var(--ds-line); }
+.kw-disc > p { max-width: var(--ds-measure); margin: 0 0 var(--ds-space-3); color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+.kw-disc__body { display: grid; gap: var(--ds-space-4); min-width: 0; padding: var(--ds-space-2) 0 var(--ds-space-4); color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.kw-disc__body p { margin: 0; }
+.kw-disc > .kw-chips { padding-bottom: var(--ds-space-3); }
+
+@media (min-width: 1181px) {
+  /* The dossier stays beside the row that was chosen, however far down the list that row is. */
+  .kw-side {
+    position: sticky; top: calc(var(--mf-topbar-height) + var(--ds-space-3));
+    max-height: calc(100vh - var(--mf-topbar-height) - var(--ds-space-5));
+    padding-right: var(--ds-space-2); overflow-y: auto; overscroll-behavior: contain;
+  }
+}
+
+@media (max-width: 1180px) {
+  .kw-more__body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 780px) {
+  /* The decision tabs stay in view and scroll inside their own container; the Filters button and the search share
+     the next line; the rest opens under the button (as in Bibliotheek). The page never scrolls sideways. */
+  .kw .kw-filters__toggle { display: inline-flex; }
+  .kw-filters:not(.kw-filters--open) .kw-filters__more,
+  .kw-filters:not(.kw-filters--open) .kw-chips--active { display: none; }
+  .kw-filters__row > .kw-chips { flex: 1 1 100%; flex-wrap: nowrap; padding-bottom: var(--ds-space-1); overflow-x: auto; }
+  .kw-filters__row .kw-chip { white-space: nowrap; }
+  .kw-filters__views { display: flex; flex: 1 1 100%; flex-wrap: nowrap; gap: var(--ds-space-2); padding-bottom: var(--ds-space-1); overflow-x: auto; }
+  .kw .kw-seg button, .kw .kw-chip, .kw .ds-button, .kw-dossier .ds-button, .kw-pick .ds-button, .kw-side__error .ds-button, .kw .ds-rows__select,
+  .kw-more > summary, .kw-disc > summary, .kw-verdict__more > summary { min-height: var(--ds-tap-target); }
+  .kw .kw-field :is(input, select), .kw .kw-more__body select, .kw-pick .kw-field select { min-height: var(--ds-tap-target); font-size: var(--ds-text-md); }
+  .kw-field { flex: 1 1 100%; }
+  .kw-field.kw-field--search { flex: 1 1 0; }
+  .kw-more__body, .kw-facts { grid-template-columns: minmax(0, 1fr); }
+  /* A row: the title, the reason on its own line, then the numbers, the tag and the size together on one line. */
+  .kw .ds-rows__cell:nth-child(2) { flex: 1 0 100%; }
+  .kw-cell--end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-1) var(--ds-space-2); }
+  /* The column headings are hidden on a phone: a number names its column in front of it. Decoration only (empty
+     alternative text): the table heading already names the column for assistive technology. */
+  .kw-num[data-label]::before { content: attr(data-label) " " / ""; color: var(--ds-text-subtle); }
+  .kw-dossier .kw-dossier__identity h2 { font-size: var(--ds-text-md); }
+}

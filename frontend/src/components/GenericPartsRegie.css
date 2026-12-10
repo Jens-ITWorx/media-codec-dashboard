@@ -1,0 +1,25 @@
+/* Generic rules for every screen under the page shell: small print, headings, form controls.
+   Regiekamer slice 9: these classes kept their names; their rules were resolved from the old layers and rewritten on
+   the design tokens. Tokens only: no literal colours, no !important, only the system breakpoints
+   (enforced by designSystemBudget.test.ts). */
+
+.dashboard h1,
+.dashboard h2,
+.av1-health-workspace__hero h2:is(.dashboard h2),
+.ins-group__head h2:is(.dashboard h2),
+.ins-ops__head h2:is(.dashboard h2),
+.dashboard h3,
+.processing-funnel h3:is(.dashboard h3),
+.source-upgrade-timeline h3:is(.dashboard h3),
+.source-problems h3:is(.dashboard h3),
+.ins-panel :is(h3, h4):is(.dashboard h3),
+.dashboard h4,
+.ins-panel :is(h3, h4):is(.dashboard h4),
+.dashboard strong,
+.decision-strip dd strong:is(.dashboard strong),
+.stats-distribution__row strong:is(.dashboard strong),
+.av1-health-workspace__hero > div:last-child strong:is(.dashboard strong) {
+  font-family: var(--ds-font);
+}
+.dashboard input::placeholder, .dashboard textarea::placeholder { color: var(--ds-text-subtle); opacity: 1; }
+.dashboard input, .dashboard select { font-size: var(--ds-text-xs); }

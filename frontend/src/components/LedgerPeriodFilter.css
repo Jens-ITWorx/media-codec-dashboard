@@ -1,0 +1,14 @@
+/* Period filter of Geschiedenis.
+   Regiekamer slice 9: these classes kept their names; their rules were rewritten in place on
+   the design tokens. Tokens only: no literal colours, no !important, only the system breakpoints
+   (enforced by designSystemBudget.test.ts). */
+
+.ledger-period { display: grid; gap: var(--ds-space-2); min-width: 0; }
+.ledger-period__dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ds-space-2); }
+.ledger-period label { min-width: 0; width: 100%; box-sizing: border-box; }
+.ledger-period select, .ledger-period input { min-width: 0; width: 100%; box-sizing: border-box; min-height: 44px; }
+.ledger-period__hint { line-height: var(--ds-leading-body); overflow-wrap: anywhere; }
+@media (max-width: 780px) {
+  .ledger-period { grid-column: 1 / -1; }
+  .ledger-period__dates { grid-template-columns: minmax(0, 1fr); }
+}

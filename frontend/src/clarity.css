@@ -1,0 +1,12 @@
+/* Clarity layer (22 Oct 2026), what is left of it after Regiekamer slice 9: the body type size, a little more air for
+   small text, tabular figures for numbers, and the guard against entrance animations on every route. Everything
+   else moved, on the design tokens, to the stylesheets next to the components. */
+body { font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); }
+small, dt, figcaption { line-height: var(--ds-leading-dense); }
+strong, dd, td, th, time { font-variant-numeric: tabular-nums; }
+dt {
+  font-family: var(--ds-font) !important;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.app-shell :is(.dashboard > *) { animation: none; }

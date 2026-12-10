@@ -1,0 +1,70 @@
+services:
+  media-codec-dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_REVISION: ${APP_REVISION:-unknown}
+    container_name: Media-Codec-Dashboard
+    labels:
+      net.unraid.docker.managed: "dockerman"
+      net.unraid.docker.webui: "${PUBLIC_BASE_URL:-https://media.example.invalid}/"
+      net.unraid.docker.icon: "/boot/config/plugins/dockerMan/images/media-codec-dashboard-icon.png"
+      org.opencontainers.image.title: "Media Codec Dashboard"
+      org.opencontainers.image.description: "Quality-governed Sonarr, Radarr and Tdarr media control plane"
+      org.opencontainers.image.url: "${PUBLIC_BASE_URL:-https://media.example.invalid}/"
+      org.opencontainers.image.revision: ${APP_REVISION:-unknown}
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: ${APP_PIDS_LIMIT:-256}
+    # Tower's Host_Resource_Guard enforces 3g with a 512m reservation on this
+    # container every minute; matching it keeps deploy and guard from fighting.
+    # Swap equals the limit, so the control plane never swaps.
+    mem_limit: ${APP_MEMORY_LIMIT:-3072m}
+    memswap_limit: ${APP_MEMORY_LIMIT:-3072m}
+    mem_reservation: ${APP_MEMORY_RESERVATION:-512m}
+    stop_grace_period: 30s
+    # Keep the single-threaded control plane responsive when CI and Docker
+    # builds share this Unraid host. CPU shares only apply under contention;
+    # they do not reserve or cap CPU during normal operation.
+    cpu_shares: ${APP_CPU_SHARES:-4096}
+    env_file:
+      - .env
+    environment:
+      # Use the same revision for the build, container and running process.
+      APP_REVISION: ${APP_REVISION:-unknown}
+      # Admission must measure the actual Tdarr destination, never appdata.
+      TDARR_STORAGE_PATH: ${TDARR_STORAGE_PATH:-/tdarr-output}
+    ports:
+      - "${APP_BIND_ADDRESS:-127.0.0.1}:1211:1211"
+    networks:
+      media-control:
+        aliases:
+          - media-codec-dashboard
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    logging:
+      driver: json-file
+      options:
+        max-size: ${APP_LOG_MAX_SIZE:-10m}
+        max-file: ${APP_LOG_MAX_FILES:-5}
+    volumes:
+      # On Tower the data lives on the cache pool; mounting /mnt/cache directly
+      # avoids the shfs FUSE layer for SQLite (about 2x faster random reads).
+      - ${APP_DATA_HOST_DIR:-./data}:/app/data
+      - ./secrets:/run/secrets:ro
+      - ${QUALITY_AUDIT_HOST_DIR:-./data/quality-runtime}:/app/data/quality-runtime:ro
+      - ${TDARR_STORAGE_HOST_DIR:-/mnt/user/Media}:/tdarr-output:ro
+
+# A named user-defined bridge gives cross-stack containers stable DNS. Create
+# it once before the first Compose deployment and attach Tdarr/Tdarr Node to the
+# same network through their persistent container configuration.
+networks:
+  media-control:
+    name: ${MEDIA_CONTROL_NETWORK:-media-codec-control}
+    external: true

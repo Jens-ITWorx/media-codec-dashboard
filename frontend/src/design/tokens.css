@@ -1,0 +1,99 @@
+/* Design system tokens. The single source for new and migrated UI.
+   Values follow the Regiekamer design; see docs/DESIGN_SYSTEM.md.
+
+   Breakpoints (media queries cannot read variables): phone ≤ 780px,
+   compact ≤ 1180px, wide ≥ 1181px. Use only these. */
+:root {
+  /* Surfaces. Canvas and surface are equal: panels are not lifted as cards. */
+  --ds-canvas: #12151c;
+  --ds-sidebar: #12151c;
+  --ds-surface: #12151c;
+  --ds-raised: #181c26;
+  --ds-overlay: #1f2430;
+  /* The dimming behind a drawer or dialog: the page stays visible underneath. */
+  --ds-scrim: rgba(4, 6, 10, .68);
+  --ds-line: #2a3040;
+  --ds-line-soft: #222734;
+
+  /* Text: primary, secondary, tertiary. All three pass AA on every surface. */
+  --ds-text: #e9ecf2;
+  --ds-text-muted: #c4cad6;
+  --ds-text-subtle: #a9b1c1;
+
+  /* One accent: the current location, what is running now, the primary action. */
+  --ds-accent: #7fb0ff;
+  --ds-accent-soft: rgba(127, 176, 255, .1);
+  --ds-on-accent: #0c1220;
+
+  /* Status. Same meaning everywhere, always paired with an icon or label.
+     Green means "in order" only; info is the accent. */
+  --ds-ok: #58c98b;
+  --ds-ok-soft: rgba(88, 201, 139, .12);
+  --ds-warning: #f0b354;
+  --ds-warning-soft: rgba(240, 179, 84, .1);
+  --ds-danger: #f0817a;
+  --ds-danger-soft: rgba(240, 129, 122, .12);
+  --ds-info: var(--ds-accent);
+  --ds-info-soft: var(--ds-accent-soft);
+  --ds-unknown: #98a1b3;
+  --ds-unknown-soft: rgba(152, 161, 179, .12);
+
+  /* Spacing on a 4px grid. */
+  --ds-space-1: 4px;
+  --ds-space-2: 8px;
+  --ds-space-3: 12px;
+  --ds-space-4: 16px;
+  --ds-space-5: 24px;
+  --ds-space-6: 32px;
+
+  /* Type (readability round, 20 Nov 2026): the condensed face for UI chrome (navigation, buttons, labels, rows,
+     numbers, tags, headings), the regular face for running text (descriptions, explanations, empty states), the
+     mono face for identifiers. 13px is the floor. Only the weights 400, 500 and 600 are loaded. */
+  --ds-font: "IBM Plex Sans Condensed", "Segoe UI", sans-serif;
+  --ds-font-text: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --ds-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --ds-text-xs: 13px;
+  --ds-text-sm: 14px;
+  --ds-text-base: 16px;
+  --ds-text-md: 17px;
+  --ds-text-lg: 21px;
+  --ds-text-xl: 28px;
+  --ds-weight-regular: 500;
+  --ds-weight-strong: 600;
+  /* Headings and one-line controls; running text; rows, tables and dense lists. */
+  --ds-leading-tight: 1.2;
+  --ds-leading-body: 1.55;
+  --ds-leading-dense: 1.35;
+  /* Running text does not grow wider than this, also on a wide screen. */
+  --ds-measure: 70ch;
+
+  /* Shape and depth. Angular; the only shadow is for dialogs and drawers. */
+  --ds-radius-sm: 4px;
+  --ds-radius: 6px;
+  --ds-radius-pill: 999px;
+  --ds-shadow-2: 0 12px 32px rgba(0, 0, 0, .34);
+
+  /* Page frame: every routed page sits in one centred column of at most this width (Afwerking spec, section 3). */
+  --ds-page-max: 1600px;
+
+  /* Artwork and rows. */
+  --ds-poster-ratio: 2 / 3;
+  --ds-thumb: 26px;
+  --ds-row: 52px;
+
+  /* Controls and motion. */
+  --ds-control-height: 36px;
+  --ds-tap-target: 44px;
+  --ds-icon: 16px;
+  --ds-icon-lg: 20px;
+  --ds-duration: 120ms;
+  --ds-focus: 0 0 0 2px var(--ds-canvas), 0 0 0 4px var(--ds-accent);
+}
+
+/* High contrast (Instellingen > Weergave): brighter secondary text and stronger hairlines, for every screen. */
+html[data-contrast="high"] {
+  --ds-text-muted: #edf4fc;
+  --ds-text-subtle: #c3c7d1;
+  --ds-line: #87919f;
+  --ds-line-soft: #69717f;
+}

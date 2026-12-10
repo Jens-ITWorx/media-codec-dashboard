@@ -1,0 +1,30 @@
+/* Timeline of a media item.
+   Regiekamer slice 9: these classes kept their names; their rules were rewritten in place on
+   the design tokens. Tokens only: no literal colours, no !important, only the system breakpoints
+   (enforced by designSystemBudget.test.ts). */
+
+.media-timeline { display: grid; gap: var(--ds-space-2); margin-bottom: var(--ds-space-4); }
+.media-timeline > h3 { margin: 0; font-size: var(--ds-text-md); }
+.media-timeline > p { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.media-timeline ol { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; border-left: 2px solid var(--ds-line); }
+.media-timeline__event {
+  position: relative; display: grid; grid-template-columns: 82px minmax(0, 1fr) auto; align-items: start; gap: var(--ds-space-1) 10px;
+  padding: var(--ds-space-2) 0 var(--ds-space-2) 14px;
+}
+.media-timeline__event::before {
+  content: ""; position: absolute; top: 13px; left: -6px; width: 10px; height: 10px; border: 2px solid var(--ds-line); border-radius: 50%;
+  background: var(--ds-canvas);
+}
+.media-timeline__event--good::before { border-color: var(--ds-ok); }
+.media-timeline__event--attention::before { border-color: var(--ds-warning); }
+.media-timeline__event--retained::before { border-color: var(--ds-accent); }
+.media-timeline__stage { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: 600; }
+.media-timeline__event > div { display: grid; gap: 2px; min-width: 0; }
+.media-timeline__event strong { font-size: var(--ds-text-sm); overflow-wrap: anywhere; }
+.media-timeline__event small { color: var(--ds-text-muted); font-size: var(--ds-text-sm); overflow-wrap: anywhere; }
+.media-timeline__event time { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); white-space: nowrap; }
+.media-timeline__note { font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+@media (max-width: 780px) {
+  .media-timeline__event { grid-template-columns: minmax(0, 1fr); }
+  .media-timeline__event time { white-space: normal; }
+}

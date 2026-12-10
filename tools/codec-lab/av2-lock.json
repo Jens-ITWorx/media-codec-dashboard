@@ -1,0 +1,63 @@
+{
+  "specification": "https://av2.aomedia.org/v1.0.0/index.html",
+  "ctcMethodology": "https://aomedia.org/docs/CWG-F384o_AV2_CTC_v8.pdf",
+  "ctcNewer": "https://aomedia.org/docs/CWG-G082o_AV2_CTC_v9.pdf",
+  "ctcV8NamedAnchor": {
+    "tag": "research-alt-v1-anchor_r4.0",
+    "commit": "0418e06cde9cc5129a5c72fbb1e5c51281639541"
+  },
+  "ctcV8TestRelease": {
+    "tag": "research-v12.0.0",
+    "commit": "069d53c4c136054b920cd1c8b20fc363d204d2a1"
+  },
+  "nasmWindows": {
+    "version": "3.02",
+    "sourceUri": "https://www.nasm.us/pub/nasm/releasebuilds/3.02/win64/nasm-3.02-win64.zip",
+    "zipSha256": "161d0bfaff53c2f9e9f3e69fd0672323ebabafd1268976a5cec11be92a19aee7",
+    "exeSha256": "04ec2385879f7e1c45dbe76c4020970555de48eeb97c23f59620ede061328f51"
+  },
+  "avm": {
+    "repository": "https://github.com/AOMediaCodec/avm.git",
+    "tag": "v1.0.0",
+    "commit": "966a7d7cd6fcf60360caf5dc413b2aeeb65e144d",
+    "cmakeProfiles": {
+      "generic": ["-DAVM_TARGET_CPU=generic"],
+      "x86_64": ["-DAVM_TARGET_CPU=x86_64", "-DENABLE_NASM=1"]
+    },
+    "cmakeOptions": [
+      "-DCMAKE_BUILD_TYPE=Release",
+      "-DENABLE_TESTS=0",
+      "-DENABLE_DOCS=0",
+      "-DENABLE_TOOLS=0",
+      "-DCONFIG_ML_PART_SPLIT=0",
+      "-DCONFIG_DIP_EXT_PRUNING=0",
+      "-DCONFIG_TENSORFLOW_LITE=0"
+    ]
+  },
+  "qp": [110, 160, 210, 235],
+  "encoderArguments": [
+    "--codec=av2",
+    "--obu",
+    "--passes=1",
+    "--test-decode=off",
+    "--chroma-sample-position=center",
+    "--end-usage=q",
+    "--lag-in-frames=19",
+    "--auto-alt-ref=1",
+    "--min-gf-interval=16",
+    "--max-gf-interval=16",
+    "--gf-min-pyr-height=4",
+    "--gf-max-pyr-height=4",
+    "--kf-min-dist=32",
+    "--kf-max-dist=32",
+    "--use-fixed-qp-offsets=1",
+    "--deltaq-mode=0",
+    "--enable-tpl-model=0",
+    "--enable-keyframe-filtering=0",
+    "--cpu-used=6",
+    "--threads=1",
+    "--row-mt=0",
+    "--tile-rows=0",
+    "--tile-columns=0"
+  ]
+}

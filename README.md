@@ -1,0 +1,156 @@
+# Media Fidelity Control
+
+A self-hosted quality-control plane for media libraries managed by **Sonarr**, **Radarr** and **Tdarr**.
+
+Media Fidelity Control (repository and service name: *Media Codec Dashboard*) is not another transcoder. Tdarr stays the execution engine. This dashboard decides which sources are trustworthy enough to re-encode, hands approved files to Tdarr through guarded batches, and records whether every result has objective comparison evidence (VMAF or XPSNR) plus intact HDR, audio, subtitle and container streams.
+
+Each media file keeps a persistent identity in SQLite and moves through one operator loop:
+
+**Assess → Review → Process → Verify**
+
+## Features
+
+| Workspace | What it does | Safety boundary |
+| --- | --- | --- |
+| **Overzicht** (Overview) | Shows what is running and the next action that needs attention | Summaries never grant processing permission |
+| **Bibliotheek** (Library) | Films and series with source identity, codec, size, savings potential and a file-integrity check | Sonarr/Radarr synchronisation is read-only |
+| **Kwaliteit** (Quality) | Source assessment and objective output checks per file | A non-AV1 codec is a signal, never consent to transcode |
+| **Verwerking** (Processing) | Previews and follows Tdarr work, automatic or as a reviewed batch | Eligibility, path/library mapping, storage reserve and Tdarr Flow checks run again before every handoff |
+| **Resultaten** (Results) | History, insights and Codec Lab research results | Stable file identity and idempotent batches prevent duplicate delivery |
+| **Instellingen** (Settings) | Integrations, security posture, notifications and backups | Every mutation requires an authenticated session and CSRF protection |
+
+The interface is in Dutch, works on desktop and mobile, and explains *why* an item is blocked, ready, processing, preserved or verified instead of only showing codec counts.
+
+Other highlights:
+
+- **Source-quality auditor** — a read-only FFprobe/FFmpeg scanner that ranks files by source confidence and action priority.
+- **Tdarr quality reporter** — a Flow plugin and webhook contract that reports objective quality and stream checks back to the dashboard before a file may replace its original.
+- **HDR policy** — HDR10 is the delivery target; dynamic-HDR sources are only eligible with a verifiable HDR10 base layer and stricter thresholds.
+- **Optional local AI** — an Ollama model can enrich explanations and propose calibration changes. It is advisory only and can never weaken a gate.
+- **Codec Lab** — an isolated research bridge for experimental codecs (for example AV2) that imports results only.
+
+## Architecture
+
+```text
+ Sonarr / Radarr ──(read-only sync + webhooks)──┐
+                                                ▼
+ Library quality auditor ──(JSON report)──▶  Express backend ──▶ SQLite
+                                                │   ▲
+                                 guarded queue  │   │ quality webhook
+                                                ▼   │
+                                              Tdarr + Flow reporter
+                                                │
+                     React frontend ◀───────────┘ (served by the backend in production)
+```
+
+- **Backend** — Node.js 22, Express 5, TypeScript, `better-sqlite3`. All credentials stay server-side.
+- **Frontend** — React 18, TypeScript, Vite. In production the backend serves the built frontend from one origin.
+- **Tools** — Python and Node utilities for auditing, Tdarr integration, codec research and host operations (see [Repository layout](#repository-layout)).
+
+## Quick start (local development)
+
+Requirements: Node.js 22, npm, and Python 3 for the tool test suites. FFmpeg/FFprobe are only needed for the source-quality auditor.
+
+```sh
+cp .env.example .env          # then set SONARR_URL and RADARR_URL
+mkdir -p secrets
+printf '%s' '<sonarr-api-key>' > secrets/sonarr_api_key
+printf '%s' '<radarr-api-key>' > secrets/radarr_api_key
+npm ci
+npm run dev
+```
+
+- Frontend: <http://localhost:5173>
+- Backend: <http://localhost:4000>
+
+API keys are always read from files (`*_API_KEY_FILE`), never from plain environment variables or the frontend.
+
+## Deployment (Docker Compose / Unraid)
+
+1. Copy `deploy/unraid/.env.example` to `.env` in the deployment directory.
+2. Create the secret files in `secrets/` (`sonarr_api_key`, `radarr_api_key`, `app_access_token`, `webhook_shared_secret`). Generate tokens with `openssl rand -base64 32`.
+3. Make `data/` writable for uid/gid `1000`; the hardened container runs as that user.
+4. For Tdarr callbacks, create the external network named by `MEDIA_CONTROL_NETWORK` (default `media-codec-control`) and attach the dashboard and the Tdarr containers. See [docs/TDARR_NETWORKING.md](docs/TDARR_NETWORKING.md).
+5. Start the stack with `docker compose up -d --build`.
+
+The container listens on port `1211`, bound to `127.0.0.1` by default. Put it behind an HTTPS reverse proxy, set `PUBLIC_BASE_URL` to that HTTPS origin and `TRUST_PROXY_HOPS` to the number of trusted proxies. An Unraid template is available in [deploy/unraid](deploy/unraid).
+
+### Webhook endpoints
+
+| Source | Endpoint |
+| --- | --- |
+| Sonarr | `POST /api/webhooks/sonarr` |
+| Radarr | `POST /api/webhooks/radarr` |
+| Tdarr quality reporter | `POST /api/webhooks/tdarr-quality` |
+
+Webhooks are authenticated with the `X-Media-Codec-Webhook-Secret` header when `WEBHOOK_SHARED_SECRET_FILE` is set.
+
+## Configuration
+
+All settings are environment variables; [.env.example](.env.example) documents every option with safe defaults. The most important groups:
+
+| Area | Variables |
+| --- | --- |
+| Runtime profile | `APP_ENV` (`development`, `trusted-lan`, `production`), `PORT`, `LISTEN_HOST`, `PUBLIC_BASE_URL`, `TRUST_PROXY_HOPS` |
+| Sonarr / Radarr | `SONARR_URL`, `RADARR_URL`, `*_API_KEY_FILE`, or `SONARR_INSTANCES_JSON` / `RADARR_INSTANCES_JSON` for several instances |
+| Security | `APP_ACCESS_TOKEN_FILE`, `WEBHOOK_SHARED_SECRET_FILE`, `SESSION_TTL_MS`, `SESSION_MAX_LIFETIME_MS` |
+| Tdarr | `TDARR_URL`, `TDARR_API_KEY_FILE`, `TDARR_PATH_MAPPINGS_JSON`, `TDARR_STORAGE_PATH`, `TDARR_AUTO_QUEUE_*` |
+| Quality audit | `QUALITY_REPORT_PATH`, `QUALITY_PATH_MAPPINGS_JSON`, `QUALITY_RUNTIME_DIR` |
+| Optional | `OLLAMA_URL`, `OLLAMA_MODEL`, `NOTIFY_URL_FILE`, `BACKUP_DIR`, `BACKUP_INTERVAL_HOURS` |
+
+`APP_ENV=production` refuses to start without an access token, a webhook secret, an HTTPS `PUBLIC_BASE_URL` and at least one trusted proxy hop.
+
+## Security model
+
+- Sonarr, Radarr and Tdarr credentials are file-backed and never reach the browser.
+- Library scanning and Arr synchronisation are read-only. Arr searches only run as an explicitly confirmed source-upgrade action.
+- Tdarr queue writes only happen through authenticated, CSRF-protected and quality-gated workflows, or the bounded automatic queue that applies the same gates.
+- The dashboard never deletes, moves or re-profiles media.
+- Browser sessions use an opaque HttpOnly SameSite cookie; only hashes are stored.
+
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+
+## Development
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Backend and frontend in watch mode |
+| `npm run lint` | ESLint for both workspaces |
+| `npm run typecheck` | TypeScript checks |
+| `npm test` | Backend, frontend, tool and Python test suites |
+| `npm run build` | Production build |
+| `npm run smoke:release` | GET-only smoke probe against a running instance |
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+
+## Repository layout
+
+```text
+backend/                     Express API, SQLite schema and migrations, integrations
+frontend/                    React application and design system
+tools/
+  library-quality-auditor/   Read-only source-quality scanner (Python)
+  tdarr-quality-reporter/    Tdarr Flow plugin, installer and webhook contract
+  codec-lab/                 Reference codec builds and measurements
+  ab-av1/                    Pinned ab-av1 patches used by the Flow
+  host-resource-guard/       Tdarr pressure guard for the host
+  deployment-recovery/       Image-switch release executor with rollback
+  release-acceptance/        Smoke and route-performance probes
+deploy/unraid/               Unraid template and example environment
+docs/                        Guides and contracts (see below)
+```
+
+## Documentation
+
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) — quality workflow, source audit, Tdarr handoff safety, authentication profiles
+- [docs/TDARR_NETWORKING.md](docs/TDARR_NETWORKING.md) — stable container networking for Tdarr callbacks
+- [tools/tdarr-quality-reporter/README.md](tools/tdarr-quality-reporter/README.md) — Flow setup and the quality payload contract
+- [docs/AUTOMATION_RECOVERY.md](docs/AUTOMATION_RECOVERY.md) — how automation recovers from storage and node pauses
+- [docs/RELEASE_ACCEPTANCE.md](docs/RELEASE_ACCEPTANCE.md) — release acceptance checklist
+- [docs/CODEC_LAB_BRIDGE.md](docs/CODEC_LAB_BRIDGE.md) — research boundary and experiment schema
+- [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md) — frontend design tokens and components
+- [docs/PUBLIC_RELEASE.md](docs/PUBLIC_RELEASE.md) and [docs/LICENSING.md](docs/LICENSING.md) — publishing and licence
+
+## License
+
+Media Codec Dashboard is free software, licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (`AGPL-3.0-or-later`). If you run a modified version as a network service, you must offer its users the corresponding source code. See [docs/LICENSING.md](docs/LICENSING.md) for the reasoning and for third-party material.

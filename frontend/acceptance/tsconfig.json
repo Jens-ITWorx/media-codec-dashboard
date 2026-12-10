@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "noEmit": true, "types": ["vite/client"] },
+  "include": ["./**/*.ts", "./**/*.tsx", "../src/components/MediaDetail.tsx", "../src/components/ProcessingQueuePanel.tsx"]
+}

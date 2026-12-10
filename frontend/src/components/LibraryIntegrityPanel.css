@@ -1,0 +1,53 @@
+.bib-integrity {
+  padding-inline: var(--ds-space-4);
+  border: 1px solid var(--ds-line);
+  border-radius: var(--ds-radius);
+  background: var(--ds-raised);
+  min-width: 0;
+}
+.bib-integrity .bib-integrity__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  width: 100%;
+  padding-block: var(--ds-space-3);
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text);
+  font: var(--ds-weight-strong) var(--ds-text-base) var(--ds-font);
+  cursor: pointer;
+}
+.bib-integrity__toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.bib-integrity > div:not([hidden]) { padding-bottom: var(--ds-space-4); }
+.integrity-panel {
+  display: grid;
+  gap: var(--ds-space-3);
+  padding-top: var(--ds-space-2);
+  min-width: 0;
+}
+.integrity-panel p, .integrity-panel h3, .integrity-panel dl, .integrity-panel dd { margin: 0; }
+.integrity-panel p { color: var(--ds-text-muted); }
+.integrity-panel > p:first-child { max-width: var(--ds-measure); }
+.integrity-panel__controls, .integrity-panel__pages { display: flex; align-items: center; gap: var(--ds-space-3); flex-wrap: wrap; }
+.integrity-panel__controls { justify-content: space-between; }
+.integrity-panel progress { width: 100%; height: var(--ds-space-2); accent-color: var(--ds-accent); }
+.integrity-panel__stamp, .integrity-issue dt { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.integrity-panel__current { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.integrity-panel__current code { color: var(--ds-text-subtle); font: var(--ds-text-xs) var(--ds-font-mono); }
+.integrity-panel__error { border-left: 2px solid var(--ds-danger); padding-left: var(--ds-space-3); }
+.integrity-panel__error button { margin-top: var(--ds-space-2); }
+.integrity-panel ul { list-style: none; margin: 0; padding: 0; }
+.integrity-issue {
+  min-width: 0;
+  padding-block: var(--ds-space-3);
+  border-top: 1px solid var(--ds-line);
+  display: grid;
+  gap: var(--ds-space-1);
+  overflow-wrap: anywhere;
+}
+.integrity-issue > div p { color: var(--ds-warning); }
+.integrity-issue code { font: var(--ds-text-xs) var(--ds-font-mono); color: var(--ds-text-subtle); }
+.integrity-issue dl { display: flex; gap: var(--ds-space-2) var(--ds-space-5); flex-wrap: wrap; }
+.integrity-issue dd { font-variant-numeric: tabular-nums; }

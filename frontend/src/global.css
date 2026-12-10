@@ -1,0 +1,243 @@
+/* Legacy base: the page shell only. Since Regiekamer slice 9 no rule in this file styles a component; those rules
+   live, on the design tokens, in the stylesheets next to the components (see docs/DESIGN_SYSTEM.md and
+   main.tsx for the load order). What stays here: the document and the scroll container (.app-shell, .dashboard and its
+   route variants), element defaults, the visually hidden helper, the hidden attribute and the motion preferences.
+   The few forced declarations left are the ones that must win over any component: hidden, reduced motion, the scroll
+   owner and the block layout of the shell. clarity.css loads after this file. This file may only shrink
+   (designSystemBudget.test.ts). */
+:root {
+  color-scheme: dark;
+  font-family: var(--ds-font);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --mf-sidebar-width: 0px;
+  --mf-topbar-height: 48px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  overflow: hidden;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+}
+
+svg {
+  display: block;
+}
+
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100vh;
+  max-height: 100dvh;
+}
+
+.dashboard {
+  display: grid;
+}
+
+.dashboard--library {
+  gap: 12px;
+  overflow: auto;
+}
+
+.dashboard--settings {
+  gap: 12px;
+  align-content: start;
+  grid-auto-rows: max-content;
+}
+
+@media (max-height: 980px) and (min-width: 1181px) {
+  .dashboard:not(.dashboard--library) {
+    gap: 12px;
+  }
+}
+
+@media (max-width: 1180px) {
+  body {
+    overflow: auto;
+  }
+
+  .dashboard,
+  .dashboard--library {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 780px) {
+  body {
+    overflow: auto;
+  }
+
+  .dashboard--library {
+    gap: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
+.dashboard--quality {
+  overflow: hidden;
+}
+
+@media (max-width: 900px) {
+  .dashboard--quality { overflow-y: auto; }
+}
+
+@media (max-width: 780px) {
+  .app-shell {
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .dashboard {
+    gap: 9px;
+    border-radius: 20px;
+  }
+}
+
+.app-shell {
+  gap: 0;
+  padding: 10px;
+}
+
+.dashboard {
+  gap: 12px;
+  padding-right: 16px;
+}
+
+@media (max-width: 1180px) {
+  .app-shell {
+    height: auto;
+    max-height: none;
+    grid-template-columns: 1fr;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .dashboard {
+    border-radius: 22px;
+  }
+}
+
+.dashboard--overview {
+  gap: 12px;
+  grid-auto-rows: max-content;
+}
+
+@media (max-width: 1180px) {
+  .dashboard--overview {
+    gap: 10px;
+  }
+}
+html, body, #root { min-height: 100%; background: var(--ds-canvas); }
+body { margin: 0; overflow-x:hidden; overflow-y:auto; color: var(--ds-text); font-family: var(--ds-font); font-size: var(--ds-text-sm); -webkit-font-smoothing: antialiased; }
+*, *::before, *::after { box-sizing: border-box; }
+button, input, select, textarea { font: inherit; }
+button { color: inherit; }
+code { color: var(--ds-text-muted); font-family:var(--ds-font-mono); }
+
+.app-shell { position:relative; z-index:1; min-height: 100vh; display: block !important; grid-template-columns: none !important; background: transparent; }
+
+.dashboard { width: auto !important; max-width: none !important; min-width: 0; min-height: 100vh; grid-template-columns:minmax(0,1fr); margin-left: var(--mf-sidebar-width); padding: calc(var(--mf-topbar-height) + 22px) clamp(20px, 1.6vw, 52px) 36px; overflow:visible !important; color: var(--ds-text); }
+progress { height: 4px; overflow: hidden; border: 0; border-radius: 99px; background: var(--ds-line); accent-color: var(--ds-accent); }
+.dashboard--quality { padding-top: calc(var(--mf-topbar-height) + 12px); }
+.dashboard--processing { padding-top: calc(var(--mf-topbar-height) + 18px); }
+.dashboard--settings { padding-top: calc(var(--mf-topbar-height) + 18px); }
+.dashboard--statistics{overflow-y:auto}
+
+@media (prefers-reduced-motion: reduce) { *,*::before,*::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; scroll-behavior:auto !important; } }
+html[data-motion="reduced"] *,html[data-motion="reduced"] *::before,html[data-motion="reduced"] *::after { animation-duration:.01ms !important; animation-iteration-count:1 !important; scroll-behavior:auto !important; transition-duration:.01ms !important; }
+html[data-density="compact"] .dashboard { padding-top:calc(var(--mf-topbar-height) + 12px); } @media (min-width: 781px) { html[data-density="compact"] .dashboard { padding-bottom:24px; } }
+
+@media (max-width: 780px) {
+  .dashboard { margin:0; padding:calc(var(--mf-topbar-height) + 12px) 10px calc(94px + env(safe-area-inset-bottom)); }
+}
+@media (min-width: 781px) {
+  html, body, #root, .app-shell { height: 100%; min-height: 0; overflow: hidden; }
+  .dashboard {
+    height: auto;
+    max-height: 100%;
+    min-height: 0;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+    scrollbar-color: var(--ds-line) transparent;
+  }
+  .dashboard.dashboard--library {
+    overflow-y: auto !important;
+  }
+  .processing-live,
+  .statistics-workspace { overflow: visible !important; }
+}
+
+.dashboard::-webkit-scrollbar { width: 10px; height: 10px; }
+.dashboard::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: var(--ds-line); background-clip: padding-box; }
+
+@media (max-width: 780px) {
+  html, body, #root { min-height: 100%; height: auto; overflow-x: hidden; overflow-y: auto; }
+  .app-shell { min-height: 100dvh; height: auto; overflow: visible; }
+  .dashboard { min-height: 100dvh; height: auto; overflow: visible !important; scrollbar-gutter: auto; }
+}
+
+.dashboard--ledger { overflow-y:auto !important; }
+
+@media (max-width: 780px) {
+
+  .dashboard { overscroll-behavior:contain; }
+}
+.dashboard { background: var(--ds-canvas) !important; border: 0 !important; border-radius: 0 !important; }
+.processing-records__panel[hidden] { display: none; }
+
+.dashboard--overview,
+.dashboard--library,
+.dashboard--quality,
+.dashboard--ledger,
+.dashboard--settings {
+  gap: clamp(16px, 1.55vw, 26px);
+}
+.app-shell .dashboard { gap: 16px; padding: calc(var(--mf-topbar-height) + 20px) 30px 36px; }
+@media (max-width: 1100px) {
+  .app-shell .dashboard { padding-inline: 20px; }
+}
+.app-shell .processing-records__panel[hidden] { display:none !important; }
+
+.app-shell .dashboard--quality { gap:8px; }
+.app-shell [hidden] { display: none !important; }
+@media (max-width: 780px) {
+  .app-shell .dashboard { padding: calc(var(--mf-topbar-height) + 12px) 16px 112px; gap: 12px; }
+}

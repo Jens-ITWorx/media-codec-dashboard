@@ -1,0 +1,61 @@
+/* Rules that reach into a part of another stylesheet and must follow it: the screen that uses a shared part adjusts it here. Loaded last of the parts.
+   Regiekamer slice 9: these classes kept their names; their rules were resolved from the old layers and rewritten on
+   the design tokens. Tokens only: no literal colours, no !important, only the system breakpoints
+   (enforced by designSystemBudget.test.ts). */
+
+@keyframes mf-worker-progress { 0% { transform: translateX(-110%); } 55%, 100% { transform: translateX(290%); } }
+
+.panel { border-color: var(--ds-line); background: transparent; }
+.detail-panel { border-color: var(--ds-line); background: transparent; color: var(--ds-text); }
+.dashboard small, .dashboard dt { color: var(--ds-text-subtle); }
+.dashboard button, .dashboard textarea { font-size: var(--ds-text-xs); }
+.stats-panel small { color: var(--ds-text-muted); font-size: var(--ds-text-xs); line-height: var(--ds-leading-body); }
+.workspace-freshness > span { width: 8px; height: 8px; border-radius: 50%; background: var(--ds-accent); animation: mf-pulse 1.8s ease-in-out infinite; }
+.workspace-freshness strong { font-size: var(--ds-text-xs); }
+.workspace-freshness small { color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.quality-evidence-facet small { color: var(--ds-text-muted); font-size: var(--ds-text-xs); line-height: var(--ds-leading-body); }
+.stats-evidence-grid small { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); line-height: var(--ds-leading-body); }
+.stats-vmaf-chart small { color: var(--ds-text-subtle); font-family: var(--ds-font-mono); font-size: var(--ds-text-xs); }
+.stats-quality-history__list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
+.worker-card__progress--indeterminate span { width: 38%; animation: mf-worker-progress 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .worker-card__progress--indeterminate span { width: 100%; opacity: .55; transform: none; animation: none; }
+}
+.processing-recovery small { display: block; color: var(--ds-text-muted); }
+.verified-candidates small { color: var(--ds-text-muted); }
+.processing-recovery-counts dt { color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.processing-recovery-files small { margin: 0; color: var(--ds-text-muted); }
+.dashboard :where(button, input, select, textarea) { font-size: max(var(--ds-text-xs), .75rem); }
+.dashboard :where(small, dt) { font-size: max(var(--ds-text-xs), .6875rem); }
+.processing-manage-button {
+  min-height: 32px; padding: 0 var(--ds-space-3); border: 1px solid var(--ds-line); border-radius: var(--ds-radius); background: transparent;
+  color: var(--ds-text); font-size: var(--ds-text-xs); font-weight: var(--ds-weight-strong); cursor: pointer;
+}
+.processing-queue-detail dt { color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.processing-queue-pulse__stages small { color: var(--ds-text-muted); font-size: var(--ds-text-xs); line-height: var(--ds-leading-dense); }
+.processing-queue-pulse__facts > small, .processing-queue-pulse__facts dt { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
+.app-shell :is(input, select, textarea) { accent-color: var(--ds-accent); }
+.app-shell button:disabled { cursor: not-allowed; }
+.processing-task-caption small { font-size: var(--ds-text-xs); color: var(--ds-text-subtle); }
+.playback-overview small { color: var(--ds-text-muted); line-height: var(--ds-leading-body); }
+.playback-overview button {
+  color: var(--ds-text); background: var(--ds-raised); border: 1px solid var(--ds-line); border-radius: var(--ds-radius); font: inherit;
+  cursor: pointer;
+}
+.playback-overview button:disabled { opacity: .45; cursor: default; }
+.ledger-evidence__measurement small { grid-column: 1 / -1; color: var(--ds-text-muted); }
+@media (max-width: 780px) {
+  .ledger-evidence__measurement small { grid-column: auto; }
+}
+.quality-advice-drawer button {
+  min-height: 42px; padding: 10px 14px; border: 1px solid var(--ds-line); border-radius: var(--ds-radius); background: var(--ds-canvas);
+  color: var(--ds-text); font: inherit;
+}
+.quality-source-followups__item :is(p, small) { color: var(--ds-text-muted); line-height: var(--ds-leading-body); overflow-wrap: anywhere; }
+.quality-source-followups__item button {
+  min-height: 42px; padding: var(--ds-space-2) 14px; border: 1px solid var(--ds-line); background: var(--ds-raised); color: var(--ds-text);
+  border-radius: var(--ds-radius); font: inherit;
+}
+.app-shell :is(.processing-automation > div > span, .processing-funnel span, .processing-queue-pulse__stages span, .processing-queue--workspace > * > span, .source-problems > * > span) {
+  font-family: var(--ds-font); font-variant-numeric: tabular-nums; text-transform: none;
+}

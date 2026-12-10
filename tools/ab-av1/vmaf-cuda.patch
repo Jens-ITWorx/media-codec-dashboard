@@ -1,0 +1,158 @@
+diff --git a/src/command/args/vmaf.rs b/src/command/args/vmaf.rs
+index 77bbf20..6d9755f 100644
+--- a/src/command/args/vmaf.rs
++++ b/src/command/args/vmaf.rs
+@@ -5,6 +5,27 @@ use std::{borrow::Cow, fmt::Display, sync::Arc, thread};
+ 
+ const DEFAULT_VMAF_FPS: f32 = 25.0;
+ 
++/// Media Fidelity: names an ffmpeg executable built with `libvmaf_cuda`.
++/// When set, VMAF of 8-bit 4:2:0 comparisons is computed on the GPU with the
++/// same model, frame pairing and pixel format; frames are still decoded and
++/// converted on the CPU and uploaded just before the comparison.
++/// `libvmaf_cuda` (FFmpeg 8.1) rejects `yuv420p10le` and other formats, so
++/// those comparisons, and any without a known pixel format, stay on the CPU
++/// `libvmaf` path, as does everything when the variable is unset.
++pub const VMAF_CUDA_FFMPEG_ENV: &str = "AB_AV1_VMAF_CUDA_FFMPEG";
++
++/// The `libvmaf_cuda` ffmpeg from [`VMAF_CUDA_FFMPEG_ENV`], if configured.
++pub fn vmaf_cuda_ffmpeg() -> Option<std::path::PathBuf> {
++    std::env::var_os(VMAF_CUDA_FFMPEG_ENV)
++        .filter(|v| !v.is_empty())
++        .map(Into::into)
++}
++
++/// Whether `libvmaf_cuda` accepts frames of this comparison pixel format.
++pub fn cuda_supports(pix_fmt: Option<PixelFormat>) -> bool {
++    matches!(pix_fmt, Some(PixelFormat::Yuv420p))
++}
++
+ /// Common vmaf options.
+ #[derive(Debug, Parser, Clone)]
+ pub struct Vmaf {
+@@ -83,9 +104,24 @@ impl Vmaf {
+         distorted_res: Option<(u32, u32)>,
+         pix_fmt: Option<PixelFormat>,
+         ref_vfilter: Option<&str>,
++    ) -> String {
++        let cuda = vmaf_cuda_ffmpeg().is_some() && cuda_supports(pix_fmt);
++        self.ffmpeg_lavfi_on(distorted_res, pix_fmt, ref_vfilter, cuda)
++    }
++
++    /// [`Self::ffmpeg_lavfi`] for the CPU (`libvmaf`) or GPU (`libvmaf_cuda`) filter.
++    pub fn ffmpeg_lavfi_on(
++        &self,
++        distorted_res: Option<(u32, u32)>,
++        pix_fmt: Option<PixelFormat>,
++        ref_vfilter: Option<&str>,
++        cuda: bool,
+     ) -> String {
+         let mut args = self.vmaf_args.clone();
+-        if !args.iter().any(|a| a.contains("n_threads")) {
++        if cuda {
++            // libvmaf_cuda has no thread option; the GPU does the work.
++            args.retain(|a| !a.starts_with("n_threads"));
++        } else if !args.iter().any(|a| a.contains("n_threads")) {
+             // default n_threads to all cores
+             args.push(
+                 format!(
+@@ -96,7 +132,14 @@ impl Vmaf {
+             );
+         }
+         let mut lavfi = args.join(":");
+-        lavfi.insert_str(0, "libvmaf=shortest=true:ts_sync_mode=nearest:");
++        if cuda {
++            lavfi.insert_str(0, "libvmaf_cuda=shortest=true:ts_sync_mode=nearest:");
++            if args.is_empty() {
++                lavfi.pop(); // trailing :
++            }
++        } else {
++            lavfi.insert_str(0, "libvmaf=shortest=true:ts_sync_mode=nearest:");
++        }
+ 
+         let mut model = VmafModel::from_args(&args);
+         if let (None, Some((w, h))) = (model, distorted_res)
+@@ -124,9 +167,10 @@ impl Vmaf {
+         // * convert both streams to common pixel format
+         // * scale to vmaf width if necessary
+         // * sync presentation timestamp
++        let upload = if cuda { ",hwupload_cuda" } else { "" };
+         let prefix = format!(
+-            "[0:v]{format}{scale}setpts=PTS-STARTPTS,settb=AVTB[dis];\
+-             [1:v]{format}{ref_vf}{scale}setpts=PTS-STARTPTS,settb=AVTB[ref];\
++            "[0:v]{format}{scale}setpts=PTS-STARTPTS,settb=AVTB{upload}[dis];\
++             [1:v]{format}{ref_vf}{scale}setpts=PTS-STARTPTS,settb=AVTB{upload}[ref];\
+              [dis][ref]"
+         );
+ 
+@@ -268,6 +312,42 @@ fn vmaf_lavfi() {
+     );
+ }
+ 
++#[test]
++fn vmaf_cuda_only_for_8bit_420() {
++    assert!(cuda_supports(Some(PixelFormat::Yuv420p)));
++    assert!(!cuda_supports(Some(PixelFormat::Yuv420p10le)));
++    assert!(!cuda_supports(Some(PixelFormat::Yuv422p10le)));
++    assert!(!cuda_supports(Some(PixelFormat::Yuv444p10le)));
++    assert!(!cuda_supports(None));
++}
++
++#[test]
++fn vmaf_lavfi_cuda() {
++    let vmaf = Vmaf {
++        vmaf_args: vec!["model=version=vmaf_v0.6.1".into(), "n_threads=2".into()],
++        ..<_>::default()
++    };
++    assert_eq!(
++        vmaf.ffmpeg_lavfi_on(None, Some(PixelFormat::Yuv420p), None, true),
++        "[0:v]format=yuv420p,setpts=PTS-STARTPTS,settb=AVTB,hwupload_cuda[dis];\
++         [1:v]format=yuv420p,setpts=PTS-STARTPTS,settb=AVTB,hwupload_cuda[ref];\
++         [dis][ref]libvmaf_cuda=shortest=true:ts_sync_mode=nearest:model=version=vmaf_v0.6.1"
++    );
++    assert_eq!(
++        Vmaf::default().ffmpeg_lavfi_on(Some((3840, 2160)), None, None, true),
++        "[0:v]setpts=PTS-STARTPTS,settb=AVTB,hwupload_cuda[dis];\
++         [1:v]setpts=PTS-STARTPTS,settb=AVTB,hwupload_cuda[ref];\
++         [dis][ref]libvmaf_cuda=shortest=true:ts_sync_mode=nearest:model=version=vmaf_4k_v0.6.1"
++    );
++    // the CPU path is unchanged
++    assert_eq!(
++        vmaf.ffmpeg_lavfi_on(None, Some(PixelFormat::Yuv420p), None, false),
++        "[0:v]format=yuv420p,setpts=PTS-STARTPTS,settb=AVTB[dis];\
++         [1:v]format=yuv420p,setpts=PTS-STARTPTS,settb=AVTB[ref];\
++         [dis][ref]libvmaf=shortest=true:ts_sync_mode=nearest:model=version=vmaf_v0.6.1:n_threads=2"
++    );
++}
++
+ #[test]
+ fn vmaf_lavfi_default() {
+     let vmaf = Vmaf::default();
+diff --git a/src/vmaf.rs b/src/vmaf.rs
+index 8c734b2..5286255 100644
+--- a/src/vmaf.rs
++++ b/src/vmaf.rs
+@@ -20,9 +20,20 @@ pub fn run(
+         reference.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+     );
+ 
+-    let mut cmd = Command::new("ffmpeg");
+-    cmd.kill_on_drop(true)
+-        .arg2_opt("-r", fps)
++    // Only a filter graph that was built for libvmaf_cuda runs on the GPU ffmpeg;
++    // every other comparison keeps the regular ffmpeg on PATH.
++    let cuda_ffmpeg = crate::command::args::vmaf_cuda_ffmpeg()
++        .filter(|_| filter_complex.contains("libvmaf_cuda="));
++    let mut cmd = match &cuda_ffmpeg {
++        Some(ffmpeg) => Command::new(ffmpeg),
++        None => Command::new("ffmpeg"),
++    };
++    cmd.kill_on_drop(true);
++    if cuda_ffmpeg.is_some() {
++        // device for hwupload_cuda / libvmaf_cuda in the filter graph
++        cmd.arg2("-init_hw_device", "cuda=mfc").arg2("-filter_hw_device", "mfc");
++    }
++    cmd.arg2_opt("-r", fps)
+         .arg2("-i", distorted)
+         .arg2_opt("-r", fps)
+         .arg2("-i", reference)

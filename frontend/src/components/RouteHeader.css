@@ -1,0 +1,21 @@
+/* Page header placement in the app shell. Tokens only. */
+.route-header { display: grid; gap: var(--ds-space-3); margin-bottom: var(--ds-space-4); }
+.route-header .ds-page-header__actions { align-items: center; }
+/* The top bar carries the source status on wide screens; phones show it here instead. */
+.route-header__phone-status { display: none; }
+@media (max-width: 780px) {
+  /* Two tidy rows: the title with the icon buttons, then the freshness with the source status. The copy and the
+     actions give their children to one grid, so a second button never wraps to a row of its own and the freshness
+     keeps the width of its row. */
+  .route-header .ds-page-header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--ds-space-2); }
+  .route-header :is(.ds-page-header__copy, .ds-page-header__actions) { display: contents; }
+  .route-header .ds-page-header h1 { grid-area: 1 / 1; min-width: 0; overflow-wrap: anywhere; }
+  /* One action sits in the last column; with two, the first one stands before it. A source status wider than
+     the buttons widens both columns: the buttons keep their own size, at the end of their column. */
+  .route-header .ds-page-header__actions > .ds-button { grid-row: 1; grid-column: 2; justify-self: end; }
+  .route-header .ds-page-header__actions > .ds-button:last-child { grid-column: 3; }
+  .route-header .ds-page-header p { grid-area: 2 / 1; min-width: 0; margin: 0; }
+  .route-header .route-header__phone-status { display: inline-flex; grid-area: 2 / 2 / auto / -1; justify-self: end; }
+  /* The read-only mark of Grootste besparing takes a row of its own. */
+  .route-header .ds-page-header__actions > .ds-status { grid-area: 3 / 1 / auto / -1; justify-self: start; }
+}

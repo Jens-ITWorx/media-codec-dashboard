@@ -1,0 +1,145 @@
+/* App shell (Regiekamer slice 2): one bar on top, the same navigation as a bottom
+   bar on phones. Tokens only, no !important, only the three system breakpoints.
+   --mf-topbar-height is the layout variable the legacy page styles read. */
+
+.skip-link {
+  position: fixed; top: var(--ds-space-2); left: var(--ds-space-2); z-index: 100;
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-sm); background: var(--ds-accent); color: var(--ds-on-accent);
+  font: 600 var(--ds-text-sm) / 1 var(--ds-font); text-decoration: none;
+  transform: translateY(-200%);
+}
+.skip-link:focus { transform: none; outline: none; box-shadow: var(--ds-focus); }
+
+.rk-top {
+  position: fixed; inset: 0 0 auto 0; z-index: 25;
+  display: flex; align-items: center; gap: var(--ds-space-4);
+  height: var(--mf-topbar-height);
+  /* The sign-out button of AuthGate is fixed in the top-right corner. */
+  padding: 0 calc(var(--ds-space-4) + 32px + var(--ds-space-3)) 0 var(--ds-space-5);
+  border-bottom: 1px solid var(--ds-line); background: var(--ds-raised);
+  color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-base) / 1 var(--ds-font);
+}
+.rk-top a { color: inherit; text-decoration: none; }
+.rk-top a:focus-visible, .rk-top summary:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 2px; border-radius: var(--ds-radius-sm); }
+
+/* The brand gives way first: it shortens with an ellipsis before anything else is squeezed. */
+.rk-top .rk-top__brand { display: flex; align-items: center; gap: var(--ds-space-2); min-width: 0; color: var(--ds-text); font-weight: var(--ds-weight-strong); }
+.rk-top__brand span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.rk-nav { display: flex; flex: none; align-self: stretch; gap: var(--ds-space-4); }
+.rk-nav__link {
+  position: relative; display: inline-flex; align-items: center; gap: var(--ds-space-2);
+  border-bottom: 2px solid transparent; border-top: 2px solid transparent; white-space: nowrap;
+}
+.rk-nav__link:hover { color: var(--ds-text); }
+.rk-top .rk-nav__link--active { border-bottom-color: var(--ds-accent); color: var(--ds-text); }
+.rk-nav__icon { display: none; width: var(--ds-icon-lg); height: var(--ds-icon-lg); stroke-width: 1.75; }
+.rk-nav__short { display: none; }
+.rk-nav__badge {
+  padding: 1px var(--ds-space-1); border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  color: var(--ds-warning); font-size: var(--ds-text-xs); font-variant-numeric: tabular-nums;
+}
+
+.rk-search {
+  display: flex; align-items: center; gap: var(--ds-space-2);
+  flex: 0 1 300px; min-width: 200px; height: 32px; margin-left: auto; padding: 0 var(--ds-space-2);
+  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); background: var(--ds-canvas);
+}
+.rk-search:focus-within { border-color: var(--ds-accent); }
+.rk-search__icon { flex: none; width: var(--ds-icon); height: var(--ds-icon); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.rk-search select, .rk-search input, .rk-search button {
+  min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--ds-text);
+  font: var(--ds-weight-regular) var(--ds-text-sm) / 1 var(--ds-font);
+}
+.rk-search select { flex: none; max-width: 104px; color: var(--ds-text-subtle); color-scheme: dark; }
+.rk-search input { flex: 1 1 auto; }
+.rk-search input::placeholder { color: var(--ds-text-subtle); }
+.rk-search select:focus-visible, .rk-search input:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: -2px; border-radius: var(--ds-radius-sm); }
+.rk-search button { flex: none; padding: 0 var(--ds-space-1); color: var(--ds-text-subtle); cursor: pointer; }
+.rk-search button:hover { color: var(--ds-text); }
+.rk-search button:focus-visible { outline: 2px solid var(--ds-accent); border-radius: var(--ds-radius-sm); }
+.rk-search__submit-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.rk-top__status { flex: none; }
+.rk-top__settings { display: inline-grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: var(--ds-radius-sm); }
+.rk-top__settings svg { width: var(--ds-icon-lg); height: var(--ds-icon-lg); stroke-width: 1.75; }
+.rk-top__settings:hover { color: var(--ds-text); }
+.rk-top .rk-top__settings[aria-current="page"] { color: var(--ds-accent); }
+
+/* Sign-out button rendered by AuthGate, outside the shell. */
+.auth-logout {
+  position: fixed; top: calc((var(--mf-topbar-height) - 32px) / 2); right: var(--ds-space-4); z-index: 40;
+  display: inline-flex; align-items: center; justify-content: center; gap: 0;
+  width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  background: var(--ds-canvas); color: var(--ds-text-muted);
+  /* Icon only: the text "Afmelden" stays in the DOM as the accessible name. */
+  font-size: 0; cursor: pointer;
+}
+.auth-logout:hover { border-color: var(--ds-accent); color: var(--ds-text); }
+.auth-logout:focus-visible { outline: none; box-shadow: var(--ds-focus); }
+.auth-logout:disabled { opacity: .6; cursor: default; }
+.auth-logout__icon { display: inline-flex; }
+.auth-logout__icon svg { width: var(--ds-icon); height: var(--ds-icon); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Page frame (Afwerking slice 1). The dashboard stays the full-width scroll container, so its scrollbar keeps the
+   window edge; its padding makes a centred column of at most --ds-page-max. The bar keeps its full width and starts
+   and ends its content where the column does. Below 1181 px the column is narrower than the token, so nothing
+   changes there. Three classes: the gutters of the legacy base (two classes, loaded later) must not win. */
+@media (min-width: 1181px) {
+  .app-shell main.dashboard { padding-inline: max(var(--ds-space-6), calc((100% - var(--ds-page-max)) / 2)); }
+  /* Right: room for the sign-out button (var(--ds-space-6) wide) and its gap. */
+  .rk-top {
+    padding-left: max(var(--ds-space-5), calc((100% - var(--ds-page-max)) / 2));
+    padding-right: max(calc(var(--ds-space-4) + var(--ds-space-6) + var(--ds-space-3)), calc((100% - var(--ds-page-max)) / 2 + var(--ds-space-6) + var(--ds-space-3)));
+  }
+  .auth-logout { right: max(var(--ds-space-4), calc((100% - var(--ds-page-max)) / 2)); }
+  .rk-nav { gap: var(--ds-space-1); }
+  .rk-nav__link { padding-inline: var(--ds-space-2); }
+  .rk-nav__icon { display: block; width: var(--ds-icon); height: var(--ds-icon); }
+  .rk-top .rk-nav__link--active { color: var(--ds-accent); background: var(--ds-accent-soft); }
+  .rk-search { min-width: 228px; }
+}
+
+@media (max-width: 1180px) {
+  .rk-top { gap: var(--ds-space-3); padding-left: var(--ds-space-4); }
+  .rk-nav { gap: var(--ds-space-3); }
+  .rk-top .rk-top__brand { display: none; }
+  .rk-top { font-size: var(--ds-text-sm); }
+  .rk-search { flex-basis: 200px; min-width: 150px; }
+  .rk-search__icon { display: none; }
+  .rk-search select { max-width: 78px; }
+  /* Icon only; the label stays in the DOM as the accessible name. */
+  .rk-top__status .ds-status { gap: 0; padding: 0 var(--ds-space-1); font-size: 0; }
+}
+
+@media (max-width: 780px) {
+  .rk-top { gap: var(--ds-space-2); padding: 0 calc(var(--ds-space-3) + 44px + var(--ds-space-2)) 0 var(--ds-space-3); }
+  .rk-top__status { display: none; }
+  .rk-search { flex: 1 1 auto; min-width: 0; height: var(--ds-tap-target); margin-left: 0; }
+  .rk-search__icon { display: block; }
+  .rk-search select { max-width: 92px; }
+  .rk-top__settings { width: 44px; height: 44px; }
+
+  /* The same navigation, now the bottom bar. */
+  .rk-nav {
+    position: fixed; inset: auto 0 0 0; z-index: 30;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-top: 1px solid var(--ds-line); background: var(--ds-raised);
+  }
+  .rk-nav__link {
+    flex-direction: column; justify-content: center; gap: var(--ds-space-1);
+    min-width: 0; min-height: 56px; padding-inline: 2px; border-bottom: 0; font-size: var(--ds-text-xs);
+  }
+  .rk-top .rk-nav__link--active { border-top-color: var(--ds-accent); color: var(--ds-accent); background: var(--ds-accent-soft); }
+  .rk-nav__icon, .rk-nav__short { display: block; }
+  /* Five labels share 375 px: a label that does not fit ends in an ellipsis instead of widening its column. */
+  .rk-nav__short { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rk-nav__label { display: none; }
+  .rk-nav__badge { position: absolute; top: var(--ds-space-1); right: 18%; }
+
+  .auth-logout { right: var(--ds-space-3); top: calc((var(--mf-topbar-height) - 44px) / 2); width: var(--ds-tap-target); height: var(--ds-tap-target); }
+  .auth-logout__icon svg { width: var(--ds-icon-lg); height: var(--ds-icon-lg); }
+}

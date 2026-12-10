@@ -1,0 +1,148 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/media-fidelity-control/schemas/codec-lab-experiment.schema.json",
+  "title": "Codec Lab Experiment Result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "experimentId",
+    "createdAt",
+    "sample",
+    "encoder",
+    "decoder",
+    "output",
+    "metrics",
+    "environment"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "experimentId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{7,127}$"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "sample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sha256", "durationSeconds", "width", "height", "frameRate", "bitDepth", "dynamicRange"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "durationSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "frameRate": { "type": "number", "exclusiveMinimum": 0 },
+        "bitDepth": { "type": "integer", "enum": [8, 10, 12, 14, 16] },
+        "dynamicRange": { "type": "string", "enum": ["sdr", "hdr10", "hdr10plus", "dolby-vision", "hlg", "other"] },
+        "license": { "type": ["string", "null"], "maxLength": 240 },
+        "sourceUri": { "type": ["string", "null"], "format": "uri", "maxLength": 2000 },
+        "tags": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "uniqueItems": true,
+          "maxItems": 30
+        }
+      }
+    },
+    "encoder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["implementation", "version", "codec", "arguments"],
+      "properties": {
+        "implementation": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "build": { "type": ["string", "null"], "maxLength": 240 },
+        "codec": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "hardwareAccelerated": { "type": "boolean" },
+        "arguments": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 1000 },
+          "maxItems": 200
+        }
+      }
+    },
+    "decoder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["implementation", "version"],
+      "properties": {
+        "implementation": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "build": { "type": ["string", "null"], "maxLength": 240 },
+        "hardwareAccelerated": { "type": "boolean" }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "sizeBytes", "bitrateBitsPerSecond", "container", "pixelFormat", "bitDepth"],
+      "properties": {
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "sizeBytes": { "type": "integer", "minimum": 1 },
+        "bitrateBitsPerSecond": { "type": "number", "exclusiveMinimum": 0 },
+        "container": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "pixelFormat": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bitDepth": { "type": "integer", "enum": [8, 10, 12, 14, 16] },
+        "streamIntegrityPassed": { "type": "boolean" },
+        "hdrMetadataPassed": { "type": ["boolean", "null"] }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["encodeSeconds", "decodeSeconds"],
+      "properties": {
+        "encodeSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "encodeFps": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "decodeSeconds": { "type": "number", "exclusiveMinimum": 0 },
+        "decodeFps": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+        "vmaf": { "$ref": "#/$defs/metric" },
+        "xpsnr": { "$ref": "#/$defs/metric" },
+        "psnr": { "$ref": "#/$defs/metric" },
+        "ssim": { "$ref": "#/$defs/metric" },
+        "peakRamBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "peakVramBytes": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "architecture"],
+      "properties": {
+        "os": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "architecture": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cpu": { "type": ["string", "null"], "maxLength": 240 },
+        "gpu": { "type": ["string", "null"], "maxLength": 240 },
+        "gpuDriver": { "type": ["string", "null"], "maxLength": 160 },
+        "toolchain": { "type": ["string", "null"], "maxLength": 500 }
+      }
+    },
+    "notes": {
+      "type": ["string", "null"],
+      "maxLength": 4000
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "metric": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["value", "implementation"],
+      "properties": {
+        "value": { "type": "number" },
+        "implementation": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "version": { "type": ["string", "null"], "maxLength": 160 },
+        "model": { "type": ["string", "null"], "maxLength": 240 }
+      }
+    }
+  }
+}

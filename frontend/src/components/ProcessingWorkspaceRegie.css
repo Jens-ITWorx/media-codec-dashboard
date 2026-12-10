@@ -1,0 +1,152 @@
+/* Verwerking (Regiekamer spec 6.4). Tokens only: no literal colours, no !important,
+   only the three system breakpoints (designSystemBudget.test.ts). The blocks that
+   keep their own component (active workers, process details, attention, recovery,
+   candidates, automation, manual controls) keep their legacy classes for now.
+   Selectors start with .pw where a legacy `.dashboard …` or `.processing-live …`
+   rule (one class and one element, loaded later) would otherwise win. */
+
+.pw { min-width: 0; color: var(--ds-text); }
+.pw--loading { display: grid; gap: var(--ds-space-5); }
+.pw .ds-button { font-size: var(--ds-text-sm); }
+.pw .ds-rows__select { font-size: inherit; }
+.pw .ds-empty { padding: var(--ds-space-4) 0; }
+
+.pw-error {
+  display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0;
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-danger); border-radius: var(--ds-radius-sm);
+  overflow-wrap: anywhere;
+}
+.pw-error strong { color: var(--ds-danger); font-weight: var(--ds-weight-strong); }
+.pw-error p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+
+/* Conditions: one closed line when everything is ready, otherwise in full. */
+.pw-cond { display: grid; gap: var(--ds-space-2); min-width: 0; padding-bottom: var(--ds-space-3); border-bottom: 1px solid var(--ds-line); }
+.pw-cond__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2) var(--ds-space-3); }
+.pw .pw-cond__head h2 { margin: 0; font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+/* Long reasons wrap inside the line; they never push the page wider. */
+.pw-cond .ds-health__item { align-items: flex-start; max-width: 100%; }
+.pw-cond .ds-health__item > span { min-width: 0; overflow-wrap: anywhere; }
+.pw-cond .ds-health__item > .ds-icon { margin-top: 2px; }
+.pw-cond .ds-tag { height: auto; min-height: 22px; padding-block: 2px; white-space: normal; line-height: var(--ds-leading-tight); }
+.pw-cond__next { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.pw-cond__next strong { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
+.pw-cond__more > summary {
+  display: inline-flex; align-items: center; gap: var(--ds-space-2); min-height: var(--ds-control-height);
+  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: 600; cursor: pointer;
+}
+.pw-cond__more > summary:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
+.pw-cond__gates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--ds-space-6); margin: 0; padding: 0; list-style: none; }
+.pw-cond__gate {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--ds-space-3);
+  padding: var(--ds-space-2) 0; border-top: 1px solid var(--ds-line-soft);
+}
+.pw-cond__gate > .ds-icon { margin-top: 2px; color: var(--ds-text-subtle); }
+.pw-cond__gate > div { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.pw-cond__gate strong { font-weight: var(--ds-weight-strong); }
+.pw-cond__detail, .pw-cond__state { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.pw-cond__gate--ready > .ds-icon { color: var(--ds-ok); }
+.pw-cond__gate--blocked > .ds-icon, .pw-cond__gate--blocked .pw-cond__state { color: var(--ds-danger); }
+.pw-cond__gate--unknown > .ds-icon, .pw-cond__gate--unknown .pw-cond__state,
+.pw-cond__gate--inactive > .ds-icon, .pw-cond__gate--inactive .pw-cond__state { color: var(--ds-warning); }
+
+.pw-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2) var(--ds-space-3); min-width: 0; }
+.pw-bar__context { flex: 1 1 200px; min-width: 0; margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.pw-bar__actions { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
+
+/* The four tabs of the screen (Afwerking slice 1): one underlined row under the conditions. The sub-views of Nu keep
+   the boxed row of `.processing-workspace-tabs`. */
+.pw-tabs { min-width: 0; }
+.pw-tabs .detail-tabs {
+  display: flex; flex-wrap: nowrap; gap: var(--ds-space-1); min-height: 0; margin: 0; padding: 0; overflow-x: auto; overscroll-behavior-x: contain;
+  border: 0; border-bottom: 1px solid var(--ds-line); border-radius: 0; background: transparent;
+}
+.pw-tabs .detail-tab {
+  flex: 0 0 auto; gap: var(--ds-space-2); width: auto; height: auto; min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
+  border: 0; border-radius: 0; background: transparent; color: var(--ds-text-subtle);
+  font: var(--ds-weight-strong) var(--ds-text-base) / 1 var(--ds-font); white-space: nowrap; cursor: pointer;
+}
+.pw-tabs .detail-tab:hover { color: var(--ds-text); }
+.pw-tabs .detail-tab[aria-selected="true"] { background: transparent; color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
+/* After the chosen state: a focused tab shows a ring, drawn inside the row so the scroll container cannot clip it. */
+.pw-tabs .detail-tab:focus-visible, .pw-tabs .detail-tab[aria-selected="true"]:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ds-accent); }
+/* The panels lay their blocks out in markup order: the `order` of the former single column does not apply here. */
+.pw-tabs__panel { display: grid; gap: var(--ds-space-4); align-content: start; min-width: 0; }
+.pw .pw-tabs__panel > * { order: 0; min-width: 0; }
+.pw-admin { display: grid; gap: var(--ds-space-3); min-width: 0; }
+.pw-admin__empty { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.tdarr-node-controls__more > summary { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: 600; cursor: pointer; }
+
+/* What runs now, with the key facts on the right. */
+.pw-now { min-width: 0; padding-bottom: var(--ds-space-4); border-bottom: 1px solid var(--ds-line); }
+.pw-now > .ds-now { padding: 0; }
+.pw-now__file {
+  max-width: 28ch; margin: 0 0 var(--ds-space-2); overflow: hidden;
+  color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font-mono);
+  white-space: nowrap; text-overflow: ellipsis;
+}
+.pw-facts { display: grid; gap: var(--ds-space-1); min-width: 220px; margin: 0; }
+.pw-facts > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ds-space-4); }
+.pw .pw-facts dt { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.pw .pw-facts dd { margin: 0; color: var(--ds-text); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+
+/* Lists in the tabs: hairline rows over the full width. */
+.pw-list { display: grid; gap: var(--ds-space-3); min-width: 0; }
+.pw-list__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--ds-space-1) var(--ds-space-3); }
+.pw .pw-list__head h3 { margin: 0; font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.pw-list__head > span { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+.pw-list__hint { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.pw-list__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ds-space-2) var(--ds-space-4); }
+.pw-list > .ds-button { justify-self: start; }
+.pw-result { min-width: 0; padding-top: var(--ds-space-3); border-top: 1px solid var(--ds-line); }
+
+.pw-cell { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.pw-cell__name { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
+.pw-cell__mono { color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font-mono); overflow-wrap: anywhere; }
+.pw-cell__text { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); overflow-wrap: anywhere; }
+
+.pw-queue-row {
+  display: flex; align-items: center; gap: var(--ds-space-3); width: 100%; min-height: var(--ds-control-height);
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.pw .pw-queue-row { font-size: inherit; }
+.pw-queue-row:hover .pw-cell__name { text-decoration: underline; }
+.pw-queue-row:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
+.pw-queue-row__activity { display: grid; gap: var(--ds-space-1); margin-top: var(--ds-space-1); }
+.pw-progress { display: block; height: 6px; max-width: 320px; overflow: hidden; background: var(--ds-line); }
+.pw-progress > span { display: block; height: 100%; background: var(--ds-accent); }
+/* No trustworthy percentage: a fixed marker, not a bar that suggests progress. */
+.pw-progress--indeterminate > span { width: 24px; }
+
+.pw-link {
+  display: inline-flex; align-items: center; min-height: var(--ds-control-height);
+  color: var(--ds-accent); font-size: var(--ds-text-sm); font-weight: 600; text-decoration: none;
+}
+.pw-link:hover { text-decoration: underline; }
+.pw-link:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
+
+/* Between phone and wide the key facts do not fit beside the task: they move below it. */
+@media (max-width: 1180px) {
+  .pw-now > .ds-now { grid-template-columns: auto minmax(0, 1fr); }
+  .pw-now > .ds-now--idle { grid-template-columns: minmax(0, 1fr); }
+  .pw-now .ds-now__aside { grid-column: 1 / -1; }
+  .pw-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ds-space-3) var(--ds-space-5); min-width: 0; }
+  .pw-facts > div { display: grid; justify-content: start; gap: 2px; }
+  .pw .pw-facts dd { text-align: left; }
+  .pw-now__file { max-width: 100%; }
+  .pw-cond__gates { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 780px) {
+  .pw-facts { grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-1); }
+  .pw-facts > div { display: flex; justify-content: space-between; }
+  .pw .pw-facts dd { text-align: right; }
+  .pw-cond__gate { grid-template-columns: auto minmax(0, 1fr); }
+  .pw-cond__state { grid-column: 2; }
+  .pw-cond__more > summary, .pw-link, .pw-queue-row, .pw .ds-button, .pw .ds-rows__select { min-height: var(--ds-tap-target); }
+  .pw-bar__actions { width: 100%; }
+  .pw-bar__actions > .ds-button { flex: 1 1 0; }
+  .pw-progress { max-width: none; }
+  .pw-tabs .detail-tab { min-height: var(--ds-tap-target); padding: 0 var(--ds-space-3); font-size: var(--ds-text-sm); }
+  .tdarr-node-controls__more > summary { display: flex; align-items: center; min-height: var(--ds-tap-target); }
+}

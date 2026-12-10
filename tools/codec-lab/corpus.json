@@ -1,0 +1,306 @@
+{
+  "schemaVersion": 1,
+  "corpusVersion": 1,
+  "samples": [
+    {
+      "id": "four-people",
+      "title": "FourPeople",
+      "sourceUri": "https://media.xiph.org/video/derf/y4m/FourPeople_1280x720_60.y4m",
+      "license": "public-domain",
+      "licenseUri": "https://media.xiph.org/video/derf/",
+      "attribution": null,
+      "width": 1280,
+      "height": 720,
+      "frameRate": "60",
+      "sourceFrameCount": 600,
+      "pixelFormat": "yuv420p",
+      "chromaSubsampling": "4:2:0",
+      "bitDepth": 8,
+      "dynamicRange": "sdr",
+      "color": {
+        "primaries": "unspecified",
+        "transfer": "unspecified",
+        "matrix": "unspecified",
+        "range": "unspecified"
+      },
+      "tags": [
+        "natural",
+        "conferencing",
+        "group",
+        "low-motion"
+      ],
+      "segments": {
+        "baseline": {
+          "startFrame": 0,
+          "frameCount": 65,
+          "durationSeconds": 1.0833333333333333,
+          "sha256": "79c4ade08ea8b9c96f5cb0b7f06b12c33708e433682252e07eed95be22e4988b"
+        },
+        "smoke": {
+          "startFrame": 0,
+          "frameCount": 8,
+          "durationSeconds": 0.13333333333333333,
+          "sha256": "ee9281f2eace5b866e1f2ebbce869909a5798dc01bee6dc46493b74548b4ed60"
+        }
+      },
+      "chromaLocation": "420jpeg"
+    },
+    {
+      "id": "johnny",
+      "title": "Johnny",
+      "sourceUri": "https://media.xiph.org/video/derf/y4m/Johnny_1280x720_60.y4m",
+      "license": "public-domain",
+      "licenseUri": "https://media.xiph.org/video/derf/",
+      "attribution": null,
+      "width": 1280,
+      "height": 720,
+      "frameRate": "60",
+      "sourceFrameCount": 600,
+      "pixelFormat": "yuv420p",
+      "chromaSubsampling": "4:2:0",
+      "bitDepth": 8,
+      "dynamicRange": "sdr",
+      "color": {
+        "primaries": "unspecified",
+        "transfer": "unspecified",
+        "matrix": "unspecified",
+        "range": "unspecified"
+      },
+      "tags": [
+        "natural",
+        "conferencing",
+        "talking-head",
+        "low-motion"
+      ],
+      "segments": {
+        "baseline": {
+          "startFrame": 0,
+          "frameCount": 65,
+          "durationSeconds": 1.0833333333333333,
+          "sha256": "fdde1f4d17e1b6acef4d18bd6e77eaca6bc76cfa8096759a11a582a9cd973057"
+        },
+        "smoke": {
+          "startFrame": 0,
+          "frameCount": 8,
+          "durationSeconds": 0.13333333333333333,
+          "sha256": "0188691a32284cf7c27916aa11c6e7ecf956c4efef2abdc1a19fb593d1c3ede3"
+        }
+      },
+      "chromaLocation": "420jpeg"
+    },
+    {
+      "id": "kristen-and-sara",
+      "title": "KristenAndSara",
+      "sourceUri": "https://media.xiph.org/video/derf/y4m/KristenAndSara_1280x720_60.y4m",
+      "license": "public-domain",
+      "licenseUri": "https://media.xiph.org/video/derf/",
+      "attribution": null,
+      "width": 1280,
+      "height": 720,
+      "frameRate": "60",
+      "sourceFrameCount": 600,
+      "pixelFormat": "yuv420p",
+      "chromaSubsampling": "4:2:0",
+      "bitDepth": 8,
+      "dynamicRange": "sdr",
+      "color": {
+        "primaries": "unspecified",
+        "transfer": "unspecified",
+        "matrix": "unspecified",
+        "range": "unspecified"
+      },
+      "tags": [
+        "natural",
+        "conferencing",
+        "group",
+        "low-motion"
+      ],
+      "segments": {
+        "baseline": {
+          "startFrame": 0,
+          "frameCount": 65,
+          "durationSeconds": 1.0833333333333333,
+          "sha256": "072a23e3b4a9e23a82e173b1faee710587bb1c043993776579a9bc5fd3091a85"
+        },
+        "smoke": {
+          "startFrame": 0,
+          "frameCount": 8,
+          "durationSeconds": 0.13333333333333333,
+          "sha256": "2961c739b810c19a23d030526ecf57beb515442a7ef5c67c4ec817d66c496d8b"
+        }
+      },
+      "chromaLocation": "420jpeg"
+    },
+    {
+      "id": "vidyo-1",
+      "title": "vidyo1",
+      "sourceUri": "https://media.xiph.org/video/derf/y4m/vidyo1_720p_60fps.y4m",
+      "license": "public-domain",
+      "licenseUri": "https://media.xiph.org/video/derf/",
+      "attribution": null,
+      "width": 1280,
+      "height": 720,
+      "frameRate": "60",
+      "sourceFrameCount": 600,
+      "pixelFormat": "yuv420p",
+      "chromaSubsampling": "4:2:0",
+      "bitDepth": 8,
+      "dynamicRange": "sdr",
+      "color": {
+        "primaries": "unspecified",
+        "transfer": "unspecified",
+        "matrix": "unspecified",
+        "range": "unspecified"
+      },
+      "tags": [
+        "natural",
+        "conferencing",
+        "talking-head",
+        "low-motion"
+      ],
+      "segments": {
+        "baseline": {
+          "startFrame": 0,
+          "frameCount": 65,
+          "durationSeconds": 1.0833333333333333,
+          "sha256": "f5026d3d5b5c46eec3a2aac45115b64844c423510c85ba43e38ccc23f50c49c3"
+        },
+        "smoke": {
+          "startFrame": 0,
+          "frameCount": 8,
+          "durationSeconds": 0.13333333333333333,
+          "sha256": "9286701a9094c62dd06d2e59cf868f6ec9e0a4b3a37b593d80a6ce1063cdd79c"
+        }
+      },
+      "chromaLocation": "420jpeg"
+    },
+    {
+      "id": "vidyo-3",
+      "title": "vidyo3",
+      "sourceUri": "https://media.xiph.org/video/derf/y4m/vidyo3_720p_60fps.y4m",
+      "license": "public-domain",
+      "licenseUri": "https://media.xiph.org/video/derf/",
+      "attribution": null,
+      "width": 1280,
+      "height": 720,
+      "frameRate": "60",
+      "sourceFrameCount": 600,
+      "pixelFormat": "yuv420p",
+      "chromaSubsampling": "4:2:0",
+      "bitDepth": 8,
+      "dynamicRange": "sdr",
+      "color": {
+        "primaries": "unspecified",
+        "transfer": "unspecified",
+        "matrix": "unspecified",
+        "range": "unspecified"
+      },
+      "tags": [
+        "natural",
+        "conferencing",
+        "talking-head",
+        "low-motion"
+      ],
+      "segments": {
+        "baseline": {
+          "startFrame": 0,
+          "frameCount": 65,
+          "durationSeconds": 1.0833333333333333,
+          "sha256": "0fd735fb6f20a7369e82f1aa337fbcf2baea9fd54188163cd17cc09f2439ba61"
+        },
+        "smoke": {
+          "startFrame": 0,
+          "frameCount": 8,
+          "durationSeconds": 0.13333333333333333,
+          "sha256": "9c56a7589ef23f827822ee80a3c933020f43f02b6c10a18304714abfbdd8f954"
+        }
+      },
+      "chromaLocation": "420jpeg"
+    },
+    {
+      "id": "vidyo-4",
+      "title": "vidyo4",
+      "sourceUri": "https://media.xiph.org/video/derf/y4m/vidyo4_720p_60fps.y4m",
+      "license": "public-domain",
+      "licenseUri": "https://media.xiph.org/video/derf/",
+      "attribution": null,
+      "width": 1280,
+      "height": 720,
+      "frameRate": "60",
+      "sourceFrameCount": 600,
+      "pixelFormat": "yuv420p",
+      "chromaSubsampling": "4:2:0",
+      "bitDepth": 8,
+      "dynamicRange": "sdr",
+      "color": {
+        "primaries": "unspecified",
+        "transfer": "unspecified",
+        "matrix": "unspecified",
+        "range": "unspecified"
+      },
+      "tags": [
+        "natural",
+        "conferencing",
+        "talking-head",
+        "low-motion"
+      ],
+      "segments": {
+        "baseline": {
+          "startFrame": 0,
+          "frameCount": 65,
+          "durationSeconds": 1.0833333333333333,
+          "sha256": "fbc00720dbb14cafb7fcd9c6c473a3c8511b65ab67d8b05705973e42a8de46bc"
+        },
+        "smoke": {
+          "startFrame": 0,
+          "frameCount": 8,
+          "durationSeconds": 0.13333333333333333,
+          "sha256": "0e8b14920077442f1de4533999c7bc434f397b40fce00b6a17ea07c522150335"
+        }
+      },
+      "chromaLocation": "420jpeg"
+    },
+    {
+      "id": "big-buck-bunny",
+      "title": "Big Buck Bunny",
+      "sourceUri": "https://media.xiph.org/video/derf/y4m/big_buck_bunny_360p24.y4m.xz",
+      "license": "CC-BY-3.0",
+      "licenseUri": "https://peach.blender.org/about/",
+      "attribution": "(c) copyright 2008, Blender Foundation / www.bigbuckbunny.org",
+      "width": 640,
+      "height": 360,
+      "frameRate": "24",
+      "sourceFrameCount": 14315,
+      "pixelFormat": "yuv420p",
+      "chromaSubsampling": "4:2:0",
+      "bitDepth": 8,
+      "dynamicRange": "sdr",
+      "color": {
+        "primaries": "unspecified",
+        "transfer": "unspecified",
+        "matrix": "unspecified",
+        "range": "unspecified"
+      },
+      "tags": [
+        "animation",
+        "texture",
+        "naturalistic-rendering"
+      ],
+      "segments": {
+        "baseline": {
+          "startFrame": 960,
+          "frameCount": 65,
+          "durationSeconds": 2.7083333333333335,
+          "sha256": "fb842f77d158ff0a029197fb094124bba05aadc90ed86e64de76fef71012e971"
+        },
+        "smoke": {
+          "startFrame": 960,
+          "frameCount": 8,
+          "durationSeconds": 0.3333333333333333,
+          "sha256": "5444f33d17dbcc2826ca2f44f628206a0ed02cdb2100958a4aee7ff376fdeb7f"
+        }
+      },
+      "chromaLocation": "420jpeg"
+    }
+  ]
+}

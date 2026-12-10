@@ -1,0 +1,41 @@
+{
+  "name": "media-codec-dashboard",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev -w backend --if-present\" \"npm run dev -w frontend --if-present\"",
+    "build": "npm run build -w backend --if-present && npm run build -w frontend --if-present",
+    "test": "npm run test -w backend --if-present && npm run test -w frontend --if-present && npm run test:tools && npm run test:auditor && npm run test:codec-lab && npm run test:host-guard && npm run test:deployment-recovery",
+    "test:tools": "node --test tools/tdarr-quality-reporter/hdr10-fallback.test.js tools/tdarr-quality-reporter/encoder-pass.test.js tools/tdarr-quality-reporter/reconstruct-preservation-history.test.js tools/tdarr-quality-reporter/report-failure.test.js tools/tdarr-quality-reporter/reporter-transport.test.js tools/tdarr-quality-reporter/cpu-fallback.test.js tools/tdarr-quality-reporter/empty-subtitle-guard.test.js tools/tdarr-quality-reporter/gpu-vmaf-search.test.js tools/tdarr-quality-reporter/hardware-routing.test.js tools/tdarr-quality-reporter/line-endings.test.js tools/tdarr-quality-reporter/nvdec-search.test.js tools/release-acceptance/read-only-smoke.test.mjs tools/release-acceptance/operational-acceptance.test.mjs tools/release-acceptance/route-performance-sample.test.mjs tools/release-acceptance/route-performance-window.test.mjs",
+    "test:reporters": "node --test tools/tdarr-quality-reporter/hdr10-fallback.test.js tools/tdarr-quality-reporter/encoder-pass.test.js tools/tdarr-quality-reporter/reconstruct-preservation-history.test.js tools/tdarr-quality-reporter/report-failure.test.js tools/tdarr-quality-reporter/reporter-transport.test.js tools/tdarr-quality-reporter/cpu-fallback.test.js tools/tdarr-quality-reporter/empty-subtitle-guard.test.js tools/tdarr-quality-reporter/gpu-vmaf-search.test.js tools/tdarr-quality-reporter/hardware-routing.test.js tools/tdarr-quality-reporter/line-endings.test.js tools/tdarr-quality-reporter/nvdec-search.test.js",
+    "coverage": "npm run coverage -w backend --if-present && npm run coverage -w frontend --if-present",
+    "lint": "npm run lint -w backend --if-present && npm run lint -w frontend --if-present",
+    "typecheck": "npm run typecheck -w backend --if-present && npm run typecheck -w frontend --if-present",
+    "smoke:release": "node tools/release-acceptance/read-only-smoke.mjs",
+    "smoke:operational": "node tools/release-acceptance/operational-acceptance.mjs",
+    "test:auditor": "python -m unittest discover -s tools/library-quality-auditor -p test_*.py",
+    "test:codec-lab": "python -m unittest discover -s tools/codec-lab -p test_*.py",
+    "test:host-guard": "python -m unittest discover -s tools/host-resource-guard -p test_*.py",
+    "test:deployment-recovery": "python -m unittest discover -s tools/deployment-recovery -p test_*.py"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^10.0.4",
+    "eslint": "^10.9.1",
+    "nanoid": "^3.3.18",
+    "typescript-eslint": "^8.69.0"
+  },
+  "overrides": {
+    "brace-expansion": "5.0.9",
+    "js-yaml": "4.3.2",
+    "minimatch": "10.2.6"
+  },
+  "optionalDependencies": {
+    "@rolldown/binding-linux-x64-gnu": "1.1.5",
+    "@rollup/rollup-linux-x64-gnu": "4.62.2"
+  }
+}

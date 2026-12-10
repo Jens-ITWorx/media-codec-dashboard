@@ -1,0 +1,75 @@
+// media-fidelity-quality-retry-2026.18
+// Appended to the existing adaptive plugin. Every retry still runs all source,
+// HDR and sample checks, then applies the platform's bounded lower-CQ plan.
+const adaptiveBeforeQualityRetry = module.exports;
+module.exports = async (args) => {
+  const fs = require('fs');
+  const { createHash, createHmac, randomBytes } = require('crypto');
+  const user = args.variables.user;
+  const finish = outputNumber => ({ outputFileObj: args.inputFileObj, outputNumber, variables: args.variables });
+  try {
+    const sourcePath = args.originalLibraryFile && args.originalLibraryFile._id;
+    if (!sourcePath || args.inputFileObj._id !== sourcePath) throw new Error('Quality retries must start from the original source');
+    const stat = await fs.promises.stat(sourcePath);
+    const fingerprint = createHash('sha256').update(`${sourcePath}\n${stat.size}\n${stat.mtimeMs}\n${stat.ino}`).digest('hex');
+    const endpoint = new URL(fs.readFileSync('/app/configs/vmaf-tools/media-fidelity-webhook-url', 'utf8').trim());
+    endpoint.pathname = endpoint.pathname.replace(/\/$/, '') + '/retry-plan';
+    const secret = fs.readFileSync('/app/configs/vmaf-tools/media-fidelity-webhook-secret', 'utf8').trim();
+    if (!secret || endpoint.username || endpoint.password) throw new Error('Invalid quality retry endpoint configuration');
+    const requestPlan = () => new Promise((resolve, reject) => {
+      const transport = endpoint.protocol === 'http:' ? require('http') : endpoint.protocol === 'https:' ? require('https') : null;
+      if (!transport) return reject(new Error('Unsupported retry endpoint protocol'));
+      const body = JSON.stringify({ sourcePath, sourceFingerprint: fingerprint, sourceSizeBytes: stat.size, reanalysisPolicy: 'quality-search-2026.22' });
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const nonce = randomBytes(16).toString('hex');
+      const requestPath = endpoint.pathname + endpoint.search;
+      const signature = 'sha256=' + createHmac('sha256', secret).update(`${timestamp}\n${nonce}\nPOST\n${requestPath}\n`).update(body).digest('hex');
+      const request = transport.request(endpoint, { method: 'POST', timeout: 15000, headers: {
+        'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
+        'x-media-codec-webhook-secret': secret, 'x-media-codec-webhook-timestamp': timestamp,
+        'x-media-codec-webhook-nonce': nonce, 'x-media-codec-webhook-signature': signature,
+      } }, response => {
+        let data = '';
+        response.on('data', chunk => { data += chunk; if (data.length > 8192) request.destroy(new Error('Retry response too large')); });
+        response.on('end', () => {
+          if (response.statusCode !== 200) return reject(new Error(`Quality retry not admitted (HTTP ${response.statusCode})`));
+          try { resolve(JSON.parse(data)); } catch { reject(new Error('Invalid quality retry response')); }
+        });
+        response.on('error', reject);
+      });
+      request.on('timeout', () => request.destroy(new Error('Quality retry control timed out')));
+      request.on('error', reject);
+      request.end(body);
+    });
+    const plan = await requestPlan();
+    if (!Number.isInteger(plan.attempt) || plan.attempt < 1 || plan.attempt > 6
+      || (plan.attempt === 1 ? plan.cq !== null || plan.parentRunId !== null
+        : typeof plan.parentRunId !== 'string' || (plan.reanalysis === true
+          ? plan.cq !== null
+          : !Number.isFinite(plan.cq) || plan.cq < 18 || plan.cq > 41))) {
+      throw new Error('Invalid bounded quality retry plan');
+    }
+    user.media_fidelity_quality_retry = JSON.stringify({ sourceFingerprint: fingerprint, attempt: plan.attempt, parentRunId: plan.parentRunId });
+    const result = await adaptiveBeforeQualityRetry(args);
+    if (result.outputNumber === 1 && (plan.cq !== null || plan.reanalysis === true)) {
+      // The analysis can take time; honour a pause or policy change before encoding.
+      const confirmed = await requestPlan();
+      if (JSON.stringify(confirmed) !== JSON.stringify(plan)) throw new Error('Quality retry plan changed during analysis');
+      const current = await fs.promises.stat(sourcePath);
+      if (current.size !== stat.size || current.mtimeMs !== stat.mtimeMs || current.ino !== stat.ino) throw new Error('Source changed during retry analysis');
+      if (!Number.isFinite(Number(user.qual)) || Number(user.qual) < 18 || Number(user.qual) > 42 || (plan.cq !== null && Number(user.qual) < plan.cq)) throw new Error('Fresh sample analysis requires a different quality plan');
+      // The platform verifies the exact dispatched CQ on receipt of the result.
+      if (plan.cq !== null) user.qual = String(plan.cq);
+      args.jobLog(`Media Fidelity quality retry ${plan.attempt}/6: CQ ${user.qual}; encoding original source`);
+    }
+    return result;
+  } catch (error) {
+    user.media_fidelity_failure_recorded = 'false';
+    user.media_fidelity_failure_code = 'quality-retry-control-failed';
+    user.media_fidelity_failure_stage = 'Kwaliteitspoging voorbereiden';
+    user.media_fidelity_failure_detail = String(error.message || error);
+    user.media_fidelity_failure_retryable = 'false';
+    args.jobLog(`Media Fidelity retry stopped; source preserved: ${user.media_fidelity_failure_detail}`);
+    return finish(4);
+  }
+};

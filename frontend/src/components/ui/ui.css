@@ -1,0 +1,120 @@
+/* Shared UI primitives. Tokens only: no literal colours, no !important, and
+   only the three system breakpoints (enforced by designSystemBudget.test.ts). */
+
+/* One focus ring for every interactive element. It has the lowest weight (:where), so a component may draw its own
+   ring (--ds-focus) instead; no rule may take the outline away without drawing another one (designSystemBudget.test.ts). */
+:where(a, button, input, select, textarea, summary, [role="button"], [role="tab"], [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--ds-accent); outline-offset: 2px;
+}
+
+/* Small print never drops under the 13px floor (--ds-text-xs), also where no rule sets its size. */
+:where(small) { font-size: max(var(--ds-text-xs), .8333em); }
+
+.ds-icon { flex: none; width: var(--ds-icon); height: var(--ds-icon); }
+.ds-icon--lg { width: var(--ds-icon-lg); height: var(--ds-icon-lg); }
+
+.ds-visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+
+.ds-page-header {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+  gap: var(--ds-space-3) var(--ds-space-4);
+  padding-bottom: var(--ds-space-4);
+  border-bottom: 1px solid var(--ds-line-soft);
+}
+.ds-page-header__copy { min-width: 0; }
+.ds-page-header h1 {
+  margin: 0; color: var(--ds-text);
+  font: var(--ds-weight-strong) var(--ds-text-xl) / var(--ds-leading-tight) var(--ds-font);
+}
+.ds-page-header p { margin: var(--ds-space-1) 0 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.ds-page-header__actions { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
+
+/* Section heading (Afwerking slice 1): one style for every section of a screen. Two classes on the heading, so the
+   generic `.dashboard h3` rules of the parts do not set another size. */
+.ds-section-header {
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+  gap: var(--ds-space-2) var(--ds-space-4); min-width: 0;
+}
+.ds-section-header__copy { display: grid; gap: var(--ds-space-1); flex: 1 1 280px; min-width: 0; }
+.ds-section-header .ds-section-header__copy > :is(h2, h3, h4) {
+  margin: 0; color: var(--ds-text);
+  font: var(--ds-weight-strong) var(--ds-text-md) / var(--ds-leading-tight) var(--ds-font);
+}
+.ds-section-header .ds-section-header__copy > p {
+  max-width: var(--ds-measure); margin: 0; color: var(--ds-text-subtle);
+  font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); overflow-wrap: anywhere; font-family: var(--ds-font-text);
+}
+.ds-section-header__more > summary {
+  display: inline-flex; align-items: center; min-height: var(--ds-space-5); color: var(--ds-text-subtle);
+  font-size: var(--ds-text-xs); font-weight: 600; cursor: pointer;
+}
+.ds-section-header__more > summary:hover { color: var(--ds-text); }
+.ds-section-header__more > div {
+  display: grid; gap: var(--ds-space-2); max-width: var(--ds-measure); padding-top: var(--ds-space-1);
+  color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text);
+}
+.ds-section-header__more > div > p { margin: 0; }
+.ds-section-header__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2); }
+@media (max-width: 780px) {
+  .ds-section-header__more > summary { min-height: var(--ds-tap-target); }
+}
+
+.ds-status {
+  --tone: var(--ds-unknown); --tone-soft: var(--ds-unknown-soft);
+  display: inline-flex; align-items: center; gap: var(--ds-space-1);
+  min-height: 24px; padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-pill); background: var(--tone-soft); color: var(--tone);
+  font: var(--ds-weight-strong) var(--ds-text-xs) / 1 var(--ds-font); white-space: nowrap;
+}
+.ds-status--ok { --tone: var(--ds-ok); --tone-soft: var(--ds-ok-soft); }
+.ds-status--warning { --tone: var(--ds-warning); --tone-soft: var(--ds-warning-soft); }
+.ds-status--danger { --tone: var(--ds-danger); --tone-soft: var(--ds-danger-soft); }
+.ds-status--info { --tone: var(--ds-info); --tone-soft: var(--ds-info-soft); }
+
+.ds-empty {
+  display: grid; justify-items: start; gap: var(--ds-space-2);
+  padding: var(--ds-space-5) var(--ds-space-4);
+  color: var(--ds-text-subtle);
+}
+.ds-empty strong { color: var(--ds-text); font-size: var(--ds-text-md); }
+.ds-empty p { margin: 0; max-width: var(--ds-measure); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+
+.ds-skeleton { display: grid; gap: var(--ds-space-2); }
+.ds-skeleton__line { display: block; height: 14px; border-radius: var(--ds-radius-sm); background: var(--ds-overlay); }
+.ds-skeleton__line:nth-child(3n + 2) { width: 85%; }
+.ds-skeleton__line:nth-child(3n) { width: 60%; }
+@media (prefers-reduced-motion: no-preference) {
+  .ds-skeleton__line { animation: ds-skeleton-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes ds-skeleton-pulse { 50% { opacity: .55; } }
+
+@media (max-width: 780px) {
+  .ds-page-header h1 { font-size: var(--ds-text-lg); }
+}
+
+/* Secondary action button; one primary action per view uses --ds-accent. */
+.ds-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--ds-space-2);
+  min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
+  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  background: var(--ds-raised); color: var(--ds-text);
+  font: var(--ds-weight-strong) var(--ds-text-sm) / 1 var(--ds-font); text-decoration: none; cursor: pointer;
+  transition: border-color var(--ds-duration), background var(--ds-duration);
+}
+.ds-button:hover:not(:disabled) { border-color: var(--ds-accent); background: var(--ds-overlay); }
+.ds-button:focus-visible { outline: none; box-shadow: var(--ds-focus); }
+.ds-button:disabled { opacity: .6; cursor: default; }
+@media (max-width: 780px) {
+  .ds-page-header__actions .ds-button { min-height: var(--ds-tap-target); }
+}
+@media (max-width: 780px) {
+  /* Icon-only on phones; the label stays the accessible name. */
+  .ds-button__label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .ds-page-header__actions .ds-button { min-width: var(--ds-tap-target); padding: 0; }
+}

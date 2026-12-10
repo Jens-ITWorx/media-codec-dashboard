@@ -1,0 +1,161 @@
+/* Overzicht (Regiekamer spec 6.1, Afwerking slice 5). Tokens only: no literal colours, no !important,
+   only the three system breakpoints (designSystemBudget.test.ts). */
+
+.ov {
+  display: grid; gap: var(--ds-space-5); min-width: 0;
+  color: var(--ds-text); font: var(--ds-weight-regular) var(--ds-text-base) / var(--ds-leading-body) var(--ds-font);
+}
+
+/* The operating state and current worker share one surface, with admission conditions along its foot. */
+.ov-board {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  grid-template-areas: "summary task" "conditions task";
+  background: var(--ds-raised); border: 1px solid var(--ds-line); border-radius: var(--ds-radius);
+}
+.ov-board__summary {
+  grid-area: summary;
+  display: flex; align-items: flex-start; gap: var(--ds-space-3);
+  padding: var(--ds-space-5); min-width: 0;
+}
+.ov-board__icon {
+  display: grid; place-items: center; flex-shrink: 0;
+  width: var(--ds-control-height); height: var(--ds-control-height);
+  background: var(--ds-accent-soft); color: var(--ds-accent); border-radius: var(--ds-radius);
+}
+.ov-board .ds-now, .ov-board .ov-idle { grid-area: task; border-inline-start: 1px solid var(--ds-line); }
+.ov-board .ds-now {
+  grid-template-columns: auto minmax(0, 1fr); gap: var(--ds-space-2) var(--ds-space-4);
+  align-content: center;
+}
+.ov-board .ds-now > .ds-poster { grid-row: span 2; }
+.ov-board .ds-now__aside { grid-column: 2; min-width: 0; }
+.ov-board .ds-steps__label { white-space: normal; overflow-wrap: anywhere; }
+.ov-board .ds-health {
+  grid-area: conditions; align-content: start; padding: var(--ds-space-3) var(--ds-space-5);
+  background: var(--ds-canvas); border-top: 1px solid var(--ds-line);
+  border-radius: 0 0 0 var(--ds-radius);
+}
+.ov-say {
+  margin: 0; color: var(--ds-text-muted); line-height: var(--ds-leading-body);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.ov-say__lead {
+  display: block; margin-bottom: var(--ds-space-1); color: var(--ds-text);
+  font-size: var(--ds-text-xl); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight);
+}
+.ov-say__attention {
+  display: inline-flex; align-items: center; gap: var(--ds-space-1); padding: 0; border: 0; background: none; color: var(--ds-warning);
+  font: inherit; font-weight: var(--ds-weight-strong); text-align: start; cursor: pointer;
+  text-decoration: underline; text-underline-offset: .18em;
+}
+.ov-say__attention .ds-icon { vertical-align: middle; }
+.ov-todo:focus { outline: 2px solid var(--ds-accent); outline-offset: var(--ds-space-1); }
+
+/* A failed refresh: the last overview stays, with one note and a retry. */
+.ov-stale {
+  display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0; padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-warning); border-radius: var(--ds-radius-sm); overflow-wrap: anywhere;
+}
+.ov-stale p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+
+/* Te doen left (the wider column), Straks right; hairlines instead of cards. */
+.ov-duo {
+  display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start;
+  gap: var(--ds-space-5) var(--ds-space-6);
+  padding-bottom: var(--ds-space-5); border-bottom: 1px solid var(--ds-line);
+}
+.ov-duo > * { min-width: 0; }
+
+.ov-block { display: grid; align-content: start; gap: var(--ds-space-3); min-width: 0; }
+.ov-block__note { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.ov-block .ds-empty { padding: var(--ds-space-3) 0; }
+.ov-block > .ov-link { justify-self: start; }
+
+.ov-link {
+  display: inline-flex; align-items: center; min-height: var(--ds-control-height); padding: 0;
+  border: 0; background: none; color: var(--ds-accent);
+  font: 600 var(--ds-text-sm) / 1 var(--ds-font); cursor: pointer;
+}
+.ov-link:hover { text-decoration: underline; }
+.ov-link:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
+
+/* An idle worker keeps a compact summary with its specific wait reason. */
+.ov-idle {
+  display: grid; align-content: center; justify-items: start; gap: var(--ds-space-1); min-width: 0;
+  padding: var(--ds-space-4) var(--ds-space-5); overflow-wrap: anywhere;
+}
+.ov-idle__eyebrow { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: 600; }
+.ov-idle__title { margin: 0; font-size: var(--ds-text-base); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.ov-idle__reason { color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+
+/* Te doen: icon, one-line title, count and one button per line. */
+.ov-todo__list { display: grid; margin: 0; padding: 0; list-style: none; }
+.ov-todo__item {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--ds-space-3);
+  padding: var(--ds-space-2) 0; border-top: 1px solid var(--ds-line);
+}
+.ov-todo__item--danger > .ds-icon { color: var(--ds-danger); }
+.ov-todo__item--warning > .ds-icon { color: var(--ds-warning); }
+.ov-todo__item--info > .ds-icon { color: var(--ds-unknown); }
+.ov-todo__text { display: grid; gap: 2px; min-width: 0; }
+.ov-todo__title { overflow: hidden; font-weight: 600; line-height: var(--ds-leading-tight); white-space: nowrap; text-overflow: ellipsis; }
+/* A blocking line says what blocks in one muted line under its title. */
+.ov-todo__detail { color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-dense); overflow-wrap: anywhere; }
+.ov-todo__item > .ds-button { grid-column: 4; }
+.ov-todo__count { color: var(--ds-text); font-weight: var(--ds-weight-strong); font-variant-numeric: tabular-nums; text-align: right; }
+.ov-todo__count--unknown { color: var(--ds-unknown); font-weight: 600; }
+.ov-calm { display: flex; align-items: center; gap: var(--ds-space-2); margin: 0; color: var(--ds-text-muted); }
+.ov-calm > .ds-icon { color: var(--ds-ok); }
+
+.ov-now__file {
+  max-width: 24ch; margin: 0 0 var(--ds-space-2); overflow: hidden;
+  color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font-mono);
+  white-space: nowrap; text-overflow: ellipsis;
+}
+
+/* Posters keep their size on a wide page: the row fills from the left instead of stretching each poster. */
+.ov-shelf {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 128px)); gap: var(--ds-space-4) var(--ds-space-3);
+  margin: 0; padding: 0; list-style: none;
+}
+.ov-shelf > li { min-width: 0; }
+.ov-shelf__item {
+  display: grid; gap: var(--ds-space-1); width: 100%; padding: 0;
+  border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.ov-shelf__item:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
+.ov-shelf__item:hover .ov-shelf__name, .ov-shelf__item:hover .ov-shelf__state { color: var(--ds-text); }
+.ov-shelf__name, .ov-shelf__state { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: var(--ds-leading-tight); }
+.ov-shelf__name { color: var(--ds-text); font-size: var(--ds-text-sm); font-weight: 600; }
+/* The step may ask for action ("Bronbeslissing nodig"): it wraps under the episode code instead of losing its tail. */
+.ov-shelf__state { white-space: normal; overflow-wrap: break-word; color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-variant-numeric: tabular-nums; }
+/* The latest episode of a group, or the reason of an import's last step: one muted line, in full in the tooltip. */
+.ov-shelf__note { overflow: hidden; color: var(--ds-text-subtle); font-size: var(--ds-text-xs); line-height: var(--ds-leading-tight); white-space: nowrap; text-overflow: ellipsis; }
+
+.ov-next__title { display: flex; align-items: center; gap: var(--ds-space-3); min-width: 0; }
+.ov-next__title > span:last-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.ov-next__title small { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
+
+@media (max-width: 780px) {
+  .ov { gap: var(--ds-space-4); }
+  .ov-board__summary, .ov-board .ov-idle, .ov-board .ds-health { padding: var(--ds-space-3) var(--ds-space-4); }
+  .ov-board__icon { width: var(--ds-space-6); height: var(--ds-space-6); }
+  .ov-say__lead { font-size: var(--ds-text-lg); }
+  .ov-say__attention { min-height: var(--ds-tap-target); }
+  .ov-duo { grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-4); padding-bottom: var(--ds-space-4); }
+  .ov-link, .ov-todo__item > .ds-button { min-height: var(--ds-tap-target); }
+  /* The title may wrap on a phone; count and button stay on the first line. */
+  .ov-todo__title { white-space: normal; overflow-wrap: break-word; }
+  /* The poster row scrolls inside its own container, never the page. */
+  .ov-shelf { display: flex; gap: var(--ds-space-3); overflow-x: auto; padding-bottom: var(--ds-space-2); scroll-snap-type: x proximity; }
+  .ov-shelf > li { flex: 0 0 104px; scroll-snap-align: start; }
+  .ov-shelf__item { min-height: var(--ds-tap-target); }
+}
+
+/* Between phone and wide Straks is too narrow beside Te doen: stack the two columns, Te doen first. */
+@media (max-width: 1180px) {
+  .ov-board { grid-template-columns: minmax(0, 1fr); grid-template-areas: "summary" "task" "conditions"; }
+  .ov-board .ds-health { border-radius: 0 0 var(--ds-radius) var(--ds-radius); }
+  .ov-board .ds-now, .ov-board .ov-idle { border-inline-start: 0; border-top: 1px solid var(--ds-line); }
+  .ov-duo { grid-template-columns: minmax(0, 1fr); }
+}

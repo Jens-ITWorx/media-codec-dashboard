@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "experimentId": "sample-a-av1-cq30-run-0001",
+  "createdAt": "2026-09-06T00:00:00Z",
+  "sample": {
+    "id": "open-sample-a",
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "durationSeconds": 60,
+    "width": 3840,
+    "height": 2160,
+    "frameRate": 24,
+    "bitDepth": 10,
+    "dynamicRange": "hdr10",
+    "license": "synthetic-example-only",
+    "sourceUri": "https://example.invalid/open-sample-a",
+    "tags": ["high-motion", "texture"]
+  },
+  "encoder": {
+    "implementation": "example-encoder",
+    "version": "1.0.0",
+    "build": "synthetic-build",
+    "codec": "av1",
+    "hardwareAccelerated": false,
+    "arguments": ["--quality", "30"]
+  },
+  "decoder": {
+    "implementation": "example-decoder",
+    "version": "1.0.0",
+    "build": null,
+    "hardwareAccelerated": false
+  },
+  "output": {
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "sizeBytes": 125000000,
+    "bitrateBitsPerSecond": 16666666.67,
+    "container": "mkv",
+    "pixelFormat": "yuv420p10le",
+    "bitDepth": 10,
+    "streamIntegrityPassed": true,
+    "hdrMetadataPassed": true
+  },
+  "metrics": {
+    "encodeSeconds": 900,
+    "encodeFps": 1.6,
+    "decodeSeconds": 30,
+    "decodeFps": 48,
+    "vmaf": null,
+    "xpsnr": {
+      "value": 43.2,
+      "implementation": "example-metric-tool",
+      "version": "1.0.0",
+      "model": null
+    },
+    "psnr": null,
+    "ssim": null,
+    "peakRamBytes": 4294967296,
+    "peakVramBytes": null
+  },
+  "environment": {
+    "os": "Linux",
+    "architecture": "x86_64",
+    "cpu": "synthetic-cpu",
+    "gpu": null,
+    "gpuDriver": null,
+    "toolchain": "synthetic example; not benchmark evidence"
+  },
+  "notes": "Synthetic contract example only. Values are not codec performance claims."
+}

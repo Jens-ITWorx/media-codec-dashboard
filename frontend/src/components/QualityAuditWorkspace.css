@@ -1,0 +1,39 @@
+/* Kwaliteit: playback evidence and secondary analysis.
+   Regiekamer slice 9: these classes kept their names; their rules were rewritten in place on
+   the design tokens. Tokens only: no literal colours, no !important, only the system breakpoints
+   (enforced by designSystemBudget.test.ts). */
+
+.quality-secondary-analysis, .quality-playback-evidence {
+  margin-block: var(--ds-space-3); border: 1px solid var(--ds-line-soft); border-radius: var(--ds-radius); background: var(--ds-canvas);
+}
+.quality-secondary-analysis > summary, .quality-playback-evidence > summary {
+  min-height: 44px; padding: var(--ds-space-3) 14px; color: var(--ds-text); font-size: var(--ds-text-sm); cursor: pointer;
+}
+.quality-secondary-analysis > :not(summary) { margin-inline: var(--ds-space-3); }
+.quality-secondary-analysis > .quality-passport { margin-bottom: var(--ds-space-3); }
+.quality-playback-evidence .quality-av1-clarifier { margin: 0 var(--ds-space-3) var(--ds-space-3); }
+.playback-overview__file { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.playback-overview__category-select { display: none; }
+.playback-overview__entry {
+  min-width: 0; padding: var(--ds-space-2); border: 1px solid var(--ds-line-soft); border-radius: var(--ds-radius); background: var(--ds-canvas);
+}
+.playback-overview__entry > details { padding: 6px var(--ds-space-1) 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.playback-overview__entry > details summary { min-height: 36px; color: var(--ds-text); cursor: pointer; }
+.playback-overview__entry > details p { margin: var(--ds-space-1) 0; }
+.playback-overview__more > summary { min-height: 40px; color: var(--ds-text); cursor: pointer; }
+@media (max-width: 780px) {
+  .playback-overview { gap: 6px; padding: var(--ds-space-2) 10px; }
+  .playback-overview > header { min-height: 0; }
+  .playback-overview > header .panel__meta { display: none; }
+  .playback-overview > header h2 { margin: 0; font-size: var(--ds-text-sm); line-height: 1.25; white-space: nowrap; }
+  .playback-overview__categories { display: none; }
+  .playback-overview__category-select { min-width: 0; display: flex; align-items: center; gap: var(--ds-space-2); }
+  .playback-overview__category-select > span { flex: 0 0 auto; color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+  .playback-overview__category-select select { min-width: 0; min-height: 44px; flex: 1 1 auto; padding: 6px var(--ds-space-2); font-size: var(--ds-text-xs); }
+  .playback-overview__more > summary { min-height: 36px; padding-block: 6px; font-size: var(--ds-text-xs); }
+  .playback-overview__file { grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-1); padding: var(--ds-space-2); font-size: var(--ds-text-xs); }
+  .playback-overview__file small { font-size: var(--ds-text-xs); line-height: var(--ds-leading-dense); }
+  .playback-overview__entry { padding: 6px; }
+  .playback-overview__entry > details { padding-top: 2px; }
+  .playback-overview__entry > details summary { min-height: 32px; }
+}

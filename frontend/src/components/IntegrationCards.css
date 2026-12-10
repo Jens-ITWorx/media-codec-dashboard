@@ -1,0 +1,39 @@
+/* Connection cards on Instellingen.
+   Regiekamer slice 9: these classes kept their names; their rules were rewritten in place on
+   the design tokens. Tokens only: no literal colours, no !important, only the system breakpoints
+   (enforced by designSystemBudget.test.ts). */
+
+.integration-cards { display: grid; gap: var(--ds-space-3); margin-bottom: 20px; }
+.integration-cards > header h3 { margin: 0; font-size: var(--ds-text-md); }
+.integration-cards > header p { margin: var(--ds-space-1) 0 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.integration-cards ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.integration-card {
+  display: grid; align-content: start; gap: 6px; min-width: 0; padding: var(--ds-space-3) 14px; border: 1px solid var(--ds-line);
+  border-radius: var(--ds-radius); background: var(--ds-canvas);
+}
+.integration-card > p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.integration-card > small { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.integration-card__problem,
+.dashboard small.integration-card__problem,
+.integration-card > small.integration-card__problem,
+.integration-card__actions [role="status"].integration-card__problem {
+  color: var(--ds-danger);
+}
+.integration-card__head { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-2); }
+.integration-card__head strong { min-width: 0; overflow-wrap: anywhere; }
+.integration-card__state {
+  flex: 0 0 auto; padding: 2px var(--ds-space-2); border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); font-size: var(--ds-text-xs);
+  font-weight: 600;
+}
+.integration-card--connected { border-left: 3px solid var(--ds-ok); }
+.integration-card--connected .integration-card__state { color: var(--ds-ok); }
+.integration-card--attention { border-left: 3px solid var(--ds-warning); }
+.integration-card--attention .integration-card__state { color: var(--ds-warning); }
+.integration-card--off, .integration-card--untested { border-left: 3px solid var(--ds-line); }
+.integration-card__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2); margin-top: var(--ds-space-1); }
+.integration-card__actions [role="status"] { color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.integration-card details { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.integration-card details summary { cursor: pointer; }
+.integration-card dl { display: grid; gap: var(--ds-space-1); margin: 6px 0 0; }
+.integration-card dl div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 6px; }
+.integration-card dd { margin: 0; overflow-wrap: anywhere; }

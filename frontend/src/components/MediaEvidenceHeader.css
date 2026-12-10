@@ -1,0 +1,19 @@
+/* Evidence header of a media detail.
+   Regiekamer slice 9: these classes kept their names; their rules were rewritten in place on
+   the design tokens. Tokens only: no literal colours, no !important, only the system breakpoints
+   (enforced by designSystemBudget.test.ts). */
+
+.media-evidence-header {
+  display: grid; gap: .6rem; padding: .85rem 1rem; border: 1px solid var(--ds-line-soft); border-radius: var(--ds-radius);
+  background: var(--ds-raised);
+}
+.media-evidence-header p { margin: 0; }
+.media-evidence-header__summary { color: var(--ds-text); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); overflow-wrap: anywhere; }
+.media-evidence-header__outcome { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
+.media-evidence-header__outcome strong { color: var(--ds-text); font-size: var(--ds-text-xs); }
+.media-evidence-header__outcome span { color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.media-evidence-header > details > summary { color: var(--ds-text-muted); cursor: pointer; font-size: var(--ds-text-xs); }
+.media-evidence-header dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: .5rem; margin: .65rem 0 0; }
+.media-evidence-header dl div { min-width: 0; padding: .5rem .6rem; border: 1px solid var(--ds-line-soft); border-radius: var(--ds-radius); }
+.media-evidence-header dt { color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.media-evidence-header dd { margin: .2rem 0 0; color: var(--ds-text); font-size: var(--ds-text-xs); overflow-wrap: anywhere; }

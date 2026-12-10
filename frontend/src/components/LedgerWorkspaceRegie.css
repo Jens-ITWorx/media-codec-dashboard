@@ -1,0 +1,191 @@
+/* Geschiedenis and Inzichten (Regiekamer spec 6.5). Tokens only: no literal colours,
+   no !important, only the three system breakpoints (designSystemBudget.test.ts).
+   Selectors carry two classes where a legacy `.dashboard button|input|select|dt`
+   rule (one class and one element, loaded later) would otherwise win. The evidence
+   drawer renders outside `.dashboard` and `.gs`: its selectors start at `.gs-drawer`.
+   LedgerEvidence and the statistics charts keep their own markup and legacy classes;
+   only the boxes around them are flattened here. Nothing in this file is sticky. */
+
+/* Tab row: Geschiedenis | Inzichten. Two routes, one screen. The page header above it gives its own
+   hairline to the tab row, so the two do not stack. */
+.route-header:has(+ .gs-tabs) { margin-bottom: 0; }
+.route-header:has(+ .gs-tabs) .ds-page-header { padding-bottom: 0; border-bottom: 0; }
+.gs-tabs { display: flex; gap: var(--ds-space-5); min-width: 0; border-bottom: 1px solid var(--ds-line); font-family: var(--ds-font); }
+.dashboard .gs-tabs a {
+  display: inline-flex; align-items: center; min-height: var(--ds-control-height); padding: 0 var(--ds-space-1);
+  color: var(--ds-text-subtle); font-size: var(--ds-text-base); font-weight: 600; text-decoration: none;
+}
+.dashboard .gs-tabs a:hover { color: var(--ds-text); }
+/* The open tab is underlined and brighter, so it does not depend on colour alone. */
+.dashboard .gs-tabs a[aria-current="page"] { color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
+/* After the rule of the open tab: a focused open tab shows the ring, not only its underline. */
+.dashboard .gs-tabs a:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
+
+.gs, .gs-current { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-3); min-width: 0; color: var(--ds-text); font-family: var(--ds-font); }
+.gs .ds-button, .gs-drawer .ds-button, .gs-insights .ds-button { font-size: var(--ds-text-sm); }
+
+/* View switch and export on one line under the tabs. */
+.gs-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ds-space-2) var(--ds-space-4); min-width: 0; }
+.gs-seg { display: inline-flex; flex: none; justify-self: start; max-width: 100%; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); overflow-x: auto; }
+.gs .gs-seg button {
+  display: inline-flex; flex: none; align-items: center; min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
+  border: 0; border-radius: 0; background: none; color: var(--ds-text-subtle);
+  font: 600 var(--ds-text-sm) / 1 var(--ds-font); white-space: nowrap; cursor: pointer;
+}
+.gs .gs-seg button + button { border-left: 1px solid var(--ds-line); }
+.gs .gs-seg button:hover { color: var(--ds-text); }
+/* The chosen segment is raised and underlined, so it does not depend on colour alone. */
+.gs .gs-seg button[aria-pressed="true"] { background: var(--ds-raised); color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
+/* The box scrolls sideways and so clips on both axes: the focus ring is drawn inside the button. After the chosen
+   segment, so a focused chosen segment shows the ring. */
+.gs .gs-seg button:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ds-accent); }
+
+/* Filter row: outcome, then period, search, sorting and the hidden filters on one calm line. */
+.gs-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-2); min-width: 0; padding-bottom: var(--ds-space-3); border-bottom: 1px solid var(--ds-line); }
+.gs-filters__row { display: flex; flex-wrap: wrap; align-items: start; gap: var(--ds-space-2) var(--ds-space-4); min-width: 0; }
+.gs-field, .gs-filters .ledger-period label { display: grid; gap: var(--ds-space-1); min-width: 0; }
+.gs-field { flex: 0 1 200px; }
+.gs-field--search { flex: 1 1 220px; }
+.gs-field > span, .gs-filters .ledger-period label > span { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
+.gs-filters .gs-field :is(input, select), .gs-filters .ledger-period :is(input, select) {
+  width: 100%; min-width: 0; min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
+  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  background: var(--ds-canvas); color: var(--ds-text); color-scheme: dark;
+  font: var(--ds-weight-regular) var(--ds-text-sm) / 1 var(--ds-font);
+}
+.gs-filters .gs-field :is(input, select):focus-visible, .gs-filters .ledger-period :is(input, select):focus-visible { outline: none; box-shadow: var(--ds-focus); }
+/* The period block: its select, the two dates of a custom range beside it, and its note on its own line. */
+.gs-filters .ledger-period { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: start; gap: var(--ds-space-1) var(--ds-space-3); min-width: 0; }
+.gs-filters .ledger-period > label { flex: 0 1 170px; }
+.gs-filters .ledger-period__dates { display: grid; flex: 0 1 300px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ds-space-2); min-width: 0; }
+/* The note takes the width of the controls above it and never widens the block by itself. */
+.gs-filters .ledger-period__hint { flex: 0 0 auto; width: 0; min-width: 100%; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+
+/* "Meer filters": closed it is one control at the end of the row; opened it takes its own line. */
+.gs-more { min-width: 0; padding-top: calc(var(--ds-text-xs) * 1.2 + var(--ds-space-1)); }
+.gs-more[open] { flex: 1 0 100%; order: 1; padding-top: 0; }
+.gs-more > summary {
+  display: inline-flex; align-items: center; gap: var(--ds-space-2); min-height: var(--ds-control-height);
+  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: 600; cursor: pointer;
+}
+.gs .gs-more > summary:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
+.gs-more > summary b { color: var(--ds-text-subtle); font-weight: var(--ds-weight-regular); font-variant-numeric: tabular-nums; }
+.gs-more__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--ds-space-3); padding-top: var(--ds-space-2); }
+.gs-filters__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2) var(--ds-space-4); margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+
+/* Summary of the whole selection, the count of this page and the state of the list. */
+.gs-summary { max-width: var(--ds-measure); margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.gs-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-1) var(--ds-space-4); min-width: 0; }
+.gs-count, .gs-refreshing { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+/* A reason several rows with the same outcome share, said once above the rows (Afwerking slice 3). */
+.gs-legend { max-width: var(--ds-measure); margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.gs-legend__reason { color: var(--ds-text); }
+.gs-hint { max-width: var(--ds-measure); margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+.gs-error {
+  display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0; padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-danger); border-radius: var(--ds-radius-sm); font-family: var(--ds-font); overflow-wrap: anywhere;
+}
+.gs-error--stale { border-color: var(--ds-warning); }
+.gs-error p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+.gs-error strong { color: var(--ds-text); font-size: var(--ds-text-md); }
+.gs .ds-empty, .gs-insights .ds-empty { padding: var(--ds-space-4) 0; }
+
+/* Loading: placeholder rows with the height of the real rows. */
+.gs .gs-loading .ds-skeleton { gap: 0; }
+.gs .gs-loading .ds-skeleton__line {
+  width: 100%; height: var(--ds-row); border-top: 1px solid var(--ds-line); border-radius: 0;
+  background: linear-gradient(var(--ds-overlay), var(--ds-overlay)) left center / 40% 14px no-repeat;
+}
+
+/* Rows. Long text wraps; nothing in a cell is cut off. */
+.gs .ds-rows__select { font-size: inherit; }
+.gs .ds-rows__cell { overflow-wrap: anywhere; }
+.gs .ds-rows .ds-tag { height: auto; min-height: 22px; padding-block: 2px; line-height: var(--ds-leading-tight); white-space: normal; }
+.gs-cell { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.gs-cell__name { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
+.gs-cell__text { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.gs-cell__path { color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-body) var(--ds-font-mono); }
+.gs-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ds-space-2) var(--ds-space-4); padding-top: var(--ds-space-2); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+
+/* All attempts: the same filter row, one hairline row per attempt. */
+.gs-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--ds-space-2) var(--ds-space-4); min-width: 0; }
+.gs-head > div { flex: 1 1 320px; min-width: 0; }
+.gs .gs-head h2 { margin: 0; color: var(--ds-text); font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.gs-head p { max-width: var(--ds-measure); margin: var(--ds-space-1) 0 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+.gs-filters--attempts .gs-filters__row { align-items: end; }
+.gs-attempts { display: grid; min-width: 0; }
+.gs-attempt {
+  display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: var(--ds-space-1) var(--ds-space-4);
+  min-width: 0; padding: var(--ds-space-3) 0; border-top: 1px solid var(--ds-line); font-size: var(--ds-text-base);
+}
+.gs-attempt__reason { grid-column: 1 / -1; min-width: 0; margin: 0; padding-left: var(--ds-space-3); border-left: 2px solid var(--ds-danger); color: var(--ds-text); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); overflow-wrap: anywhere; }
+.gs-attempt > details { grid-column: 1 / -1; min-width: 0; }
+.gs-attempt > details > summary { display: inline-flex; align-items: center; min-height: var(--ds-control-height); color: var(--ds-text-muted); font-size: var(--ds-text-sm); cursor: pointer; }
+.gs-attempt > details p { margin: var(--ds-space-1) 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.gs-attempt > details code { color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-body) var(--ds-font-mono); overflow-wrap: anywhere; }
+
+/* Evidence drawer (outside .dashboard). LedgerEvidence keeps its own classes below this head. */
+.gs-drawer { display: grid; gap: var(--ds-space-4); min-width: 0; color: var(--ds-text); font-family: var(--ds-font); }
+.gs-drawer__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--ds-space-3); min-width: 0; padding-bottom: var(--ds-space-3); border-bottom: 1px solid var(--ds-line); }
+.gs-drawer__head > div { min-width: 0; }
+.gs-drawer__head h2 { margin: var(--ds-space-1) 0 0; color: var(--ds-text); font: var(--ds-weight-strong) var(--ds-text-lg) / var(--ds-leading-tight) var(--ds-font); overflow-wrap: anywhere; }
+.gs-drawer__head p { margin: var(--ds-space-1) 0 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.gs-drawer__reason { margin: 0; padding: var(--ds-space-2) var(--ds-space-3); border-left: 2px solid var(--ds-line); color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.gs-drawer__reason--danger { border-left-color: var(--ds-danger); color: var(--ds-text); }
+.gs-drawer__gone { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+.gs-drawer .ledger-detail__grid { margin-top: 0; }
+.gs-drawer .ledger-evidence { margin-top: 0; }
+
+/* Inzichten: one statement, the key figures with the verified saving first, then the existing panels without card looks. */
+.gs-insights { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-4); min-width: 0; color: var(--ds-text); font-family: var(--ds-font); }
+.gs-statement { max-width: var(--ds-measure); margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-base); line-height: var(--ds-leading-body); }
+/* Afwerking slice 4: six key figures on 6, 3 or 2 columns, so every row is full. */
+.gs-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--ds-space-4) var(--ds-space-5); min-width: 0; margin: 0; padding: var(--ds-space-4) 0; border-block: 1px solid var(--ds-line); }
+.gs-tile { display: grid; align-content: start; gap: var(--ds-space-1); min-width: 0; }
+.gs-insights .gs-tile dt { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: 600; }
+.gs-tile dd { margin: 0; color: var(--ds-text); font-size: var(--ds-text-lg); font-weight: var(--ds-weight-regular); line-height: var(--ds-leading-tight); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.gs-tile--lead dd { font-size: var(--ds-text-xl); font-weight: var(--ds-weight-strong); }
+.gs-tile__note { display: block; margin-top: var(--ds-space-1); color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: var(--ds-weight-regular); line-height: var(--ds-leading-tight); }
+.gs-insights .stats-panel, .gs-insights .stats-disclosure {
+  border: 0; border-top: 1px solid var(--ds-line); border-radius: 0; background: none; box-shadow: none;
+}
+.gs-insights .stats-panel { padding: var(--ds-space-4) 0 0; }
+.gs-insights .stats-disclosure > .stats-panel, .gs-insights .stats-disclosure > .stats-grid { margin-inline: 0; }
+.gs-insights .stats-quality-radar > div, .gs-insights .stats-workflow-funnel > div, .gs-insights .stats-evidence-grid article,
+.gs-insights .stats-evidence-grid > button, .gs-insights .stats-quality-history__list > button, .gs-insights .stats-quality-run-detail,
+.gs-insights .stats-panel--preservation .stats-distribution__row {
+  border-radius: var(--ds-radius-sm); background: none; box-shadow: none;
+}
+.gs-insights .stats-grid { gap: var(--ds-space-4) var(--ds-space-6); }
+
+@media (max-width: 1180px) {
+  .gs-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 780px) {
+  .gs-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gs-tabs { gap: var(--ds-space-4); }
+  .dashboard .gs-tabs a, .gs .gs-seg button, .gs .ds-button, .gs-drawer .ds-button, .gs-insights .ds-button, .gs .ds-rows__select,
+  .gs-more > summary, .gs-attempt > details > summary { min-height: var(--ds-tap-target); }
+  .gs-filters .gs-field :is(input, select), .gs-filters .ledger-period :is(input, select) { min-height: var(--ds-tap-target); font-size: var(--ds-text-md); }
+  /* Search takes its own line; period and sorting share one; the dates of a custom range take the full width. */
+  .gs-field, .gs-filters .ledger-period > label { flex: 1 1 140px; }
+  .gs-field--search, .gs-filters .ledger-period, .gs-filters .ledger-period__dates { flex: 1 1 100%; }
+  /* Alle pogingen: a field with a choice list gets the width its longest choice needs ("Alle foutcategorieën"). */
+  .gs-filters--attempts .gs-field:has(select) { flex: 1 1 220px; }
+  /* A custom period: the two dates under each other, as LedgerPeriodFilter.css asks for on a phone. */
+  .gs-filters .ledger-period__dates { grid-template-columns: minmax(0, 1fr); }
+  /* All six outcomes visible: the group wraps instead of scrolling sideways. Hairlines between the segments come
+     from the gap over the line colour, so every wrapped row is separated the same way. */
+  .gs-filters .gs-seg { flex-wrap: wrap; gap: 1px; background: var(--ds-line); }
+  .gs .gs-filters .gs-seg button { flex: 1 1 auto; justify-content: center; border-left: 0; }
+  .gs .gs-filters .gs-seg button:not([aria-pressed="true"]) { background: var(--ds-canvas); }
+  .gs-more { padding-top: 0; }
+  /* The export is icon-only on a phone; its label stays the accessible name. */
+  .gs-bar .ds-button { min-width: var(--ds-tap-target); }
+  /* Two lines per file: title and outcome, then the explanation; saving and time follow in small type. */
+  .gs .ds-rows__row { align-items: start; gap: var(--ds-space-1) var(--ds-space-3); }
+  .gs .ds-rows__cell:first-child { flex: 1 1 55%; min-width: 0; }
+  .gs .ds-rows__cell:nth-child(2) { flex: 0 1 auto; padding-top: var(--ds-space-3); }
+  .gs .ds-rows__cell:nth-child(3) { flex: 1 0 100%; }
+  .gs-attempt { grid-template-columns: minmax(0, 1fr); }
+}

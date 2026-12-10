@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">Media Codec Dashboard</title>
+  <defs>
+    <linearGradient id="background" x1="24" y1="18" x2="226" y2="238" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#17383b"/>
+      <stop offset="0.55" stop-color="#0d2024"/>
+      <stop offset="1" stop-color="#091417"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="70" y1="48" x2="190" y2="206" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7ee7df"/>
+      <stop offset="1" stop-color="#31aeb8"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#background)"/>
+  <rect x="10" y="10" width="236" height="236" rx="50" fill="none" stroke="#d9bd8d" stroke-opacity="0.18" stroke-width="2"/>
+  <circle cx="128" cy="126" r="85" fill="#3ebac0" opacity="0.055"/>
+  <g fill="#49bbc0" fill-opacity="0.08" stroke="url(#mark)" stroke-linecap="round" stroke-linejoin="round" stroke-width="7" filter="url(#glow)">
+    <path d="M128 39 193 77v104l-65 37-65-37V77Z"/>
+    <path d="M128 39v179"/>
+    <path d="m63 77 65 37 65-37"/>
+    <path d="m63 181 65-37 65 37"/>
+  </g>
+</svg>

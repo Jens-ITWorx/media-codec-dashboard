@@ -1,12 +1,32 @@
 # Media Fidelity Control
 
-A self-hosted quality-control plane for media libraries managed by **Sonarr**, **Radarr** and **Tdarr**.
+**A self-hosted quality dashboard for Sonarr, Radarr and Tdarr libraries.**
 
-Media Fidelity Control (repository and service name: *Media Codec Dashboard*) is not another transcoder. Tdarr stays the execution engine. This dashboard decides which sources are trustworthy enough to re-encode, hands approved files to Tdarr through guarded batches, and records whether every result has objective comparison evidence (VMAF or XPSNR) plus intact HDR, audio, subtitle and container streams.
+Media Fidelity Control, available in the **Media Codec Dashboard** repository, tracks the evidence behind every re-encode. Assess source files, review which ones qualify for processing, follow the Tdarr queue and verify the resulting video, audio and subtitle streams.
 
-Each media file keeps a persistent identity in SQLite and moves through one operator loop:
+[Run with Docker](#deployment-with-docker-compose) · [Operations guide](docs/OPERATIONS.md) · [Connect Tdarr](docs/TDARR_NETWORKING.md) · [Security policy](SECURITY.md)
 
-**Assess → Review → Process → Verify**
+![Media detail view showing the source codec, resolution and file information for a fictional film](docs/examples/screenshots/media-details.webp)
+
+## From source file to verified result
+
+The screenshots use fictional media and queue data in the current Dutch-language interface.
+
+### Assess the source
+
+Open a media record from **Bibliotheek** to inspect its codec, resolution, source size and file details. Use that information with **Kwaliteit** to decide whether to preserve the source, look for a better one or consider re-encoding.
+
+### Review and process
+
+Review eligible candidates in **Verwerking** before sending a batch to Tdarr. The dashboard checks the path mapping, storage reserve and Flow setup at handoff. The processing view shows active workers and separates work in progress from pending and completed tasks.
+
+![Media Codec Dashboard showing a Tdarr worker, its progress, and the active processing queue](docs/examples/screenshots/tdarr-processing.webp)
+
+### Verify the outcome
+
+Use **Resultaten** and the history of an individual file to review its processing record. The Tdarr Flow reporter sends objective comparisons such as VMAF or XPSNR and checks whether expected HDR, audio and subtitle streams survived. The dashboard records whether that evidence supports replacing the original.
+
+![Media detail history tab showing the processing evidence view for a fictional file](docs/examples/screenshots/media-history.webp)
 
 ## Features
 
@@ -65,7 +85,7 @@ npm run dev
 
 API keys are always read from files (`*_API_KEY_FILE`), never from plain environment variables or the frontend.
 
-## Deployment (Docker Compose)
+## Deployment with Docker Compose
 
 1. Copy the [example environment file](.env.example) to `.env` in the deployment directory.
 2. Create the secret files in `secrets/` (`sonarr_api_key`, `radarr_api_key`, `app_access_token`, `webhook_shared_secret`). Generate tokens with `openssl rand -base64 32`.

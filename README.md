@@ -65,15 +65,15 @@ npm run dev
 
 API keys are always read from files (`*_API_KEY_FILE`), never from plain environment variables or the frontend.
 
-## Deployment (Docker Compose / Unraid)
+## Deployment (Docker Compose)
 
-1. Copy `deploy/unraid/.env.example` to `.env` in the deployment directory.
+1. Copy the [example environment file](.env.example) to `.env` in the deployment directory.
 2. Create the secret files in `secrets/` (`sonarr_api_key`, `radarr_api_key`, `app_access_token`, `webhook_shared_secret`). Generate tokens with `openssl rand -base64 32`.
 3. Make `data/` writable for uid/gid `1000`; the hardened container runs as that user.
 4. For Tdarr callbacks, create the external network named by `MEDIA_CONTROL_NETWORK` (default `media-codec-control`) and attach the dashboard and the Tdarr containers. See [docs/TDARR_NETWORKING.md](docs/TDARR_NETWORKING.md).
 5. Start the stack with `docker compose up -d --build`.
 
-The container listens on port `1211`, bound to `127.0.0.1` by default. Put it behind an HTTPS reverse proxy, set `PUBLIC_BASE_URL` to that HTTPS origin and `TRUST_PROXY_HOPS` to the number of trusted proxies. An Unraid template is available in [deploy/unraid](deploy/unraid).
+The container listens on port `1211`, bound to `127.0.0.1` by default. Put it behind an HTTPS reverse proxy, set `PUBLIC_BASE_URL` to that HTTPS origin and `TRUST_PROXY_HOPS` to the number of trusted proxies.
 
 ### Webhook endpoints
 
@@ -136,7 +136,6 @@ tools/
   host-resource-guard/       Tdarr pressure guard for the host
   deployment-recovery/       Image-switch release executor with rollback
   release-acceptance/        Smoke and route-performance probes
-deploy/unraid/               Unraid template and example environment
 docs/                        Guides and contracts (see below)
 ```
 

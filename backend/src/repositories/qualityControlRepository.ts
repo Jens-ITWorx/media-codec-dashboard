@@ -2,7 +2,7 @@ import { qualitySnapshotContentIdentity, qualitySnapshotIdentity } from "../doma
 import { normalizeVolatileProbeText } from "../domain/volatileProbeText";
 
 import type { DatabaseConnection } from "../db/connection";
-import { classifyPreservation, parsePreservationEvidence, type PreservationDisposition, type PreservationEvidence, type PreservationReasonCode } from "../domain/preservation";
+import { classifyPreservation, parsePreservationEvidence, PRESERVATION_VERDICT, type PreservationDisposition, type PreservationEvidence, type PreservationReasonCode } from "../domain/preservation";
 import type { MediaDecisionCode, QualityAuditItem, SourceDispositionCode } from "../services/qualityReportStore";
 
 export type SourceConfidence = "high" | "medium" | "low";
@@ -282,6 +282,21 @@ function playbackBlocksEncoding(row: Pick<WorkflowRow, "assessment_source_reason
   return row.assessment_source_reason_code === "playback-dolby-vision-only" || row.assessment_source_reason_code === "playback-hdr10-fallback-unconfirmed";
 }
 
+type KeptFile = Pick<WorkflowRow, "run_state" | "error" | "preservation_reason" | "policy_version" | "action_priority" | "source_confidence" | "source_tier" | "recommendation" | "probe_error">;
+
+/** The verdict on a file that was deliberately kept, or null when its last run did not keep it (or by a rule that no longer holds). */
+function keptFileVerdict(row: KeptFile): PreservationDisposition | null {
+  if (!isPreservedRun(row) || isSupersededDynamicHdrProtection(row)) return null;
+  return classifyPreservation({
+    reason: row.preservation_reason,
+    priority: row.action_priority,
+    confidence: row.source_confidence,
+    sourceTier: row.source_tier,
+    recommendation: row.recommendation,
+    probeError: row.probe_error,
+  });
+}
+
 function assessmentWorkflowState(row: Pick<WorkflowRow,
   "report_item_id" | "assessment_source_reason_code" | "probe_error" | "codec" | "action_priority" | "source_confidence"
 >): QualityWorkflowState {
@@ -345,15 +360,7 @@ function deriveWorkflowState(row: WorkflowStateEvidence): QualityWorkflowState {
   if (row.run_state === "queued" || row.run_state === "processing") return "processing";
   if (playbackBlocksEncoding(row)) return "source-review";
   if (isPreservedRun(row) && !isSupersededDynamicHdrProtection(row)) {
-    const disposition = classifyPreservation({
-      reason: row.preservation_reason,
-      priority: row.action_priority,
-      confidence: row.source_confidence,
-      sourceTier: row.source_tier,
-      recommendation: row.recommendation,
-      probeError: row.probe_error,
-    });
-    return disposition.code === "optimal-retain" ? "preserved" : "source-review";
+    return keptFileVerdict(row)!.code === "optimal-retain" ? "preserved" : "source-review";
   }
   if (row.run_state === "failed" && !isSupersededDynamicHdrProtection(row)) return "qc-failed";
   if (row.run_state === "completed") {
@@ -383,14 +390,7 @@ function mapWorkflowRow(row: WorkflowRow): QualityControlItem {
     reasons: row.reasons,
     workflowState: deriveWorkflowState(row),
     policyReevaluation: isSupersededDynamicHdrProtection(row) ? "dynamic-hdr-to-hdr10" : null,
-    preservationDisposition: isPreservedRun(row) && !isSupersededDynamicHdrProtection(row) ? classifyPreservation({
-      reason: row.preservation_reason,
-      priority: row.action_priority,
-      confidence: row.source_confidence,
-      sourceTier: row.source_tier,
-      recommendation: row.recommendation,
-      probeError: row.probe_error,
-    }) : null,
+    preservationDisposition: keptFileVerdict(row),
     latestRun: row.external_run_id ? {
       externalRunId: row.external_run_id,
       state: row.run_state ?? "unknown",
@@ -429,33 +429,286 @@ function mapWorkflowRow(row: WorkflowRow): QualityControlItem {
   };
 }
 
-function decisionForWorkspace(row: Pick<WorkflowRow, "assessment_source_reason_code" | "assessment_decision_code" | "codec">, state: QualityWorkflowState): MediaDecisionCode {
+/** The report's own verdicts for this file, as far as they still describe the current file. */
+type StoredVerdict = Pick<WorkflowRow, "assessment_stale" | "assessment_decision_code" | "assessment_source_reason_code" | "codec"> & KeptFile;
+
+/**
+ * The same decision the quality report shows for this file. The run decides what is under way or finished; everything
+ * else was decided by the report's rules when the assessment was stored, so nothing is derived a second time here.
+ */
+function decisionForWorkspace(row: StoredVerdict, state: QualityWorkflowState): MediaDecisionCode {
   if (state === "processing") return "processing";
   if (state === "qc-pending") return "verification-pending";
   if (state === "verified") return "av1-verified";
-  if (state === "preserved") return "retained";
-  if (state === "av1-existing") return "av1-present";
   if (state === "ready-to-encode") return "ready-for-av1";
-  if (state === "source-review" && row.assessment_source_reason_code === "playback-hdr10-fallback-unconfirmed") return "manual-review";
-  if (state === "source-review") {
-    if (row.assessment_decision_code === "replace-source" || row.assessment_decision_code === "source-upgrade-optional") {
-      return row.assessment_decision_code;
-    }
-    return row.codec.toLocaleLowerCase() === "av1" ? "source-upgrade-optional" : "replace-source";
-  }
-  return "manual-review";
+  const kept = playbackBlocksEncoding(row) ? null : keptFileVerdict(row);
+  if (kept) return PRESERVATION_VERDICT[kept.code].decision;
+  if (state !== "av1-existing" && state !== "source-review") return "manual-review";
+  const stored = row.assessment_stale === 1 ? null : row.assessment_decision_code;
+  if (stored === "replace-source" || stored === "source-upgrade-optional" || stored === "manual-review") return stored;
+  if (state === "av1-existing") return "av1-present";
+  return row.codec.toLocaleLowerCase() === "av1" ? "source-upgrade-optional" : "replace-source";
 }
 
 function sourceDispositionForWorkspace(row: WorkflowRow, state: QualityWorkflowState): SourceDispositionCode {
-  if (["assessment-pending", "qc-failed", "exception"].includes(state)) return "invalid";
-  if (state === "source-review" && row.assessment_source_reason_code === "playback-hdr10-fallback-unconfirmed") return "invalid";
-  if (state === "source-review") {
-    if (row.assessment_source_disposition_code === "replace-required" || row.assessment_source_disposition_code === "upgrade-optional") {
-      return row.assessment_source_disposition_code;
-    }
-    return decisionForWorkspace(row, state) === "replace-source" ? "replace-required" : "upgrade-optional";
+  if (state === "assessment-pending" || state === "exception") return "invalid";
+  if (state === "verified") return "accepted";
+  const kept = playbackBlocksEncoding(row) ? null : keptFileVerdict(row);
+  if (kept) return PRESERVATION_VERDICT[kept.code].source;
+  // A failed conversion says nothing about its source: the report's verdict stays.
+  const stored = row.assessment_stale === 1 ? null : row.assessment_source_disposition_code;
+  if (stored) return stored;
+  if (state !== "source-review") return "accepted";
+  const decision = decisionForWorkspace(row, state);
+  return decision === "replace-source" ? "replace-required" : decision === "manual-review" ? "invalid" : "upgrade-optional";
+}
+
+/**
+ * One physical path's share of the workspace: what the summary counts, the
+ * lists rank and admission reads. The full row of a listed path is fetched
+ * when the snapshot is assembled, so a projection can keep one of these per
+ * path and update only the paths a write touched.
+ */
+export type WorkspaceEntry = {
+  /** The path folded the way SQLite's LOWER and NOCASE fold it (ASCII only). */
+  key: string;
+  mediaId: number | null;
+  state: QualityWorkflowState;
+  decision: MediaDecisionCode;
+  disposition: SourceDispositionCode;
+  priority: number | null;
+  title: string;
+  updatedAt: string | null;
+  runId: string | null;
+  sourceTier: string;
+  superseded: boolean;
+};
+
+/** SQLite's LOWER: only ASCII letters fold, so keys match the projection journal's. */
+export function workspacePathKey(path: string): string {
+  return path.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+}
+
+function workspaceEntry(row: WorkflowRow): WorkspaceEntry {
+  const state = deriveWorkflowState(row);
+  return {
+    key: workspacePathKey(row.path),
+    mediaId: row.media_id,
+    state,
+    decision: decisionForWorkspace(row, state),
+    disposition: sourceDispositionForWorkspace(row, state),
+    priority: row.action_priority,
+    title: row.title,
+    updatedAt: row.updated_at,
+    runId: row.external_run_id,
+    sourceTier: row.source_tier,
+    superseded: isSupersededDynamicHdrProtection(row),
+  };
+}
+
+const compareKeys = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+// Equal priority and title fall back to the path, so the order never depends on
+// the order rows were read in.
+// The same comparison as localeCompare(…, undefined, { sensitivity: "base" }), without
+// building a collator per call.
+const compareTitles = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
+const byPriorityThenTitle = (left: WorkspaceEntry, right: WorkspaceEntry) =>
+  (right.priority ?? -1) - (left.priority ?? -1)
+  || compareTitles(left.title, right.title)
+  || compareKeys(left.key, right.key);
+const byRecentRun = (left: WorkspaceEntry, right: WorkspaceEntry) =>
+  (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "")
+  || (right.runId ?? "").localeCompare(left.runId ?? "")
+  || compareKeys(left.key, right.key);
+const REVIEW_STATES: ReadonlySet<QualityWorkflowState> = new Set(["source-review", "qc-failed", "exception"]);
+
+function emptyCounts() {
+  return {
+    states: {
+      "assessment-pending": 0,
+      "source-review": 0,
+      "ready-to-encode": 0,
+      processing: 0,
+      "av1-existing": 0,
+      "qc-pending": 0,
+      verified: 0,
+      preserved: 0,
+      "qc-failed": 0,
+      exception: 0,
+    } as Record<QualityWorkflowState, number>,
+    decisions: {
+      "replace-source": 0,
+      "source-upgrade-optional": 0,
+      "ready-for-av1": 0,
+      processing: 0,
+      retained: 0,
+      "av1-verified": 0,
+      "verification-pending": 0,
+      "manual-review": 0,
+      "av1-present": 0,
+    } as Record<MediaDecisionCode, number>,
+    sourceDispositions: {
+      accepted: 0,
+      "upgrade-optional": 0,
+      "replace-required": 0,
+      invalid: 0,
+    } as Record<SourceDispositionCode, number>,
+    unlinkedEvidence: 0,
+  };
+}
+
+/** The first index whose entry does not sort before `entry`. */
+function lowerBound(list: WorkspaceEntry[], entry: WorkspaceEntry, compare: (left: WorkspaceEntry, right: WorkspaceEntry) => number): number {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (compare(list[middle]!, entry) < 0) low = middle + 1;
+    else high = middle;
   }
-  return "accepted";
+  return low;
+}
+
+/**
+ * The workspace's counts and ranked lists, kept per physical path: one entry
+ * per key. Built once from a full projection (one sort per list), then moved
+ * one path at a time (a binary search per list), so an update never sorts the
+ * whole library again. The orders are total (the key breaks every tie), so
+ * the lists equal what a full sort of the same entries gives.
+ */
+export function createWorkspaceIndex(initial: Iterable<WorkspaceEntry> = []) {
+  const entries = new Map<string, WorkspaceEntry>();
+  const counts = emptyCounts();
+  let review: WorkspaceEntry[] = [];
+  let ready: WorkspaceEntry[] = [];
+  let processing: WorkspaceEntry[] = [];
+  const isReady = (entry: WorkspaceEntry) => entry.state === "ready-to-encode" && entry.mediaId !== null;
+
+  function count(entry: WorkspaceEntry, step: 1 | -1): void {
+    if (entry.mediaId === null) counts.unlinkedEvidence += step;
+    else {
+      counts.states[entry.state] += step;
+      counts.decisions[entry.decision] += step;
+      counts.sourceDispositions[entry.disposition] += step;
+    }
+  }
+  function insert(list: WorkspaceEntry[], entry: WorkspaceEntry, compare: (left: WorkspaceEntry, right: WorkspaceEntry) => number): void {
+    list.splice(lowerBound(list, entry, compare), 0, entry);
+  }
+  function removeFrom(list: WorkspaceEntry[], entry: WorkspaceEntry, compare: (left: WorkspaceEntry, right: WorkspaceEntry) => number): void {
+    const index = lowerBound(list, entry, compare);
+    if (list[index] !== entry) throw new Error("Workspace index out of order");
+    list.splice(index, 1);
+  }
+
+  for (const entry of initial) {
+    if (entries.has(entry.key)) throw new Error("Workspace index holds one entry per path");
+    entries.set(entry.key, entry);
+    count(entry, 1);
+    if (REVIEW_STATES.has(entry.state)) review.push(entry);
+    if (isReady(entry)) ready.push(entry);
+    if (entry.runId !== null) processing.push(entry);
+  }
+  review = review.sort(byPriorityThenTitle);
+  ready = ready.sort(byPriorityThenTitle);
+  processing = processing.sort(byRecentRun);
+
+  function remove(key: string): void {
+    const entry = entries.get(key);
+    if (!entry) return;
+    entries.delete(key);
+    count(entry, -1);
+    if (REVIEW_STATES.has(entry.state)) removeFrom(review, entry, byPriorityThenTitle);
+    if (isReady(entry)) removeFrom(ready, entry, byPriorityThenTitle);
+    if (entry.runId !== null) removeFrom(processing, entry, byRecentRun);
+  }
+
+  function set(entry: WorkspaceEntry): void {
+    remove(entry.key);
+    entries.set(entry.key, entry);
+    count(entry, 1);
+    if (REVIEW_STATES.has(entry.state)) insert(review, entry, byPriorityThenTitle);
+    if (isReady(entry)) insert(ready, entry, byPriorityThenTitle);
+    if (entry.runId !== null) insert(processing, entry, byRecentRun);
+  }
+
+  return {
+    get: (key: string) => entries.get(key),
+    keys: () => entries.keys(),
+    get size() { return entries.size; },
+    remove,
+    set,
+    /** Counts and lists as they stand; the lists must not be changed by the reader. */
+    view: () => ({ counts, review, ready, processing }),
+  };
+}
+
+export type WorkspaceIndex = ReturnType<typeof createWorkspaceIndex>;
+
+/**
+ * The workspace snapshot from an index. `rowsFor` supplies the full rows of
+ * the listed paths; a path it cannot supply is left out of its list.
+ */
+export function assembleWorkspaceFromIndex(
+  index: WorkspaceIndex,
+  rowsFor: (keys: string[]) => Map<string, WorkflowRow>,
+  evidenceGeneratedAt: string | null,
+  now = Date.now(),
+): QualityControlWorkspaceSnapshot {
+  const { counts, review, ready, processing } = index.view();
+  const states = { ...counts.states };
+  const decisions = { ...counts.decisions };
+  const sourceDispositions = { ...counts.sourceDispositions };
+  const unlinkedEvidence = counts.unlinkedEvidence;
+  const reviewTop = review.slice(0, 50);
+  const processingTop = processing.slice(0, 25);
+  const automationReady = ready
+    .filter((entry) => !entry.superseded)
+    .map((entry) => ({ mediaId: entry.mediaId, sourceTier: entry.sourceTier }));
+  const readyTop = ready.slice(0, 50);
+  const rows = rowsFor([...new Set([...reviewTop, ...readyTop, ...processingTop].map((entry) => entry.key))]);
+  const listed = (top: WorkspaceEntry[]) => top.flatMap((entry) => {
+    const row = rows.get(entry.key);
+    return row ? [mapWorkflowRow(row)] : [];
+  });
+  const total = Object.values(states).reduce((sum, count) => sum + count, 0);
+  const assessed = total - states["assessment-pending"];
+  const evidenceAgeSeconds = evidenceGeneratedAt === null
+    ? null
+    : Math.max(0, Math.round((now - Date.parse(evidenceGeneratedAt)) / 1_000));
+  return {
+    generatedAt: new Date(now).toISOString(),
+    summary: {
+      total,
+      states,
+      needsAttention: states["source-review"] + states["qc-failed"] + states.exception + unlinkedEvidence,
+      unlinkedEvidence,
+      assessedPercent: total === 0 ? 0 : Math.round((assessed / total) * 1000) / 10,
+      verifiedPercent: total === 0 ? 0 : Math.round((states.verified / total) * 1000) / 10,
+      evidenceGeneratedAt,
+      evidenceAgeSeconds,
+      decisions,
+      sourceDispositions,
+    },
+    review: listed(reviewTop),
+    ready: listed(readyTop),
+    automationReady,
+    processing: listed(processingTop),
+  };
+}
+
+/**
+ * The workspace snapshot from one entry per physical path. `rowsFor` supplies
+ * the full rows of the listed paths; a path it cannot supply is left out of
+ * its list.
+ */
+export function assembleWorkspace(
+  entries: Iterable<WorkspaceEntry>,
+  rowsFor: (keys: string[]) => Map<string, WorkflowRow>,
+  evidenceGeneratedAt: string | null,
+  now = Date.now(),
+): QualityControlWorkspaceSnapshot {
+  return assembleWorkspaceFromIndex(createWorkspaceIndex(entries), rowsFor, evidenceGeneratedAt, now);
 }
 
 export function createQualityControlRepository(database: DatabaseConnection, options: {
@@ -1117,6 +1370,47 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
     boundedComparisons: true,
     includeOrphans: false,
   });
+  // The workspace rows of given physical paths, orphans included: every input of
+  // a path's row is read through that path (or its runs), apart from the latest scan.
+  const requestedPathWorkflowSql = workflowSqlFor(`
+    WITH requested_paths AS (
+      SELECT DISTINCT CAST(value AS TEXT) AS path FROM json_each(?)
+    ), candidate_media AS (
+      SELECT m.*
+      FROM requested_paths requested
+      CROSS JOIN media_items m
+      WHERE m.path = requested.path COLLATE NOCASE
+    ), latest_scan AS (
+      SELECT id FROM quality_scan_runs
+      WHERE completed_at IS NOT NULL
+      ORDER BY generated_at DESC, imported_at DESC
+      LIMIT 1
+    ), latest_assessments AS (
+      SELECT qa.*
+      FROM requested_paths cp
+      CROSS JOIN latest_scan ls
+      CROSS JOIN quality_assessments qa INDEXED BY idx_quality_assessments_scan_path
+      WHERE qa.path = cp.path COLLATE NOCASE AND qa.scan_run_id = ls.id
+    ), latest_runs AS (
+      SELECT tr.*
+      FROM requested_paths cp
+      CROSS JOIN transcode_runs tr INDEXED BY idx_transcode_runs_source_recency
+      WHERE tr.source_path = cp.path COLLATE NOCASE
+      AND NOT EXISTS (
+        SELECT 1 FROM transcode_runs newer
+        WHERE newer.source_path = tr.source_path COLLATE NOCASE
+          AND (
+            newer.created_at > tr.created_at
+            OR (newer.created_at = tr.created_at AND newer.updated_at > tr.updated_at)
+            OR (
+              newer.created_at = tr.created_at
+              AND newer.updated_at = tr.updated_at
+              AND newer.external_run_id > tr.external_run_id
+            )
+          )
+      )
+    )
+  `, "candidate_media", { boundedComparisons: true });
 
   const workflowProjectionSqlFor = (workflowSql: string) => `
     SELECT q.*,
@@ -1180,6 +1474,9 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
   const requestedMediaWorkflowProjectionSql = workflowProjectionSqlFor(requestedMediaWorkflowSql);
   const workflowStatement = database.prepare(`
     SELECT * FROM (${workflowProjectionSql}) WHERE physical_rank = 1
+  `);
+  const pathWorkflowStatement = database.prepare(`
+    SELECT * FROM (${workflowProjectionSqlFor(requestedPathWorkflowSql)}) WHERE physical_rank = 1
   `);
   const libraryFilterProjectionSql = workflowProjectionSql.replace("SELECT q.*,", `SELECT
     q.path, q.media_id, q.assessment_media_id, q.assessment_playback_status, q.run_media_id,
@@ -1460,8 +1757,8 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
           reason: row.recommendation || row.reasons || null,
           evidenceLevel: row.source_reason_code === "playback-dolby-vision-only"
             || row.source_reason_code === "playback-hdr10-fallback-unconfirmed" ? "profiel"
-            : row.source_reason_code?.startsWith("source-risk-") ? "heuristisch"
-              : row.source_reason_code === "source-replacement-signal" || row.source_reason_code === "no-source-alarm" ? "gemeten"
+            : row.source_reason_code?.startsWith("source-risk-") || row.source_reason_code === "av1-samples-suspect" ? "heuristisch"
+              : row.source_reason_code === "source-replacement-signal" || row.source_reason_code === "no-source-alarm" || row.source_reason_code === "conversion-verified" ? "gemeten"
                 : "onbekend",
         },
         playbackStatus: row.playback_status,
@@ -1557,91 +1854,58 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
     }));
   }
 
+  const latestEvidenceGeneratedAt = () =>
+    (latestCompletedScanStatement.get() as { generatedAt: string } | undefined)?.generatedAt ?? null;
+
+  /** The full projection, and with `withEntries` also one entry per physical path. */
+  function buildWorkspace(withEntries: boolean): { snapshot: QualityControlWorkspaceSnapshot; entries: WorkspaceEntry[] } {
+    const entries: WorkspaceEntry[] = [];
+    // Only rows that can be listed keep their full row.
+    const listable = new Map<string, WorkflowRow>();
+    for (const row of workflowStatement.iterate() as IterableIterator<WorkflowRow>) {
+      const entry = workspaceEntry(row);
+      entries.push(entry);
+      if (REVIEW_STATES.has(entry.state) || entry.state === "ready-to-encode" || entry.runId !== null) listable.set(entry.key, row);
+    }
+    const snapshot = assembleWorkspace(entries, (keys) => new Map(keys.flatMap((key) => {
+      const row = listable.get(key);
+      return row ? [[key, row] as const] : [];
+    })), latestEvidenceGeneratedAt());
+    workspaceCache = snapshot;
+    return { snapshot, entries: withEntries ? entries : [] };
+  }
+
   function getWorkspace(): QualityControlWorkspaceSnapshot {
     if (workspaceCache) return workspaceCache;
-    const states: Record<QualityWorkflowState, number> = {
-      "assessment-pending": 0,
-      "source-review": 0,
-      "ready-to-encode": 0,
-      processing: 0,
-      "av1-existing": 0,
-      "qc-pending": 0,
-      verified: 0,
-      preserved: 0,
-      "qc-failed": 0,
-      exception: 0,
-    };
-    const decisions: Record<MediaDecisionCode, number> = {
-      "replace-source": 0,
-      "source-upgrade-optional": 0,
-      "ready-for-av1": 0,
-      processing: 0,
-      retained: 0,
-      "av1-verified": 0,
-      "verification-pending": 0,
-      "manual-review": 0,
-      "av1-present": 0,
-    };
-    const sourceDispositions: Record<SourceDispositionCode, number> = {
-      accepted: 0,
-      "upgrade-optional": 0,
-      "replace-required": 0,
-      invalid: 0,
-    };
-    let unlinkedEvidence = 0;
-    const reviewRows: WorkflowRow[] = [];
-    const readyRows: WorkflowRow[] = [];
-    const processingRows: WorkflowRow[] = [];
-    for (const row of workflowStatement.iterate() as IterableIterator<WorkflowRow>) {
-      const workflowState = deriveWorkflowState(row);
-      if (row.media_id === null) unlinkedEvidence += 1;
-      else {
-        states[workflowState] += 1;
-        decisions[decisionForWorkspace(row, workflowState)] += 1;
-        sourceDispositions[sourceDispositionForWorkspace(row, workflowState)] += 1;
-      }
-      if (["source-review", "qc-failed", "exception"].includes(workflowState)) reviewRows.push(row);
-      if (workflowState === "ready-to-encode" && row.media_id !== null) readyRows.push(row);
-      if (row.external_run_id !== null) processingRows.push(row);
-    }
-    const byPriorityThenTitle = (left: WorkflowRow, right: WorkflowRow) =>
-      (right.action_priority ?? -1) - (left.action_priority ?? -1) || left.title.localeCompare(right.title, undefined, { sensitivity: "base" });
-    const review = reviewRows.sort(byPriorityThenTitle).slice(0, 50).map(mapWorkflowRow);
-    const processing = processingRows
-      .sort((left, right) => (right.updated_at ?? "").localeCompare(left.updated_at ?? "") || (right.external_run_id ?? "").localeCompare(left.external_run_id ?? ""))
-      .slice(0, 25)
-      .map(mapWorkflowRow);
-    const sortedReady = readyRows.sort(byPriorityThenTitle);
-    const automationReady = sortedReady
-      .filter((row) => !isSupersededDynamicHdrProtection(row))
-      .map((row) => ({ mediaId: row.media_id, sourceTier: row.source_tier }));
-    const ready = sortedReady.slice(0, 50).map(mapWorkflowRow);
-    const total = Object.values(states).reduce((sum, count) => sum + count, 0);
-    const assessed = total - states["assessment-pending"];
-    const evidenceGeneratedAt = (latestCompletedScanStatement.get() as { generatedAt: string } | undefined)?.generatedAt ?? null;
-    const evidenceAgeSeconds = evidenceGeneratedAt === null
-      ? null
-      : Math.max(0, Math.round((Date.now() - Date.parse(evidenceGeneratedAt)) / 1_000));
-    workspaceCache = {
-      generatedAt: new Date().toISOString(),
-      summary: {
-        total,
-        states,
-        needsAttention: states["source-review"] + states["qc-failed"] + states.exception + unlinkedEvidence,
-        unlinkedEvidence,
-        assessedPercent: total === 0 ? 0 : Math.round((assessed / total) * 1000) / 10,
-        verifiedPercent: total === 0 ? 0 : Math.round((states.verified / total) * 1000) / 10,
-        evidenceGeneratedAt,
-        evidenceAgeSeconds,
-        decisions,
-        sourceDispositions,
-      },
-      review,
-      ready,
-      automationReady,
-      processing,
-    };
-    return workspaceCache;
+    return buildWorkspace(false).snapshot;
+  }
+
+  /** The full projection plus its per-path entries, for a projection kept per path. */
+  function getWorkspaceProjection(): { snapshot: QualityControlWorkspaceSnapshot; entries: WorkspaceEntry[] } {
+    return buildWorkspace(true);
+  }
+
+  /** The workspace rows of the given path keys, at most one per key; a key without a row is absent. */
+  function getWorkspaceRows(keys: string[]): Map<string, WorkflowRow> {
+    const rows = new Map<string, WorkflowRow>();
+    if (keys.length === 0) return rows;
+    for (const row of pathWorkflowStatement.all(JSON.stringify(keys)) as WorkflowRow[]) rows.set(workspacePathKey(row.path), row);
+    return rows;
+  }
+
+  /** The current entries of the given path keys; a key that no longer has a row is absent. */
+  function getWorkspaceEntries(keys: string[]): WorkspaceEntry[] {
+    return [...getWorkspaceRows(keys).values()].map(workspaceEntry);
+  }
+
+  /** The snapshot from entries kept per path, with the listed rows read now. */
+  function assembleWorkspaceFromEntries(entries: Iterable<WorkspaceEntry>, now = Date.now()): QualityControlWorkspaceSnapshot {
+    return assembleWorkspace(entries, getWorkspaceRows, latestEvidenceGeneratedAt(), now);
+  }
+
+  /** The snapshot from an index kept per path, with the listed rows read now. */
+  function assembleWorkspaceFromIndexNow(index: WorkspaceIndex, now = Date.now()): QualityControlWorkspaceSnapshot {
+    return assembleWorkspaceFromIndex(index, getWorkspaceRows, latestEvidenceGeneratedAt(), now);
   }
 
   // Eligibility addresses a specific Arr record. Ranking every physical path
@@ -1696,8 +1960,11 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
     LIMIT 1
   `);
 
+  // Bounded to the requested Arr record, shared-path aliases included (like quality-retry eligibility): the
+  // encoder-pass planner asks this for every pending pass on each tick, and the whole-library projection cost ~70 ms
+  // per call. Not canonical-only: a pass may belong to an alias id that is not the highest id for its path.
   function getOperatorReassessmentEligibility(mediaId: number, externalRunId: string): boolean {
-    const row = conversionEligibilityStatement.get(mediaId) as WorkflowRow | undefined;
+    const row = qualityRetryEligibilityStatement.get(JSON.stringify([mediaId])) as WorkflowRow | undefined;
     return Boolean(row && row.external_run_id === externalRunId && row.assessment_stale === 0
       && row.run_state === "failed" && isPreservedRun(row) && assessmentWorkflowState(row) === "ready-to-encode"
       // Equal timestamps are not ordered evidence: a lexical run-id tie must
@@ -1705,18 +1972,21 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
       && !activeOperatorReassessmentConflict.get(mediaId));
   }
 
-  const recoveryEligibilityStatement = database.prepare(`SELECT * FROM (${requestedMediaWorkflowSql}) LIMIT 1`);
+  // Shared-path aliases included, like quality-retry eligibility, which offers these runs for a new attempt: a run
+  // may belong to an Arr record that is not the highest id for its path. The other gates are unchanged.
   function getOperatorRecoveryEligibility(mediaId: number, externalRunId: string): boolean {
-    const row = recoveryEligibilityStatement.get(JSON.stringify([mediaId])) as WorkflowRow | undefined;
+    const row = qualityRetryEligibilityStatement.get(JSON.stringify([mediaId])) as WorkflowRow | undefined;
     return Boolean(row && row.external_run_id === externalRunId && row.assessment_stale === 0
       && row.run_state === "failed" && !isPreservedRun(row) && assessmentWorkflowState(row) === "ready-to-encode"
       && !playbackBlocksEncoding(row) && !activeOperatorReassessmentConflict.get(mediaId));
   }
 
-  const latestProcessingOutcomes = database.prepare(`
+  // One SQL for the whole list and for the outcome of a single run: bounded to the run's own source path, the latest
+  // run of that path and its current media are exactly the rows the full list derives for it.
+  const processingOutcomesSql = (oneRun: boolean) => `
     WITH latest_runs AS (
       SELECT tr.* FROM transcode_runs tr
-      WHERE NOT EXISTS (
+      WHERE ${oneRun ? "tr.source_path = (SELECT source_path FROM transcode_runs WHERE external_run_id = @externalRunId) COLLATE NOCASE AND " : ""}NOT EXISTS (
         SELECT 1 FROM transcode_runs newer
         WHERE newer.source_path = tr.source_path COLLATE NOCASE
           AND (
@@ -1740,7 +2010,7 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
         MAX(metric) AS comparison_metric, MAX(mean_score) AS comparison_score,
         MAX(evidence_scope) AS evidence_scope, MAX(sample_count) AS sample_count,
         MAX(sample_duration_seconds) AS sample_duration_seconds
-      FROM quality_comparisons GROUP BY external_run_id
+      FROM quality_comparisons${oneRun ? " WHERE external_run_id = @externalRunId" : ""} GROUP BY external_run_id
     )
     SELECT lr.external_run_id, lr.source_path, lr.state, lr.error, lr.failure_code, lr.updated_at,
       lr.preservation_reason, lr.preservation_detail, lr.preservation_evidence_json,
@@ -1764,10 +2034,21 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
           AND (lr.source_imported_at IS NULL OR cm.last_imported_at IS NULL OR lr.source_imported_at = cm.last_imported_at))
       ))
       OR (lr.state <> 'completed' AND (lr.source_size_bytes IS NULL OR cm.size_bytes IS NULL OR lr.source_size_bytes = cm.size_bytes))
-  `);
+  `;
+  const latestProcessingOutcomes = database.prepare(processingOutcomesSql(false));
+  const runProcessingOutcome = database.prepare(`SELECT * FROM (${processingOutcomesSql(true)}) WHERE external_run_id = @externalRunId`);
+
+  /** The outcome of one run, as listProcessingOutcomes() would list it; undefined when it lists no such run. */
+  function getProcessingOutcome(externalRunId: string): QualityProcessingOutcome | undefined {
+    return mapProcessingOutcomes(runProcessingOutcome.all({ externalRunId }))[0];
+  }
 
   function listProcessingOutcomes(): QualityProcessingOutcome[] {
-    const rows = latestProcessingOutcomes.all() as Array<{
+    return mapProcessingOutcomes(latestProcessingOutcomes.all());
+  }
+
+  function mapProcessingOutcomes(all: unknown[]): QualityProcessingOutcome[] {
+    const rows = all as Array<{
       external_run_id: string;
       source_path: string;
       state: string;
@@ -2029,16 +2310,72 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
     return { externalRunId: result.externalRunId };
   };
 
+  // Reporter runs that never got an end state, settled in the dashboard's own records only (never Tdarr or the media).
+  // An open run a day old with a later run of the same file that reached an end state was abandoned by Tdarr (a pause,
+  // restart or cancel): failed, not retryable. That later run stays the file's latest record (latest is by creation
+  // time), so no file's status changes. A handoff run (one with a queue item) is never touched: the queue monitor owns
+  // it, and a handoff closed through the reporter's proof keeps the reporter as its single terminal result.
+  const STALE_RUN_MS = 24 * 60 * 60 * 1000;
+  const settleSupersededRuns = database.prepare(`
+    UPDATE transcode_runs AS tr
+    SET state = 'failed', terminal_outcome = 'failed', error = 'Tdarr: ' || @detail,
+      failure_code = 'tdarr-run-superseded', failure_stage = 'Tdarr', failure_detail = @detail, failure_retryable = 0,
+      completed_at = COALESCE(tr.completed_at, @now), updated_at = @now
+    WHERE tr.state IN ('queued', 'processing')
+      AND tr.updated_at < @cutoff
+      AND NOT EXISTS (SELECT 1 FROM tdarr_queue_items q WHERE q.external_run_id = tr.external_run_id)
+      AND EXISTS (
+        SELECT 1 FROM transcode_runs later
+        WHERE later.source_path = tr.source_path COLLATE NOCASE
+          AND later.created_at > tr.created_at
+          AND later.state IN ('completed', 'failed')
+      )
+  `);
+  // An open flow run with an output size is an approved output that waits for its replacement: minutes of copying. When
+  // that report never comes (a full disk used to end the job without one), the file on disk tells what happened: still
+  // the original, or the approved output. Any other size, or no file at that path, settles nothing.
+  const UNCONFIRMED_REPLACEMENT_MS = 6 * 60 * 60 * 1000;
+  const settleUnconfirmed = (currentSize: "source_size_bytes" | "output_size_bytes", changes: string) => database.prepare(`
+    UPDATE transcode_runs AS tr
+    SET ${changes}, updated_at = @now
+    WHERE tr.state = 'processing'
+      AND tr.updated_at < @cutoff
+      AND tr.source_size_bytes > 0 AND tr.output_size_bytes > 0 AND tr.source_size_bytes <> tr.output_size_bytes
+      AND NOT EXISTS (SELECT 1 FROM tdarr_queue_items q WHERE q.external_run_id = tr.external_run_id)
+      AND EXISTS (SELECT 1 FROM media_items m WHERE m.path = tr.source_path AND m.size_bytes = tr.${currentSize})
+  `);
+  const settleKeptOriginals = settleUnconfirmed("source_size_bytes", `state = 'failed', terminal_outcome = 'failed',
+      error = 'Vervangen van het origineel: ' || @detail, failure_code = 'replacement-failed', failure_stage = 'Vervangen van het origineel',
+      failure_detail = @detail, failure_retryable = 1, completed_at = COALESCE(tr.completed_at, tr.updated_at)`);
+  const settleReplacedOriginals = settleUnconfirmed("output_size_bytes",
+    "state = 'completed', terminal_outcome = 'completed', completed_at = COALESCE(tr.completed_at, tr.updated_at)");
+  const settleStaleRunsTransaction = database.transaction((at: number) => {
+    const now = new Date(at).toISOString();
+    const superseded = settleSupersededRuns.run({
+      now, cutoff: new Date(at - STALE_RUN_MS).toISOString(),
+      detail: "Tdarr beëindigde deze taak zonder eindresultaat; een latere run van hetzelfde bestand werd wel afgerond.",
+    }).changes;
+    const replacementCutoff = new Date(at - UNCONFIRMED_REPLACEMENT_MS).toISOString();
+    const unconfirmed = settleReplacedOriginals.run({ now, cutoff: replacementCutoff }).changes + settleKeptOriginals.run({
+      now, cutoff: replacementCutoff,
+      detail: "De omzetting was goedgekeurd, maar het origineel staat er nog. Controleer of er genoeg vrije ruimte is.",
+    }).changes;
+    return { superseded, unconfirmed };
+  });
+  const settleStaleRuns = (at: number = Date.now()) => {
+    const result = settleStaleRunsTransaction(at);
+    if (result.superseded > 0 || result.unconfirmed > 0) invalidateWorkflowCache();
+    return result;
+  };
+
   const getTranscodeRunState = (externalRunId: string): TranscodeResultInput["state"] | null => {
     const row = database.prepare("SELECT state FROM transcode_runs WHERE external_run_id=?").get(externalRunId) as { state: TranscodeResultInput["state"] } | undefined;
     return row?.state ?? null;
   };
 
-  function getVerifiedQueueCompletion(input: { externalRunId: string; mediaId: number | null; sourcePath: string; sourceSizeBytes: number | null; submittedAt: string }): { reporterRunId: string; route: "import" | "same-path-sync"; completedAt: string } | null {
-    if (input.mediaId == null || input.sourceSizeBytes == null || input.sourceSizeBytes <= 0) return null;
-    // Bind through the admitted run's original import identity, never the latest
-    // path-only result. Container replacement can legitimately remove that path.
-    const rows = database.prepare(`SELECT r.* FROM transcode_runs admitted
+  // Prepared once: the recovery observer asks this for every queued recovery every 30 s, and compiling the
+  // statement cost far more than running it.
+  const verifiedCompletionRuns = database.prepare(`SELECT r.* FROM transcode_runs admitted
       JOIN transcode_runs r ON r.media_id = admitted.media_id
         AND r.source_path = admitted.source_path COLLATE NOCASE
         AND r.source_size_bytes = admitted.source_size_bytes
@@ -2058,14 +2395,20 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
           AND ((qc.metric = 'vmaf' AND qc.threshold >= 95 AND qc.mean_score >= qc.threshold)
             OR (qc.metric = 'xpsnr' AND qc.threshold >= 41 AND qc.mean_score >= qc.threshold)))
         AND NOT EXISTS (SELECT 1 FROM quality_comparisons qc WHERE qc.external_run_id = r.external_run_id AND qc.passed = 0)
-      LIMIT 2`).all(input.externalRunId, input.mediaId, input.sourcePath, input.sourceSizeBytes, input.submittedAt) as Array<{
+      LIMIT 2`);
+  const verifiedCompletionMedia = database.prepare("SELECT id,path,size_bytes,codec_normalized,updated_at,last_imported_at FROM media_items WHERE path = ? COLLATE NOCASE");
+  function getVerifiedQueueCompletion(input: { externalRunId: string; mediaId: number | null; sourcePath: string; sourceSizeBytes: number | null; submittedAt: string }): { reporterRunId: string; route: "import" | "same-path-sync"; completedAt: string } | null {
+    if (input.mediaId == null || input.sourceSizeBytes == null || input.sourceSizeBytes <= 0) return null;
+    // Bind through the admitted run's original import identity, never the latest
+    // path-only result. Container replacement can legitimately remove that path.
+    const rows = verifiedCompletionRuns.all(input.externalRunId, input.mediaId, input.sourcePath, input.sourceSizeBytes, input.submittedAt) as Array<{
         external_run_id: string; output_path: string; output_size_bytes: number; source_imported_at: string;
         completed_at: string; output_generation_key: string; encoder: string | null; cq: number | null; preset: string | null;
       }>;
     if (rows.length !== 1) return null;
     const row = rows[0]!;
     const outputPath = options.mapAssessmentPath?.(row.output_path) ?? row.output_path;
-    const media = database.prepare("SELECT id,path,size_bytes,codec_normalized,updated_at,last_imported_at FROM media_items WHERE path = ? COLLATE NOCASE").all(outputPath) as Array<{ id: number; path: string; size_bytes: number; codec_normalized: string | null; updated_at: string | null; last_imported_at: string | null }>;
+    const media = verifiedCompletionMedia.all(outputPath) as Array<{ id: number; path: string; size_bytes: number; codec_normalized: string | null; updated_at: string | null; last_imported_at: string | null }>;
     if (media.length !== 1 || media[0]!.id !== input.mediaId || media[0]!.size_bytes !== row.output_size_bytes) return null;
     const current = media[0]!;
     const completedAt = Date.parse(row.completed_at);
@@ -2164,6 +2507,10 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
     getTranscodeRunState,
     getVerifiedQueueCompletion,
     getWorkspace,
+    getWorkspaceProjection,
+    getWorkspaceEntries,
+    assembleWorkspaceFromEntries,
+    assembleWorkspaceFromIndex: assembleWorkspaceFromIndexNow,
     importSnapshotStreaming,
     confirmUnchangedSnapshot,
     patchLatestSnapshot,
@@ -2171,8 +2518,10 @@ export function createQualityControlRepository(database: DatabaseConnection, opt
     importSnapshot,
     invalidateWorkflowCache,
     listProcessingOutcomes,
+    getProcessingOutcome,
     listWorkflow,
     recordTranscodeResult,
+    settleStaleRuns,
   };
 }
 

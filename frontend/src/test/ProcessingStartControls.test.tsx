@@ -16,11 +16,17 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 describe("processing start controls", () => {
   it("confirms automatic admission while waiting without claiming a submitted job", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({ ok: true, json: async () => ({ enabled: true, lastSubmitted: 0, lastError: "De kwaliteitswerkvoorraad wordt nog vernieuwd." }) } as Response);
-    render(<ProcessingStartControls tdarr={tdarr} />);
+    const onMutated = vi.fn();
+    const view = render(<ProcessingStartControls onMutated={onMutated} tdarr={tdarr} />);
     fireEvent.click(screen.getByRole("button", { name: "Start omzettingen" }));
     fireEvent.click(screen.getByRole("button", { name: "Bevestig start omzettingen" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Automatische aanvoer ingeschakeld");
     expect(screen.getByRole("status")).toHaveTextContent("kwaliteitswerkvoorraad wordt nog vernieuwd");
+    // The signal is read again right away; until it answers the button waits instead of offering a start again.
+    expect(onMutated).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Bijwerken…" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Start omzettingen" })).not.toBeInTheDocument();
+    view.rerender(<ProcessingStartControls onMutated={onMutated} tdarr={{ ...tdarr, automation: { ...tdarr.automation!, enabled: true } }} />);
     expect(screen.getByRole("button", { name: "Stop nieuwe omzettingen" })).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(/bestand naar Tdarr gestuurd/)).not.toBeInTheDocument();
@@ -45,5 +51,31 @@ describe("processing start controls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Bevestig start omzettingen" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("minimaal 500 GiB vereist");
     expect(screen.queryByText(/bestand naar Tdarr gestuurd/)).not.toBeInTheDocument();
+  });
+
+  it("shows what the signal says after stopping, not a copy of its own", async () => {
+    const enabled = { ...tdarr, automation: { ...tdarr.automation!, enabled: true, settings: { ...tdarr.automation!.settings!, enabled: true } } } as TdarrWorkspace;
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({ ok: true, json: async () => ({ settings: { enabled: false } }) } as Response);
+    const onMutated = vi.fn();
+    const view = render(<ProcessingStartControls onMutated={onMutated} tdarr={enabled} />);
+    fireEvent.click(screen.getByRole("button", { name: "Stop nieuwe omzettingen" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Nieuwe omzettingen gestopt");
+    expect(onMutated).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Bijwerken…" })).toBeDisabled();
+    // The refreshed signal still says enabled (the stop did not take): the block follows the signal.
+    view.rerender(<ProcessingStartControls onMutated={onMutated} tdarr={{ ...enabled }} />);
+    expect(screen.getByRole("button", { name: "Stop nieuwe omzettingen" })).toBeEnabled();
+    view.rerender(<ProcessingStartControls onMutated={onMutated} tdarr={tdarr} />);
+    expect(screen.getByRole("button", { name: "Start omzettingen" })).toBeEnabled();
+  });
+
+  it("does not refresh the signal when the start failed", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({ ok: false, json: async () => ({ error: "Geblokkeerd" }) } as Response);
+    const onMutated = vi.fn();
+    render(<ProcessingStartControls onMutated={onMutated} tdarr={tdarr} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start omzettingen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bevestig start omzettingen" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Geblokkeerd");
+    expect(onMutated).not.toHaveBeenCalled();
   });
 });

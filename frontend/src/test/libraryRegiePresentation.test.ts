@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { av1Share, commonReason, emptyKind, filmCards, priorityBandLabel, priorityCards, seriesCards } from "../lib/libraryRegiePresentation";
+import { av1Share, getAv1Share, commonReason, emptyKind, entrySpine, FILE_VIEWS, filmCards, libraryShelves, normalizeLibraryView, priorityBandLabel, priorityCards, SERIES_VIEWS, seriesCards, shelfRange, withViewSort } from "../lib/libraryRegiePresentation";
+import { DEFAULT_FILTERS } from "../lib/dashboardDefaults";
 import { restatesStatus } from "../lib/priorityReasons";
 import type { DashboardItem, SeriesLibrarySummary } from "../lib/types";
 
@@ -13,6 +14,13 @@ const film = (overrides: Partial<DashboardItem>): DashboardItem => ({
 } as DashboardItem);
 
 describe("library presentation", () => {
+  it("keeps precise episode fractions separate from rounded labels", () => {
+    expect(getAv1Share(series({ av1Count: 3, episodeCount: 10 }))).toBe(0.3);
+    expect(getAv1Share(series({ av1Count: 0, episodeCount: 0 }))).toBeNull();
+    expect(getAv1Share(series({ av1Count: 999, episodeCount: 1000 }))).toBe(0.999);
+    expect(getAv1Share(series({ av1Count: 9, episodeCount: 8 }))).toBeNull();
+  });
+
   it("draws an AV1 share only from two real numbers with a positive total", () => {
     expect(av1Share(18, 87)).toEqual({ done: 18, percent: 21, total: 87 });
     expect(av1Share(87, 87)).toEqual({ done: 87, percent: 100, total: 87 });
@@ -65,7 +73,9 @@ describe("library presentation", () => {
 
   it("gives a film a state and never a share", () => {
     // The route is Films: the line does not repeat the type.
-    expect(filmCards([film({})])[0]).toMatchObject({ line: "Niet-AV1", share: null });
+    // Hybride v3: a file that is not AV1 names its codec; without a known codec the status word stays.
+    expect(filmCards([film({})])[0]).toMatchObject({ line: "HEVC", share: null });
+    expect(filmCards([film({ codecNormalized: undefined })])[0]).toMatchObject({ line: "Niet-AV1", share: null });
     expect(filmCards([film({ codecNormalized: "av1", status: "av1" })])[0]).toMatchObject({ line: "AV1", lineTone: "ok", share: null });
     expect(filmCards([film({ codecNormalized: "unknown", status: "unknown" })])[0]).toMatchObject({ line: "Codec onbekend", lineTone: "unknown", share: null });
   });
@@ -76,8 +86,8 @@ describe("library presentation", () => {
       film({ id: 2, mediaType: "episode", priorityReasons: [], secondaryTitle: "S01E02", title: "Andor" }),
     ]);
     expect(cards.map((card) => card.id)).toEqual([1, 2]);
-    expect(cards[0]).toMatchObject({ line: "Film · Niet-AV1", reason: "HEVC/H.265 biedt een gerichte opslagkans", score: 92, scoreBand: "critical", share: null });
-    expect(cards[1]).toMatchObject({ kind: "Aflevering", line: "Aflevering · Niet-AV1", title: "Andor S01E02" });
+    expect(cards[0]).toMatchObject({ line: "Film · HEVC", reason: "HEVC/H.265 biedt een gerichte opslagkans", score: 92, scoreBand: "critical", share: null });
+    expect(cards[1]).toMatchObject({ kind: "Aflevering", line: "Aflevering · HEVC", title: "Andor S01E02" });
     expect(cards[1]!.reason).toBeUndefined();
     // Grootste besparing mixes films and episodes, so its line keeps the type word.
     expect(priorityBandLabel("critical")).toBe("Kritiek");
@@ -125,5 +135,63 @@ describe("commonReason (Afwerking slice 2)", () => {
 
   it("keeps the first reason in the list on a tie", () => {
     expect(commonReason([{ reason: "B" }, { reason: "A" }, { reason: "A" }, { reason: "B" }])?.reason).toBe("B");
+  });
+});
+
+describe("library shelves (De plank, task 6)", () => {
+  it("reads the stored view, old values included, and falls back per route", () => {
+    expect(normalizeLibraryView(null, FILE_VIEWS)).toBe("covers");
+    expect(normalizeLibraryView("posters", FILE_VIEWS)).toBe("covers");
+    expect(normalizeLibraryView("lijst", FILE_VIEWS)).toBe("list");
+    expect(normalizeLibraryView("list", FILE_VIEWS)).toBe("list");
+    expect(normalizeLibraryView("title", FILE_VIEWS)).toBe("title");
+    expect(normalizeLibraryView("kapot{", FILE_VIEWS)).toBe("covers");
+    // A series has no size per title: only covers and the list.
+    expect(SERIES_VIEWS).toEqual(["covers", "list"]);
+    expect(normalizeLibraryView(null, SERIES_VIEWS)).toBe("covers");
+    expect(normalizeLibraryView("size", SERIES_VIEWS)).toBe("covers");
+    expect(normalizeLibraryView("posters", SERIES_VIEWS)).toBe("covers");
+    expect(normalizeLibraryView("list", SERIES_VIEWS)).toBe("list");
+  });
+
+  it("asks the server for sort=size or sort=title unless the operator chose a sort", () => {
+    expect(withViewSort(DEFAULT_FILTERS, "size")).toMatchObject({ direction: "desc", sort: "size" });
+    expect(withViewSort(DEFAULT_FILTERS, "title")).toMatchObject({ direction: "asc", sort: "title" });
+    expect(withViewSort(DEFAULT_FILTERS, "covers")).toBe(DEFAULT_FILTERS);
+    const chosen = { ...DEFAULT_FILTERS, sort: "updated" as const };
+    expect(withViewSort(chosen, "size")).toBe(chosen);
+  });
+
+  it("chunks 100 films at 1360 px into 4 shelves and adds a page without moving the shelves before it", () => {
+    const items = Array.from({ length: 130 }, (_, index) => index);
+    const first = libraryShelves(items.slice(0, 100), 1360);
+    expect(first.map((shelf) => shelf.length)).toEqual([30, 30, 30, 10]);
+    const more = libraryShelves(items, 1360);
+    expect(more.slice(0, 4)).toEqual(first);
+    expect(more.map((shelf) => shelf.length)).toEqual([30, 30, 30, 10, 30]);
+  });
+
+  it("says the range of a shelf in words, largest first, with a unit on both sizes, and never calls unknown zero", () => {
+    expect(shelfRange([{ bytes: 94e9 }, { bytes: 70e9 }, { bytes: 61e9 }])).toBe("94 GB tot 61 GB");
+    expect(shelfRange([{ bytes: 71e9 }, { bytes: 23.9e9 }], "film")).toBe("71 GB tot 23,9 GB per film");
+    expect(shelfRange([{ bytes: 2e9 }, { bytes: 1e9 }], "aflevering")).toBe("2 GB tot 1 GB per aflevering");
+    expect(shelfRange([{ bytes: 1.2e12 }, { bytes: null }, { bytes: 900e6 }])).toBe("1,2 TB tot 900 MB");
+    expect(shelfRange([{ bytes: 61e9 }])).toBe("61 GB");
+    expect(shelfRange([{ bytes: null }, { bytes: 0 }])).toBe("grootte onbekend");
+  });
+
+  it("turns a title into a spine: full colour to convert, dimmed with the codec when it is AV1 already", () => {
+    expect(entrySpine({ bytes: 21.5e9, codec: "H265", id: 1, imageUrl: "https://example.test/a.jpg", status: "non-av1", title: "Arrival" })).toEqual({
+      bytes: 21.5e9, detail: "HEVC", dimmed: false, key: "1", posterUrl: "/api/artwork?variant=thumb&url=https%3A%2F%2Fexample.test%2Fa.jpg", title: "Arrival",
+    });
+    expect(entrySpine({ bytes: 4e9, codec: "AV1", id: 2, status: "av1", title: "Dune" })).toMatchObject({ detail: "al AV1", dimmed: true, posterUrl: null });
+    expect(entrySpine({ codec: "Onbekend", id: 3, status: "unknown", title: "Mystery" })).toMatchObject({ bytes: null, detail: "codec onbekend", dimmed: false });
+    // An already converted film: the list has no source size, so only its current size, no open space.
+    expect(entrySpine({ bytes: 4e9, id: 2, status: "av1", title: "Dune" })).not.toHaveProperty("outputBytes");
+  });
+
+  it("carries the real size of a film on its card", () => {
+    expect(filmCards([film({ sizeBytes: 21.5e9 })])[0]).toMatchObject({ bytes: 21.5e9 });
+    expect(filmCards([film({ sizeBytes: null })])[0]).toMatchObject({ bytes: null });
   });
 });

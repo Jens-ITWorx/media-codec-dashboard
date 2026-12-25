@@ -29,7 +29,6 @@ function createWebhookHeaders(apiUrl, secret, body, overrides = {}) {
   const signature = `sha256=${createHmac("sha256", secret).update(canonical).update(body).digest("hex")}`;
   return {
     "content-type": "application/json",
-    "x-media-codec-webhook-secret": secret,
     "x-media-codec-webhook-timestamp": timestamp,
     "x-media-codec-webhook-nonce": nonce,
     "x-media-codec-webhook-signature": signature,

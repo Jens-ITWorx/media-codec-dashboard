@@ -1,0 +1,220 @@
+/* De plank, Verwerking: the running conversion lies on its side next to its cover and gets thinner from left to right.
+   LyingSpine.tsx sets --lying-progress (how far it is), --lying-share (the height of the done part: the estimated share
+   that is left, or 100 % without an estimate), --lying-bg and --lying-text (from the poster, always readable).
+   Cover 250 px and band 150 px; compact 176 and 108 px; phone 150 and 96 px. */
+.pw-lying {
+  --lying-cover: 152px;
+  --lying-band: 76px;
+  display: grid;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+.pw-lying__row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-5);
+  min-width: 0;
+  padding: var(--ds-space-4) 0;
+  border-bottom: 1px solid var(--ds-line);
+}
+.pw-lying__cover {
+  display: block;
+  flex: none;
+  height: var(--lying-cover);
+  aspect-ratio: var(--ds-poster-ratio);
+  object-fit: cover;
+}
+/* Without a poster: a quiet panel with the title, never an empty hole. */
+.pw-lying__cover--empty {
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  padding: var(--ds-space-3);
+  overflow: hidden;
+  border: 2px solid var(--ds-line-strong);
+  border-bottom: 0;
+  color: var(--ds-text);
+  font-weight: var(--ds-weight-strong);
+  line-height: var(--ds-leading-tight);
+  overflow-wrap: anywhere;
+}
+
+.pw-lying__band {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--lying-band);
+  background: var(--ds-raised);
+  border-left: 2px solid var(--ds-accent);
+}
+.pw-lying__done,
+.pw-lying__rest { position: absolute; bottom: 0; color: var(--ds-text); }
+.pw-lying__done { left: 0; width: var(--lying-progress); height: 100%; background: color-mix(in srgb, var(--ds-accent) 26%, var(--ds-raised)); }
+/* Stripes mean an estimate: only after the quality and stream check is a spine plain. */
+.pw-lying__done--estimated {
+  background-image: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--ds-accent) 22%, transparent) 7px 9px);
+}
+/* The rest carries the facts of the task: its title, the real size and how far it is (or that there is no estimate). */
+.pw-lying__rest {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  left: var(--lying-progress);
+  right: 0;
+  height: 100%;
+  padding: var(--ds-space-2) var(--ds-space-4);
+  overflow: hidden;
+  text-align: right;
+  white-space: nowrap;
+}
+.pw-lying__rest > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pw-lying__title { font-size: var(--ds-text-base); font-weight: var(--ds-weight-strong); }
+.pw-lying__size { font-size: var(--ds-text-lg); font-weight: var(--ds-weight-strong); }
+.pw-lying__facts { font-size: var(--ds-text-sm); }
+/* The estimated new size, on the done part that is as high as that estimate; on a plain chip over the stripes. */
+.pw-lying__estimate {
+  position: absolute;
+  bottom: var(--ds-space-2);
+  left: var(--ds-space-2);
+  max-width: calc(100% - 2 * var(--ds-space-2));
+  padding: 0 var(--ds-space-1);
+  overflow: hidden;
+  background-color: var(--lying-bg);
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Where the encode stands: a green line from above the band down to the shelf. */
+.pw-lying__line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--lying-progress);
+  width: 3px;
+  margin-left: -1px;
+  background: var(--ds-accent);
+}
+.pw-lying__note { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+
+/* Nothing runs: an empty band on the shelf. Not confirmed: its outline stays open. */
+.pw-lying--idle .pw-lying__band { height: 110px; border: 2px solid var(--ds-line); border-bottom: 0; }
+.pw-lying--unknown .pw-lying__band { border-style: dashed; border-color: var(--ds-line-strong); }
+
+/* Loading (PlankGhosts.LyingGhost): an empty cover and an open band on the shelf, and six quiet step bars. */
+.pw-lying-ghost { display: grid; gap: var(--ds-space-3); min-width: 0; }
+.pw-lying__cover--ghost { background: var(--ds-raised); }
+.pw-lying--ghost .pw-lying__band { border: 2px dashed var(--ds-line); border-bottom: 0; }
+.pw-steps__ghost { display: block; width: 60%; height: 10px; background: var(--ds-raised); }
+
+/* The six steps under the spine: a bar above every step, black when done, green while it runs. */
+.pw-steps {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--ds-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-sm);
+}
+.pw-steps__step { display: grid; gap: 2px; min-width: 0; padding-top: var(--ds-space-2); border-top: 4px solid var(--ds-line); overflow-wrap: anywhere; }
+.pw-steps__step--done { border-top-color: var(--ds-text); }
+.pw-steps__step--active { border-top-color: var(--ds-accent); color: var(--ds-text); font-weight: var(--ds-weight-strong); }
+.pw-steps__state { font-size: var(--ds-text-xs); font-weight: var(--ds-weight-regular); }
+
+/* Motion, only while useMotionAllowed() is true: the done part and the line glide to the measured progress. */
+.pw-lying--moving .pw-lying__done { transition: width 1s linear; }
+.pw-lying--moving .pw-lying__rest,
+.pw-lying--moving .pw-lying__line { transition: left 1s linear; }
+
+@media (max-width: 1360px), (max-height: 760px) {
+  .pw-lying { --lying-cover: 176px; --lying-band: 108px; }
+  .pw-lying--idle .pw-lying__band { height: 80px; }
+}
+
+@media (max-width: 780px) {
+  .pw-lying { --lying-cover: 150px; --lying-band: 96px; }
+  .pw-lying__rest { padding: var(--ds-space-2); }
+  .pw-lying__title, .pw-lying__size { font-size: var(--ds-text-sm); }
+  .pw-lying__facts { font-size: var(--ds-text-xs); }
+  .pw-lying--idle .pw-lying__band { height: 64px; }
+  .pw-steps { grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-1); }
+  .pw-steps__step { grid-template-columns: minmax(0, 1fr) auto; gap: var(--ds-space-3); padding: 3px 0 3px 11px; border-top: 0; border-left: 5px solid var(--ds-line); }
+  .pw-steps__step--done { border-left-color: var(--ds-text); }
+  .pw-steps__step--active { border-left-color: var(--ds-accent); }
+}
+
+/* Without a task there is no empty band; the heading beside it already says that nothing runs. */
+.pw-lying.pw-lying--idle { display: none; }
+
+/* The cover with a soft glow, beside it the title, a slim band with how far it is, and the
+   six steps; the band keeps its striped estimate and its facts, the title stands above it instead of on it. */
+.pw-lying__main { display: grid; flex: 1 1 auto; align-content: start; gap: var(--ds-space-4); min-width: 0; }
+.pw-lying--hero .pw-lying__row { align-items: flex-start; gap: var(--ds-space-6); padding: var(--ds-space-5) 0; border-bottom: 0; }
+.pw-lying--hero .pw-lying__cover { box-shadow: 0 0 80px color-mix(in srgb, var(--ds-warning) 16%, transparent); }
+.pw-lying--hero .pw-lying__title { display: none; }
+.pw-lying--hero .pw-steps { max-width: 760px; }
+.pw-lying--hero .pw-lead { gap: var(--ds-space-1); }
+.pw-lying--hero .pw-lying__rest { flex-direction: row; align-items: center; justify-content: flex-end; gap: var(--ds-space-3); padding-block: 0; }
+.pw-lying--hero .pw-lying__size { font-size: var(--ds-text-base); }
+.pw-lying--hero .pw-lying__facts { color: var(--ds-text-muted); }
+/* The slots, storage and window are in the conditions under the hero; here they would only leave a hole. */
+/* The band says the phase and how far it is; the line above it would say it twice. */
+.pw-lying--hero .pw-lead__text { display: none; }
+.pw-lying--hero .pw-steps__label { font-size: var(--ds-text-sm); }
+
+/* The cover lights the room, the band is a slim glowing bar, the steps are joined by a line. */
+.pw-lying--hero { --lying-cover: 172px; --lying-band: 8px; position: relative; }
+.pw-lying__art { position: relative; flex: none; isolation: isolate; }
+.pw-lying__art .pw-lying__cover { position: relative; z-index: 1; border-radius: 3px; box-shadow: 0 18px 40px var(--ds-shade), 0 0 0 1px var(--ds-sheen); }
+.pw-lying__glow { position: absolute; z-index: 0; inset: -20% -35%; width: 170%; height: 140%; object-fit: cover; filter: blur(46px) saturate(1.8); opacity: 0.5; pointer-events: none; mask-image: radial-gradient(closest-side, var(--ds-black) 30%, transparent); }
+.pw-lying--moving .pw-lying__glow { animation: pw-breathe 7s ease-in-out infinite alternate; }
+@keyframes pw-breathe { from { opacity: 0.38; transform: scale(0.96); } to { opacity: 0.58; transform: scale(1.04); } }
+.pw-lying--hero .pw-lying__main { display: grid; gap: var(--ds-space-3); max-width: 640px; }
+.pw-lying--hero .pw-lead__title { font-size: clamp(var(--ds-text-xl), 2.4vw, 36px); line-height: 1.1; }
+.pw-lead__codec { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+.pw-lying--hero .pw-lead__eyebrow, .pw-lying--hero .pw-now__file, .pw-lying--hero .pw-lead__meta { display: none; }
+.pw-lying--hero .pw-lying__band { height: 8px; max-width: none; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, var(--ds-line) 80%, transparent); }
+.pw-lying--hero .pw-lying__rest { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pw-lying--hero .pw-lying__done { border-radius: 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--ds-accent) 70%, var(--ds-black)), var(--ds-accent)); box-shadow: 0 0 12px color-mix(in srgb, var(--ds-accent) 70%, transparent); }
+.pw-lying--hero .pw-lying__done--estimated { background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--ds-sheen-strong) 6px 8px), linear-gradient(90deg, color-mix(in srgb, var(--ds-accent) 70%, var(--ds-black)), var(--ds-accent)); }
+.pw-lying--hero .pw-lying__estimate, .pw-lying--hero .pw-lying__line { display: none; }
+.pw-lying--hero .pw-lying__note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pw-lying--hero .pw-steps { display: flex; align-items: center; gap: 0; }
+.pw-lying--hero .pw-steps__step { display: flex; flex: 1 1 auto; align-items: center; gap: 6px; padding: 0; border: 0; color: var(--ds-text-muted); white-space: nowrap; }
+.pw-lying--hero .pw-steps__step:last-child { flex: none; }
+.pw-lying--hero .pw-steps__step::after { content: ""; order: 3; flex: 1; height: 1px; margin: 0 var(--ds-space-3); background: var(--ds-line); }
+.pw-lying--hero .pw-steps__step:last-child::after { display: none; }
+.pw-lying--hero .pw-steps__state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pw-lying--hero .pw-steps__step--done { color: var(--ds-accent); }
+.pw-lying--hero .pw-steps__step--done::before { content: "✓"; order: 2; font-size: 0.9em; }
+.pw-lying--hero .pw-steps__step--done::after { background: color-mix(in srgb, var(--ds-accent) 55%, var(--ds-line)); }
+.pw-lying--hero .pw-steps__step--active { color: var(--ds-text); }
+.pw-lying--hero .pw-steps__step--active::before { content: ""; order: 2; width: 6px; height: 6px; border-radius: 50%; background: var(--ds-accent); filter: drop-shadow(0 0 4px var(--ds-accent)); }
+.pw-lying--moving .pw-steps__step--active::before { animation: pw-pulse 1.6s ease-in-out infinite; }
+@keyframes pw-pulse { 50% { opacity: 0.45; transform: scale(0.7); } }
+.pw-lying--hero .pw-steps__step--active::after { background: linear-gradient(90deg, var(--ds-accent), var(--ds-line) 60%); }
+.pw-steps__short { display: none; }
+.pw-lying--hero .pw-steps__short { display: inline; order: 1; }
+.pw-lying--hero .pw-steps__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pw-lying--hero { border-bottom: 0; }
+/* In the hero no band runs under the cover, so a cover without a poster is a closed,
+   faintly lit frame like Overzicht's, not an open box. */
+.pw-lying--hero .pw-lying__cover--empty { border: 1px solid var(--ds-line-strong); border-radius: 3px; background: linear-gradient(160deg, color-mix(in srgb, var(--ds-accent) 14%, var(--ds-raised)), var(--ds-raised) 62%); }
+.pw-lying--hero .pw-lying__cover--empty { box-shadow: 0 18px 40px var(--ds-shade), 0 0 48px -8px color-mix(in srgb, var(--ds-accent) 30%, transparent); }
+
+/* On a phone the cover stands beside the title, as on Overzicht; the steps are words without the lines between them. */
+@media (max-width: 780px) {
+  .pw-lying--hero { --lying-cover: 144px; }
+  .pw-lying--hero .pw-lying__row { gap: var(--ds-space-4); }
+  .pw .pw-lying--hero .pw-lead__title { font-size: var(--ds-text-lg); }
+  .pw-lying--hero .ds-meter__top { flex-wrap: wrap; }
+  .pw-lying--hero .ds-meter__top .ds-spark { flex: 0 0 100%; max-width: 100%; }
+  .pw-lying--hero .pw-steps { flex-wrap: wrap; gap: var(--ds-space-1) var(--ds-space-3); }
+  .pw-lying--hero .pw-steps__step { flex: none; }
+  .pw-lying--hero .pw-steps__step::after { display: none; }
+}

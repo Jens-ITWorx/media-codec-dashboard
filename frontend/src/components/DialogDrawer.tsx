@@ -27,6 +27,7 @@ function getFocusable(container: HTMLElement): HTMLElement[] {
 
 export function DialogDrawer({
   children,
+  className = "processing-management-drawer",
   id,
   labelledBy,
   onClose,
@@ -34,6 +35,8 @@ export function DialogDrawer({
   returnFocusRef,
 }: {
   children: ReactNode;
+  /** The look: a drawer at the right edge by default; the search dialog stands in the middle. */
+  className?: string;
   id: string;
   labelledBy: string;
   onClose: () => void;
@@ -142,7 +145,7 @@ export function DialogDrawer({
       <aside
         aria-labelledby={labelledBy}
         aria-modal="true"
-        className="processing-management-drawer"
+        className={className}
         id={id}
         ref={drawerRef}
         role="dialog"

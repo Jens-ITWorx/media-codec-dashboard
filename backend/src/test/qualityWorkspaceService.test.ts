@@ -8,7 +8,8 @@ import { createDatabaseConnection } from "../db/connection";
 import { runMigrations } from "../db/migrate";
 import { createQualityControlRepository } from "../repositories/qualityControlRepository";
 import { createMediaRepository } from "../repositories/mediaRepository";
-import { createQualityWorkspaceService, REPORTER_REFRESH_COALESCE_MS } from "../services/qualityWorkspaceService";
+import { CONTROL_RUN_INTERVAL_MS, createQualityWorkspaceService, REPORTER_REFRESH_COALESCE_MS, SETTLE_WAIT_LIMIT_MS } from "../services/qualityWorkspaceService";
+import { INCREMENTAL_PATH_LIMIT } from "../services/qualityWorkspaceProjection";
 
 const cleanup: Array<() => Promise<void> | void> = [];
 
@@ -28,7 +29,8 @@ describe("quality workspace read model", () => {
     runMigrations(database);
     const repository = createQualityControlRepository(database);
     const mediaRepository = createMediaRepository(database);
-    const service = createQualityWorkspaceService(database, repository, () => mediaRepository.getRevision());
+    // The full run in the isolated task; per-path updates have their own tests below.
+    const service = createQualityWorkspaceService(database, repository, () => mediaRepository.getRevision(), { incremental: false });
     cleanup.push(async () => {
       await service.close();
       database.close();
@@ -158,4 +160,150 @@ describe("quality workspace read model", () => {
     await vi.waitFor(() => { expect(persisted()?.updatedAt).not.toBe(first.updatedAt); }, { timeout: 8_000 });
     expect(JSON.parse(persisted()!.payload).summary.total).toBe(1);
   }, 20_000);
+});
+
+describe("the per-path projection of a file-backed workspace", () => {
+  async function projectedService() {
+    const root = mkdtempSync(join(tmpdir(), "media-fidelity-workspace-"));
+    const database = createDatabaseConnection(join(root, "dashboard.db"));
+    runMigrations(database);
+    const repository = createQualityControlRepository(database);
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fullRuns = vi.spyOn(repository, "getWorkspaceProjection");
+    const service = createQualityWorkspaceService(database, repository);
+    cleanup.push(async () => {
+      vi.useRealTimers();
+      log.mockRestore();
+      warn.mockRestore();
+      await service.close();
+      database.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    // The first full run gives the projection its per-path state.
+    await new Promise((resolve) => setImmediate(resolve));
+    await service.whenRefreshed();
+    const insert = (path: string, id: string) => {
+      database.prepare(`INSERT INTO media_items (source, media_type, title, codec_normalized, status, path, external_media_id, updated_at)
+        VALUES ('radarr', 'movie', 'Alpha', 'h264', 'non-av1', ?, ?, '2026-12-22T10:00:00.000Z')`).run(path, id);
+      repository.invalidateWorkflowCache();
+    };
+    const controlLines = () => log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("Quality workspace control"));
+    return { database, repository, service, insert, fullRuns, controlLines, warn };
+  }
+
+  it("serves a write at once from the paths it touched, without a full run", async () => {
+    const { service, insert, fullRuns, warn } = await projectedService();
+    expect(fullRuns).toHaveBeenCalledTimes(1);
+    insert("/Movies/Alpha.mkv", "1");
+    const workspace = service.getWorkspace();
+    expect(workspace.summary.total).toBe(1);
+    expect(workspace.cache.projectionStale).toBe(false);
+    expect(service.refreshInFlight()).toBeNull();
+    insert("/Movies/Beta.mkv", "2");
+    service.refresh();
+    expect(service.getWorkspace().summary.total).toBe(2);
+    expect(fullRuns).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("checks the per-path state with a full run every control interval", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { service, insert, fullRuns, controlLines } = await projectedService();
+    insert("/Movies/Alpha.mkv", "1");
+    expect(service.getWorkspace().summary.total).toBe(1);
+    vi.advanceTimersByTime(CONTROL_RUN_INTERVAL_MS);
+    await service.whenRefreshed();
+    expect(fullRuns).toHaveBeenCalledTimes(2);
+    expect(controlLines().at(-1)).toMatch(/^Quality workspace control: match, 1 entries compared, .*1 incremental updates since the last full run \(1 paths/);
+    insert("/Movies/Beta.mkv", "2");
+    expect(service.getWorkspace().summary.total).toBe(2);
+    expect(fullRuns).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a new scan and a large batch to a full run", async () => {
+    const { database, service, insert, fullRuns } = await projectedService();
+    database.prepare(`INSERT INTO quality_scan_runs (id, generated_at, audit_version, imported_at, item_count, completed_at)
+      VALUES ('scan', '2026-12-22T10:00:00Z', 'test', '2026-12-22T10:01:00Z', 0, '2026-12-22T10:01:00Z')`).run();
+    service.refresh();
+    await service.whenRefreshed();
+    expect(fullRuns).toHaveBeenCalledTimes(2);
+    for (let index = 0; index <= INCREMENTAL_PATH_LIMIT; index += 1) insert(`/Bulk/${index}.mkv`, `bulk-${index}`);
+    service.getWorkspace();
+    await service.whenRefreshed();
+    expect(fullRuns).toHaveBeenCalledTimes(3);
+    expect(service.getWorkspace().summary.total).toBe(INCREMENTAL_PATH_LIMIT + 1);
+    insert("/Movies/Alpha.mkv", "1");
+    expect(service.getWorkspace().summary.total).toBe(INCREMENTAL_PATH_LIMIT + 2);
+    expect(fullRuns).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("waiting for the workspace to settle", () => {
+  async function fileService() {
+    const root = mkdtempSync(join(tmpdir(), "media-fidelity-workspace-"));
+    const database = createDatabaseConnection(join(root, "dashboard.db"));
+    runMigrations(database);
+    const repository = createQualityControlRepository(database);
+    // These tests count full rebuilds through getWorkspace; the per-path projection has its own tests.
+    const service = createQualityWorkspaceService(database, repository, undefined, { incremental: false });
+    cleanup.push(async () => {
+      vi.useRealTimers();
+      await service.close();
+      database.close();
+      rmSync(root, { recursive: true, force: true });
+    });
+    return { repository, service };
+  }
+
+  it("waits for the follow-up run a refresh scheduled, not only for the refresh itself", async () => {
+    const { repository, service } = await fileService();
+    await service.whenRefreshed();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(service.refreshInFlight()).toBeNull();
+    const original = repository.getWorkspace.bind(repository);
+    let rebuilds = 0;
+    // The workflow moves during the first rebuild, so that refresh schedules a follow-up run.
+    vi.spyOn(repository, "getWorkspace").mockImplementation(() => {
+      rebuilds += 1;
+      if (rebuilds === 1) repository.invalidateWorkflowCache();
+      return original();
+    });
+
+    service.refresh();
+    const settled = service.refreshInFlight();
+    expect(settled).not.toBeNull();
+    await settled;
+    expect(rebuilds).toBe(2);
+    expect(service.refreshInFlight()).toBeNull();
+    expect(service.getWorkspace().cache.projectionStale).toBe(false);
+  });
+
+  it("stops waiting after the limit while the workspace keeps rebuilding", async () => {
+    const { repository, service } = await fileService();
+    await service.whenRefreshed();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    vi.useFakeTimers();
+    const original = repository.getWorkspace.bind(repository);
+    vi.spyOn(repository, "getWorkspace").mockImplementation(() => {
+      repository.invalidateWorkflowCache();
+      return original();
+    });
+    service.refresh();
+    let done = false;
+    void service.refreshInFlight()!.then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(SETTLE_WAIT_LIMIT_MS - 1_000);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(done).toBe(true);
+    await service.close();
+  });
+
+  it("releases a waiting reader on shutdown", async () => {
+    const { service } = await fileService();
+    service.refresh();
+    const settled = service.refreshInFlight() ?? Promise.resolve();
+    await service.close();
+    await expect(settled).resolves.toBeUndefined();
+  });
 });

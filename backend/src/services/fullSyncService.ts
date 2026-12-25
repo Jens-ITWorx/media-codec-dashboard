@@ -1,5 +1,6 @@
-import type { MediaSource, MediaRecordInput } from "../repositories/mediaRepository";
+import type { MediaRecordInput } from "../repositories/mediaRepository";
 import type { SyncStateRecord } from "../repositories/syncStateRepository";
+import { emptyAnswerWarning, type PruneSourceRecords } from "../sourceRecordPruning";
 
 export type FullSyncClient = {
   listMedia: () => Promise<MediaRecordInput[]>;
@@ -14,11 +15,12 @@ export type FullSyncServiceDeps = {
   mediaRepository: {
     upsertMany: (records: MediaRecordInput[]) => number;
   };
-  pruneSourceRecords: (source: MediaSource, retainedExternalIds: string[], instanceId?: string) => number;
+  pruneSourceRecords: PruneSourceRecords;
   syncStateRepository: {
     get: () => SyncStateRecord | null;
     save: (record: SyncStateRecord) => void;
   };
+  webhookEventRepository?: { finishInterrupted: (source: "sonarr" | "radarr", before: string, processedAt: string) => number };
   onMediaChanged?: () => void;
   now?: () => string;
 };
@@ -47,7 +49,8 @@ export function createFullSyncService(deps: FullSyncServiceDeps) {
         lastFullSyncAt: currentState?.lastFullSyncAt ?? null,
         lastEventAt: currentState?.lastEventAt ?? null,
         lastSuccessfulUpdateAt: currentState?.lastSuccessfulUpdateAt ?? null,
-        lastError: null,
+        // Still the last known truth until this sync has read every source.
+        lastError: currentState?.lastError ?? null,
       });
 
       const sources = [
@@ -69,16 +72,22 @@ export function createFullSyncService(deps: FullSyncServiceDeps) {
           continue;
         }
 
+        const warningsBefore = warnings.length;
         const successfulInstances = source.client.consumeSuccessfulInstances?.() ?? ["default"];
         warnings.push(...(source.client.consumeWarnings?.() ?? []).map((message) => `${source.name === "sonarr" ? "Sonarr" : "Radarr"}-sync onvolledig: ${message}`));
 
         try {
           changedRecords += deps.mediaRepository.upsertMany(result.value);
+          let readInstances = 0;
           for (const instanceId of successfulInstances) {
-            changedRecords += deps.pruneSourceRecords(source.name, result.value.filter((record) => (record.instanceId ?? "default") === instanceId).map((record) => record.externalMediaId), instanceId);
+            const { removed, kept } = deps.pruneSourceRecords(source.name, result.value.filter((record) => (record.instanceId ?? "default") === instanceId).map((record) => record.externalMediaId), instanceId);
+            changedRecords += removed;
+            if (kept > 0) warnings.push(`${source.name === "sonarr" ? "Sonarr" : "Radarr"}-sync onvolledig: ${emptyAnswerWarning(source.name, instanceId, kept)}`);
+            else readInstances += 1;
           }
           importedCount += result.value.length;
-          if (successfulInstances.length > 0) successfulSourceCount += 1;
+          if (readInstances > 0) successfulSourceCount += 1;
+          if (readInstances > 0 && warnings.length === warningsBefore) deps.webhookEventRepository?.finishInterrupted(source.name, startedAt, getNow());
         } catch (error) {
           const message = error instanceof Error ? error.message : "Unknown persistence error";
           warnings.push(`${source.name === "sonarr" ? "Sonarr" : "Radarr"}-sync mislukt: ${message}`);

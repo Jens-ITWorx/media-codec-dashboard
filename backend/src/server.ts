@@ -1,5 +1,4 @@
 import dotenv from "dotenv";
-import { statfsSync } from "node:fs";
 import { createApp } from "./app";
 import { dirname, join } from "node:path";
 import { createCodecLabStore } from "./services/codecLabStore";
@@ -10,10 +9,12 @@ import { createDatabaseConnection } from "./db/connection";
 import { runMigrations } from "./db/migrate";
 import { createSqliteSessionStore } from "./repositories/sessionRepository";
 import { resolveFrontendDistPath } from "./frontendAssets";
+import { createStorageCapacityReader } from "./services/storageCapacity";
 import { createRadarrClient } from "./integrations/radarrClient";
 import { createSonarrClient } from "./integrations/sonarrClient";
 import { createTdarrClient } from "./integrations/tdarrClient";
 import { mapMediaPath } from "./domain/pathMappings";
+import { countSourceUpgrades } from "./domain/sourceUpgrades";
 import { backlogThresholdNotification, syncDegradedNotification, syncFailedNotification } from "./domain/operationalNotifications";
 import { createMediaRepository, type MediaSource } from "./repositories/mediaRepository";
 import { createSyncStateRepository } from "./repositories/syncStateRepository";
@@ -26,7 +27,11 @@ import type { FullSyncClient } from "./services/fullSyncService";
 import { createScheduler, createSyncCoordinator } from "./services/scheduler";
 import { createWebhookSyncDispatcher, createWebhookSyncService } from "./services/webhookSyncService";
 import { applyPendingRestore, createBackupService } from "./services/backupService";
+import { createRuntimeSchedules } from "./serverSchedules";
+import { repairDanglingRecoveryParents } from "./db/recoveryParentRepair";
 import { createQualityReportStore } from "./services/qualityReportStore";
+import { createRemuxAdviceStore } from "./services/remuxAdviceStore";
+import { createReleaseEstimateService } from "./services/releaseEstimateService";
 import { createQualityProcessingOutcomesReader } from "./services/qualityProcessingOutcomesReader";
 import { createSourceUpgradeFollowupService } from "./services/sourceUpgradeFollowup";
 import { createSourceFileExistence, createSourceFileFingerprintReader } from "./services/sourceFileFingerprint";
@@ -44,6 +49,7 @@ import { createQualityRetryService } from "./services/qualityRetryService";
 import { createEncoderPassService } from "./services/encoderPassService";
 import { createSourceAutopilotService } from "./services/sourceAutopilotService";
 import { createStatisticsSnapshotService } from "./services/statisticsSnapshotService";
+import { createLibraryWallService } from "./services/libraryWallService";
 import { createOllamaClient } from "./integrations/ollamaClient";
 import { createQualityIntelligenceRepository } from "./repositories/qualityIntelligenceRepository";
 import { createQualityIntelligenceService } from "./services/qualityIntelligenceService";
@@ -51,15 +57,14 @@ import { createQualityActivityService } from "./services/qualityActivityService"
 import { createQualityWorkspaceService } from "./services/qualityWorkspaceService";
 import { runStartupSyncWithRetry } from "./services/startupSyncRetry";
 import { createNotificationForwarder } from "./services/notificationForwarder";
-import { createTdarrReachabilityTracker } from "./services/tdarrReachability";
 import { DEFAULT_SHUTDOWN_TIMEOUT_MS, MINIMUM_SECRET_CHARACTERS, assertStrongSecret, assertProductionIntegrationTransport, RuntimeHealthState, HttpServer, beginHttpShutdown, waitWithinDeadline, logBackgroundError, applySyncResultToHealth, applySyncErrorToHealth } from "./serverRuntimeSupport";
 import { createDashboardLister } from "./dashboardLister";
 import { createPruneSourceRecords } from "./sourceRecordPruning";
 import { createRuntimeIntegrations } from "./runtimeIntegrations";
 import { createCompositeSourceClient } from "./compositeSourceClient";
 import { createQualityImportController } from "./qualityImportController";
-import { createDatabaseMaintenance, DATABASE_MAINTENANCE_INTERVAL_MS, scheduleStartupMaintenance } from "./services/databaseMaintenance";
-import { OPERATIONAL_HISTORY_PRUNE_INTERVAL_MS, pruneOperationalHistory } from "./services/operationalHistoryPruning";
+import { createDatabaseMaintenance, scheduleStartupMaintenance } from "./services/databaseMaintenance";
+import { pruneOperationalHistory } from "./services/operationalHistoryPruning";
 
 export type { RuntimeHealthState } from "./serverRuntimeSupport";
 export { createDashboardLister } from "./dashboardLister";
@@ -141,7 +146,12 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
       `${recoveredConversionBatches} interrupted conversion handoff(s) require downstream reconciliation`,
     );
   }
-  const backupService = createBackupService({ database, backupDir: config.backupDir, sqlitePath: config.sqlitePath, maxBackups: config.backupRetentionCount });
+  const backupService = createBackupService({
+    database, backupDir: config.backupDir, sqlitePath: config.sqlitePath, maxBackups: config.backupRetentionCount,
+    onSessionsKept: (reason) => console.error(`Backup keeps its sign-in sessions, removing them failed: ${reason}`),
+  });
+  const repairedRecoveryParents = repairDanglingRecoveryParents(database);
+  if (repairedRecoveryParents > 0) console.log(`Cleared ${repairedRecoveryParents} recovery request parents whose retry attempt no longer exists`);
   const pruneSourceRecords = createPruneSourceRecords(database);
   const createCompositeClient = (
     source: MediaSource,
@@ -191,6 +201,7 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
     pruneSourceRecords,
     onMediaChanged: qualityControlRepository.invalidateWorkflowCache,
     syncStateRepository,
+    webhookEventRepository,
   });
   const webhookSyncService = createWebhookSyncService({
     sonarrClient: sonarrClients,
@@ -231,14 +242,18 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
     ...qualityWorkspaceService.getSummary(),
     decisions: qualityReportStore.getDecisionSummaryForView(),
   });
+  const libraryWallService = createLibraryWallService(database, { getRevision: () => mediaRepository.getRevision() });
   const statisticsService = createStatisticsSnapshotService(database, {
     getContext: () => ({
       qualitySummary: qualityWorkspaceService.getSummary(),
-      sourceUpgradeCounts: operationsRepository.listSourceUpgradeRequests(1_000).reduce((counts, item) => {
-        counts[item.status] = (counts[item.status] ?? 0) + 1;
-        return counts;
-      }, {} as Record<string, number>),
+      sourceUpgradeCounts: countSourceUpgrades(operationsRepository.listSourceUpgradeRequests(1_000)),
     }),
+    // Reading the summary starts a workspace refresh when it is stale; the statistics then wait for
+    // it instead of computing with the old summary now and again on the next read.
+    contextSettled: () => {
+      qualityWorkspaceService.getSummary();
+      return qualityWorkspaceService.refreshInFlight();
+    },
   });
   const qualityIntelligenceRepository = createQualityIntelligenceRepository(database);
   const ollamaClient = config.ollamaUrl ? createOllamaClient({
@@ -266,6 +281,8 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
     client: tdarrClient,
     operationsRepository,
     qualityControlRepository,
+    // Settled runs change the "zonder eindstatus" count; refresh the statistics snapshot.
+    onRunsSettled: () => statisticsService.refresh(),
   }) : null;
   tdarrQueueService?.recoverTracking?.();
   const encoderPassService = createEncoderPassService(database, qualityControlRepository, {
@@ -287,6 +304,13 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
   // One /proc/mdstat reader: an unreadable file (not a missing one) is warned about once.
   const readArrayStateOnce = createArrayStateReader({ warn: (message) => console.warn(message) });
   const tdarrAutomationService = tdarrClient && tdarrQueueService ? createTdarrAutomationService({
+    postersFor: (mediaIds) => {
+      const ids = mediaIds.filter(id => Number.isSafeInteger(id)).slice(0, 50);
+      if (!ids.length) return new Map();
+      const rows = database.prepare(`SELECT id, poster_url AS posterUrl FROM media_items WHERE id IN (${ids.map(() => "?").join(",")})
+        AND poster_url IS NOT NULL AND LENGTH(TRIM(poster_url)) > 0`).all(...ids) as Array<{ id: number; posterUrl: string }>;
+      return new Map(rows.map(row => [row.id, row.posterUrl]));
+    },
     qualityRetries: qualityRetryService,
     recoveryProgress,
     enabled: config.tdarrAutoQueueEnabled,
@@ -297,10 +321,10 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
     singleJobStorageReserve: true,
     // Admission gate: a downed data disk admits no new conversion (off Unraid: unknown, never blocks).
     getArrayState: readArrayStateOnce,
-    getStorageCapacity: config.tdarrStoragePath ? () => {
-      const capacity = statfsSync(config.tdarrStoragePath!);
-      return { availableBytes: capacity.bavail * capacity.bsize, totalBytes: capacity.blocks * capacity.bsize };
-    } : undefined,
+    getStorageCapacity: config.tdarrStoragePath ? createStorageCapacityReader({
+      storagePath: config.tdarrStoragePath,
+      allocationPath: join(dirname(config.qualityReportPath), "storage-allocation.json"),
+    }) : undefined,
     client: tdarrClient,
     queueService: tdarrQueueService,
     operationsRepository,
@@ -391,56 +415,30 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
       console.error(`Scheduled full sync failed: ${message}`);
     },
   });
-  const tdarrReachability = createTdarrReachabilityTracker({ notify: (notification) => { operationsRepository.addNotification(notification); } });
-  const tdarrMonitorScheduler = tdarrQueueService ? createScheduler({
-    intervalMs: 30_000,
-    run: async () => {
-      // refreshActive records per-item failures instead of throwing; the tracker
-      // reads its counts to detect an unreachable Tdarr.
-      tdarrReachability.observe(await tdarrQueueService.refreshActive());
-      recoveryNotifications.publish();
-      await tdarrQueueService.enrichFailureCauses?.();
-    },
-    onError: (error) => logBackgroundError("Tdarr queue refresh failed", error),
-  }) : null;
-  const tdarrAutomationScheduler = tdarrAutomationService ? createScheduler({
-    intervalMs: config.tdarrAutoQueueIntervalMs,
-    run: () => tdarrAutomationService.run().then(() => undefined),
-    onError: (error) => logBackgroundError("Automatic Tdarr handoff failed", error),
-  }) : null;
-  const sourceAutopilotScheduler = createScheduler({
-    intervalMs: sourceAutopilotService.getState().intervalMs,
-    run: () => sourceAutopilotService.run().then(() => undefined),
-    onError: (error) => logBackgroundError("Source autopilot failed", error),
-  });
-  const backupScheduler = createScheduler({
-    intervalMs: config.backupIntervalHours * 60 * 60 * 1000,
-    run: () => backupService.create().then(() => undefined),
-    onError: (error) => logBackgroundError("Scheduled database backup failed", error),
-  });
   const databaseMaintenance = createDatabaseMaintenance(database);
-  // Daily planner statistics and WAL truncation; startup alone left a
-  // long-running container with stale statistics and a WAL of hundreds of MB.
-  const databaseMaintenanceScheduler = createScheduler({
-    intervalMs: DATABASE_MAINTENANCE_INTERVAL_MS,
-    run: () => { databaseMaintenance.runDaily(); },
-    onError: (error) => logBackgroundError("Database maintenance failed", error),
+  const {
+    processingHistory, processingHistoryScheduler, tdarrMonitorScheduler, tdarrAutomationScheduler, sourceAutopilotScheduler,
+    backupScheduler, databaseMaintenanceScheduler, operationalHistoryPruneScheduler,
+  } = createRuntimeSchedules({
+    config, tdarrClient, tdarrQueueService, tdarrAutomationService, sourceAutopilotService, backupService,
+    operationsRepository, webhookEventRepository, recoveryNotifications, databaseMaintenance,
   });
   let cancelStartupMaintenance: (() => void) | null = null;
-  // Same retention as before, but no longer only after a successful full sync:
-  // while Sonarr or Radarr is down these tables would otherwise keep growing.
-  const operationalHistoryPruneScheduler = createScheduler({
-    intervalMs: OPERATIONAL_HISTORY_PRUNE_INTERVAL_MS,
-    run: () => { pruneOperationalHistory({ webhookEventRepository, operationsRepository, retention: config.retention }); },
-    onError: (error) => logBackgroundError("Operational history pruning failed", error),
-  });
   const qualityImport = createQualityImportController({
     database,
     qualityReportStore,
     qualityControlRepository,
     retentionCount: config.qualityScanRetentionCount,
     startupTimings,
-    onImported: () => { qualityWorkspaceService.refresh(); statisticsService.refresh(); },
+    onImported: (kind) => {
+      qualityWorkspaceService.refresh();
+      // The statistics carry the workspace summary: compute them once that refresh is done, so a
+      // single run holds both. A confirmed unchanged report computes them only when an input moved.
+      void qualityWorkspaceService.whenRefreshed().then(() => {
+        if (kind === "confirmed") statisticsService.refreshIfChanged();
+        else statisticsService.refresh();
+      });
+    },
     isShuttingDown: () => shutdownPromise !== null,
     afterImportWrite: () => {
       try {
@@ -461,7 +459,7 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
     onError: (error) => logBackgroundError("Quality snapshot import failed", error),
   });
   // Every periodic job, in start order; shutdown stops them in the same order.
-  const backgroundSchedulers = [scheduler, tdarrMonitorScheduler, tdarrAutomationScheduler, sourceAutopilotScheduler, backupScheduler, qualitySnapshotScheduler, databaseMaintenanceScheduler, operationalHistoryPruneScheduler]
+  const backgroundSchedulers = [scheduler, tdarrMonitorScheduler, processingHistoryScheduler, tdarrAutomationScheduler, sourceAutopilotScheduler, backupScheduler, qualitySnapshotScheduler, databaseMaintenanceScheduler, operationalHistoryPruneScheduler]
     .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
   let shutdownRuntime: ServerRuntime["shutdown"] | null = null;
   let restartRequested = false;
@@ -496,11 +494,16 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
     }),
     platformReadModel,
     qualityReportStore,
+    remuxAdviceStore: createRemuxAdviceStore(config.remuxAdvicePath),
+    releaseEstimateService: createReleaseEstimateService({
+      db: database, qualityReport: qualityReportStore, mapAuditPath: (path) => mapMediaPath(path, config.qualityPathMappings) ?? path,
+    }),
     qualityControlRepository,
     qualityWorkspaceService,
     qualityIntelligenceService,
     qualityActivityService,
     statisticsService,
+    libraryWallService,
     handleTdarrQualityResult: createTdarrQualityResultHandler(qualityControlRepository, {
       record: qualityRetryService.record,
       mapSourcePath: (path) => mapMediaPath(path, tdarrToCanonicalPathMappings) ?? path,
@@ -546,6 +549,8 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
       sessionStore: createSqliteSessionStore(database),
       sessionTtlMs: config.sessionTtlMs,
       sessionMaxLifetimeMs: config.sessionMaxLifetimeMs,
+      rememberedSessionTtlMs: config.rememberedSessionTtlMs,
+      rememberedSessionMaxLifetimeMs: config.rememberedSessionMaxLifetimeMs,
       trustedProxyHops: config.trustedProxyHops,
       webhookRateLimitPerMinute: config.webhookRateLimitPerMinute,
       webhookSharedSecret,
@@ -591,6 +596,7 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
         reverseProxyConfigured: Boolean(config.publicBaseUrl),
       },
       conversionWebhookUrl: config.conversionWebhookUrl,
+      processingHistory,
       tdarr: tdarrClient && tdarrQueueService ? { client: tdarrClient, queueService: tdarrQueueService, automation: tdarrAutomationService, qualityRetries: qualityRetryService, encoderPasses: encoderPassService, recoveryProgress,
         sourceExists: createSourceFileExistence(config.tdarrStoragePath, config.tdarrPathMappings.map(mapping => mapping.from)),
         // Read only. It guards the recovery review, gates the manual conversion handoff
@@ -629,6 +635,7 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
     },
   });
   let listeningServer: HttpServer | null = null;
+  let deliveryTimer: NodeJS.Timeout | undefined;
   let shutdownPromise: Promise<RuntimeShutdownResult> | null = null;
   let databaseClosed = false;
 
@@ -641,6 +648,7 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
     listeningServer = null;
     const httpShutdown = beginHttpShutdown(server);
 
+    clearInterval(deliveryTimer);
     cancelStartupMaintenance?.();
     for (const backgroundScheduler of backgroundSchedulers) backgroundScheduler.stop();
 
@@ -726,6 +734,12 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
       }
     },
     startScheduledResync() {
+      if (ollamaClient?.delivery && !deliveryTimer) {
+        const recover = () => void qualityIntelligenceService.recover().catch(() => console.warn("Quality delivery recovery postponed"));
+        recover();
+        deliveryTimer = setInterval(recover, 15000);
+        deliveryTimer.unref();
+      }
       for (const backgroundScheduler of backgroundSchedulers) backgroundScheduler.start();
       // Restarts can come more often than once a day; prune once now as well.
       void operationalHistoryPruneScheduler.triggerNow();
@@ -747,6 +761,8 @@ export function createServerRuntime(options: CreateServerRuntimeOptions = {}): S
       void qualityReportStore.prepareProcessingOutcomes().then(() => qualityReportStore.getDecisionSummary()).catch(() => undefined);
     },
     stopScheduledResync() {
+      clearInterval(deliveryTimer);
+      deliveryTimer = undefined;
       cancelStartupMaintenance?.();
       for (const backgroundScheduler of backgroundSchedulers) backgroundScheduler.stop();
     },

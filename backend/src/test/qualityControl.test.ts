@@ -13,6 +13,7 @@ import { mapMediaPath } from "../domain/pathMappings";
 import { createMediaRepository } from "../repositories/mediaRepository";
 import { createQualityControlRepository } from "../repositories/qualityControlRepository";
 import { createQualityControlRouter, createTdarrPreservationHistoryHandler, createTdarrQualityResultHandler } from "../routes/qualityControl";
+import { mediaDecision, sourceDisposition } from "../services/qualityReportDecisionModel";
 import { createQualityReportStore, type Av1Health } from "../services/qualityReportStore";
 
 const cleanup: Array<() => void> = [];
@@ -334,6 +335,83 @@ describe("quality-control lifecycle", () => {
       expect(repository.getOperatorReassessmentEligibility(item.mediaId!, "playback-test")).toBe(false);
       expect(repository.getWorkspace().automationReady).toHaveLength(0);
     }
+  });
+
+  it("gives every file the same decision in the workspace as in the quality report", () => {
+    const directory = mkdtempSync(join(tmpdir(), "media-one-decision-rule-"));
+    const database = createDatabaseConnection(":memory:");
+    cleanup.push(() => database.close(), () => rmSync(directory, { recursive: true, force: true }));
+    runMigrations(database);
+    const deepSamples = (block: number, blur: number) => ({ deep_analyzed: true, block_mean: block, blur_mean: blur });
+    const cases = [
+      { name: "av1-quiet", codec: "av1", priority: 10, expected: ["av1-present", "accepted"] },
+      { name: "av1-optional-zone", codec: "av1", priority: 45, expected: ["source-upgrade-optional", "upgrade-optional"] },
+      { name: "av1-suspect-samples", codec: "av1", priority: 10, extra: deepSamples(1.2, 5), expected: ["source-upgrade-optional", "upgrade-optional"] },
+      { name: "av1-suspect-samples-high-risk", codec: "av1", priority: 72, extra: deepSamples(1.2, 5), expected: ["replace-source", "replace-required"] },
+      { name: "av1-high-risk", codec: "av1", priority: 72, expected: ["replace-source", "replace-required"] },
+      { name: "hevc-ready", codec: "hevc", priority: 10, expected: ["ready-for-av1", "accepted"] },
+      { name: "hevc-between", codec: "hevc", priority: 55, expected: ["manual-review", "upgrade-optional"] },
+      { name: "hevc-high-risk", codec: "hevc", priority: 72, expected: ["replace-source", "replace-required"] },
+      { name: "hevc-low-confidence", codec: "hevc", priority: 10, extra: { source_confidence: "low" }, expected: ["manual-review", "invalid"] },
+      { name: "hevc-kept-weak-tier", codec: "hevc", priority: 10, extra: { source_tier: "HDTV" }, kept: true, expected: ["source-upgrade-optional", "upgrade-optional"] },
+      { name: "hevc-kept", codec: "hevc", priority: 10, kept: true, expected: ["retained", "accepted"] },
+      // The conversion was measured against its own source; thin metadata of the output no longer decides.
+      { name: "av1-verified-low-confidence", codec: "av1", priority: 10, extra: { source_confidence: "low" }, verified: true, expected: ["av1-verified", "accepted"] },
+    ];
+    const pathOf = (name: string) => `/movies/${name}.mkv`;
+    const reportPath = join(directory, "quality.json");
+    writeFileSync(reportPath, JSON.stringify(cases.map(({ name, codec, priority, extra }) => ({
+      audit_version: "1.2.0", path: pathOf(name), name: `${name}.mkv`, codec, width: 1920, height: 1080, hdr_type: "SDR", size_bytes: 5_000_000_000,
+      source_tier: "BluRay", quality_score: 80, redownload_priority: priority, priority_label: "GEEN", source_confidence: "high", recommendation: "", reasons: "", ...extra,
+    }))));
+    createMediaRepository(database).upsertMany(cases.map(({ name, codec }) => ({
+      source: "radarr" as const, mediaType: "movie" as const, title: name, secondaryTitle: null, codecRaw: codec, codecNormalized: codec === "av1" ? "av1" as const : "h265" as const,
+      status: codec === "av1" ? "av1" as const : "non-av1" as const, resolution: "1080p", sizeBytes: 5_000_000_000, path: pathOf(name), qualityProfile: "HD", externalMediaId: name,
+      updatedAt: "2026-08-25T12:00:00.000Z", lastImportedAt: "2026-08-25T12:00:00.000Z",
+    })));
+    const repository = createQualityControlRepository(database);
+    const store = createQualityReportStore(reportPath, { getProcessingOutcomes: () => repository.listProcessingOutcomes() });
+    for (const { name, kept } of cases) if (kept) repository.recordTranscodeResult({
+      externalRunId: `kept-${name}`, sourcePath: pathOf(name), state: "failed", preservationReason: "quality-size-tradeoff", policyVersion: "adaptive-av1-v2",
+      sourceSizeBytes: 5_000_000_000, sourceImportedAt: "2026-08-25T12:00:00.000Z", completedAt: "2026-08-26T12:00:00.000Z", error: "Bewust behouden: geen winst",
+    });
+    for (const { name, verified } of cases) if (verified) repository.recordTranscodeResult({
+      externalRunId: `verified-${name}`, sourcePath: pathOf(name), state: "completed", policyVersion: "adaptive-av1-v2", outputCodec: "av1",
+      sourceSizeBytes: 9_000_000_000, outputSizeBytes: 5_000_000_000, sourceImportedAt: "2026-08-25T12:00:00.000Z", completedAt: "2026-08-26T12:00:00.000Z",
+      comparisons: [{ metric: "vmaf", model: "vmaf_v0.6.1", modelVersion: "v0.6.1", meanScore: 96, threshold: 95, passed: true }],
+      validation: { hdrMetadataPassed: true, audioPassed: true, subtitlesPassed: true, containerPassed: true },
+    });
+    const snapshot = store.readSnapshot()!;
+    repository.importSnapshot(snapshot.items, snapshot.generatedAt, snapshot.auditVersion);
+
+    const reported = new Map(store.list({ limit: 100 }).items.map((item) => [item.path, [item.decision.code, item.sourceDisposition.code]]));
+    const inWorkspace = new Map(repository.getLibraryFilterEvidence().map((row) => [row.path, row.sourceDecision]));
+    const expectedDecisions: Record<string, number> = {};
+    const expectedDispositions: Record<string, number> = {};
+    for (const { name, expected } of cases) {
+      expect.soft([name, ...reported.get(pathOf(name))!]).toEqual([name, ...expected]);
+      expect.soft([name, inWorkspace.get(pathOf(name))]).toEqual([name, expected[0]]);
+      expectedDecisions[expected[0]!] = (expectedDecisions[expected[0]!] ?? 0) + 1;
+      expectedDispositions[expected[1]!] = (expectedDispositions[expected[1]!] ?? 0) + 1;
+    }
+    const { decisions, sourceDispositions } = repository.getWorkspace().summary;
+    expect.soft(Object.fromEntries(Object.entries(decisions).filter(([, count]) => count > 0))).toEqual(expectedDecisions);
+    expect(Object.fromEntries(Object.entries(sourceDispositions).filter(([, count]) => count > 0))).toEqual(expectedDispositions);
+  });
+
+  it("does not ask for a better source for a conversion that was measured against its own source", () => {
+    const av1 = { playbackCompatibility: undefined, av1Health: { ...NOT_AV1_HEALTH, status: "inspect" as const }, codec: "av1", probeError: null, redownloadPriority: 75,
+      recommendation: "", sourceTier: "WEB-DL", sourceConfidence: "high" as const } as unknown as Parameters<typeof mediaDecision>[0] & Parameters<typeof sourceDisposition>[0];
+    const verified = { status: "verified" } as Parameters<typeof mediaDecision>[1];
+    const decision = mediaDecision(av1, verified);
+    expect(decision.code).toBe("av1-verified");
+    expect(sourceDisposition(av1, decision, verified)).toMatchObject({ code: "accepted", reasonCode: "conversion-verified" });
+    // The same file without that proof keeps its alarm, and suspect samples alone are named as the reason.
+    expect(sourceDisposition(av1, mediaDecision(av1, null), null)).toMatchObject({ code: "replace-required", reasonCode: "source-risk-60-plus" });
+    const quiet = { ...av1, redownloadPriority: 10 };
+    const optional = sourceDisposition(quiet, mediaDecision(quiet, null), null);
+    expect(optional).toMatchObject({ code: "upgrade-optional", reasonCode: "av1-samples-suspect" });
+    expect(optional.reasonLabel).not.toContain("40–59");
   });
 
   it("counts a shared multi-episode path once and shares its assessment", () => {

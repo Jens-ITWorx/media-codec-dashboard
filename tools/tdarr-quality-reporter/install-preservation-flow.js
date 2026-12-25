@@ -70,7 +70,7 @@ const supportedRetryHooks = new Map([
   ["2026.18", legacyRetryHooks],
   ["2026.23", [readSource("fixtures", "adaptive-retry-hook-2026.23.js")]],
   ["2026.31", [readSource("fixtures", "adaptive-retry-hook-2026.31.js")]],
-  ["2026.32", [retryHook]],
+  ["2026.32", [retryHook, readSource("fixtures", "adaptive-retry-hook-2026.32-raw-secret.js")]],
 ]);
 
 function normalizeRetryHook(code) {
@@ -92,8 +92,18 @@ function installAttachmentGuard(code, flowName) {
   return source;
 }
 
-function installAdaptiveRetryHook(code, flowName) {
-  const source = String(code || "");
+// The live flow carries a block of its own after the retry hook since 2026-11-28 (GPU preflight; cover art, unknown
+// subtitles and data streams dropped before the encode). An upgrade keeps it as it is.
+const localBlockMarker = /\n\/\/ [a-z0-9]+-flow-opt-\d{8}\n/;
+
+function installedLocalBlock(code) {
+  const source = String(code || "").replace(/\r\n/g, "\n");
+  return source.slice(withoutLocalBlock(source).length).trim();
+}
+
+function installAdaptiveRetryHook(installedCode, flowName) {
+  const localBlock = installedLocalBlock(installedCode);
+  const source = localBlock ? withoutLocalBlock(installedCode) : String(installedCode || "");
   const markerReferences = [...source.matchAll(/media-fidelity-quality-retry-[^\r\n]*/g)];
   const markerLines = [...source.matchAll(/^\/\/ media-fidelity-quality-retry-([^\r\n]+)\r?$/gm)];
   if (markerReferences.length !== markerLines.length || markerLines.some((match) => !/^2026\.\d+$/.test(match[1]))) {
@@ -118,10 +128,14 @@ function installAdaptiveRetryHook(code, flowName) {
   if (!baseCode) throw new Error(`${flowName}: adaptive node is empty before quality retry hook`);
   baseCode = installAttachmentGuard(baseCode, flowName);
   assertPluginSyntax(baseCode, `${flowName} adaptive node before quality retry hook`);
-  const updated = `${baseCode}\n${retryHook}`;
+  const updated = localBlock ? `${baseCode}\n${retryHook.trimEnd()}\n\n${localBlock}\n` : `${baseCode}\n${retryHook}`;
   assertPluginSyntax(updated, `${flowName} adaptive node`);
   return updated;
 }
+
+// Both keep the source timestamps and never duplicate a frame; vfr only drops one that shares its timestamp with
+// another. A mode that was set in Tdarr stays; without one, passthrough is added.
+const alignedFrameModes = new Set(["passthrough", "vfr"]);
 
 function alignNvencFrameCadence(flow) {
   const plugins = flow.flowPlugins.filter(plugin => plugin.pluginName === "ffmpegCommandCustomArguments"
@@ -131,7 +145,7 @@ function alignNvencFrameCadence(flow) {
   const output = plugin.inputsDB.outputArguments;
   if (/(?:^|\s)-(?:vsync|r)(?::\S+)?\s/.test(output)) throw new Error(`${flow.name}: conflicting frame cadence option`);
   const modes = [...output.matchAll(/(?:^|\s)-fps_mode(?::\S+)?\s+(\S+)/g)];
-  if (modes.length > 1 || modes.some(match => match[1] !== "passthrough")) {
+  if (modes.length > 1 || modes.some(match => !alignedFrameModes.has(match[1]))) {
     throw new Error(`${flow.name}: conflicting frame synchronization mode`);
   }
   if (modes.length === 0) plugin.inputsDB = { ...plugin.inputsDB, outputArguments: `${output} -fps_mode:v passthrough` };
@@ -144,7 +158,7 @@ function hasAlignedNvencFrameCadence(flow) {
   if (plugins.length !== 1) return false;
   const output = plugins[0].inputsDB.outputArguments;
   const modes = [...output.matchAll(/(?:^|\s)-fps_mode(?::\S+)?\s+(\S+)/g)];
-  return modes.length === 1 && modes[0][1] === "passthrough"
+  return modes.length === 1 && alignedFrameModes.has(modes[0][1])
     && !/(?:^|\s)-(?:vsync|r)(?::\S+)?\s/.test(output);
 }
 
@@ -331,7 +345,7 @@ function hasEncoderPassBranch(flow) {
   } catch { return false; }
 }
 
-// Tower has only an NVIDIA GPU. The worker routing still checked for Intel QSV
+// The server has only an NVIDIA GPU. The worker routing still checked for Intel QSV
 // and VAAPI first and gated NVENC on an HEVC encoder check, while the Flow
 // encodes AV1. Remove the Intel branch (QSV check, VAAPI check, its comment,
 // encoder and argument nodes) and check for av1_nvenc instead. The removal only
@@ -855,13 +869,33 @@ function updateFlow(flow) {
     { source: failureReporterId, sourceHandle: "1", target: failFlowId, targetHandle: null, id: "mfc-failure-recorded" },
     { source: failureReporterId, sourceHandle: "4", target: failFlowId, targetHandle: null, id: "mfc-failure-report-error" },
   );
+  reportFailedReplacement(flow);
   return flow;
+}
+
+// Without this edge a failed replacement (a full disk) ends the job before anything is reported, and the approved
+// run stays open in the dashboard.
+function reportFailedReplacement(flow) {
+  flow.flowEdges = flow.flowEdges.filter((edge) => !(edge.source === "xG56Of7cp" && edge.sourceHandle === "err1"));
+  flow.flowEdges.push({ source: "xG56Of7cp", sourceHandle: "err1", target: failureReporterId, targetHandle: null, id: "mfc-replacement-error" });
+  return flow;
+}
+
+function withoutLocalBlock(code) {
+  const source = String(code || "").replace(/\r\n/g, "\n");
+  const index = source.search(localBlockMarker);
+  return index < 0 ? source : source.slice(0, index);
+}
+
+function hasFailedReplacementReport(flow) {
+  const errorEdges = flow.flowEdges.filter((edge) => edge.source === "xG56Of7cp" && edge.sourceHandle === "err1");
+  return errorEdges.length === 1 && errorEdges[0].target === failureReporterId;
 }
 
 function isReady(flow) {
   if (!flow.flowPlugins.some(plugin => plugin.id === adaptiveId && plugin.inputsDB?.code?.includes(`// ${attachmentGuardMarker}`))) return false;
   if (!flow.flowPlugins.some(plugin => plugin.id === adaptiveId && plugin.inputsDB?.code?.includes(positiveSavingsMarker) && plugin.inputsDB?.code?.includes(qualitySearchMarker) && plugin.inputsDB?.code?.includes(finalQualityMarginMarker))) return false;
-  if (!flow.flowPlugins.some(plugin => plugin.id === adaptiveId && normalizeCode(plugin.inputsDB?.code).endsWith(normalizeCode(retryHook)))) return false;
+  if (!flow.flowPlugins.some(plugin => plugin.id === adaptiveId && normalizeCode(withoutLocalBlock(plugin.inputsDB?.code)).endsWith(normalizeCode(retryHook)))) return false;
   if (!hasAlignedNvencFrameCadence(flow)) return false;
   if (!hasSafeEncodeFailureHandling(flow)) return false;
   if (!hasEncoderPassBranch(flow)) return false;
@@ -911,7 +945,8 @@ function isReady(flow) {
 // on also the NVIDIA-only hardware routing, from 2026.36 on also the GPU VMAF
 // quality search, from 2026.38 on also no CPU re-encode after an NVENC error,
 // from 2026.39 on also no empty-stream stop for sources with subtitle tracks,
-// from 2026.40 on also the bounded metric retry for the CUDA allocator assertion.
+// from 2026.40 on also the bounded metric retry for the CUDA allocator assertion,
+// from 2026.41 on also a report when replacing the original fails.
 // Kept apart from
 // isReady so the readiness contract of earlier releases stays testable as is.
 function hasNvdecQualitySearch(flow) {
@@ -920,7 +955,7 @@ function hasNvdecQualitySearch(flow) {
 }
 
 function isCurrent(flow) {
-  return isReady(flow) && hasNvdecQualitySearch(flow) && hasNvidiaHardwareRouting(flow) && hasGpuVmafQualitySearch(flow) && hasNoCpuEncodeFallback(flow) && hasEmptySubtitleGuard(flow);
+  return isReady(flow) && hasNvdecQualitySearch(flow) && hasNvidiaHardwareRouting(flow) && hasGpuVmafQualitySearch(flow) && hasNoCpuEncodeFallback(flow) && hasEmptySubtitleGuard(flow) && hasFailedReplacementReport(flow);
 }
 
 async function assertNoActiveWorkers(baseUrl = tdarrUrl, fetchImpl = fetch) {
@@ -979,4 +1014,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { allowEmptySubtitleStreams, hasEmptySubtitleGuard, disableCpuEncodeFallback, hasNoCpuEncodeFallback, useGpuVmafForQualitySearch, hasGpuVmafQualitySearch, alignNvidiaHardwareRouting, hasNvidiaHardwareRouting, useNvdecForQualitySearch, hasNvdecQualitySearch, isCurrent, addEncoderPassBranch, hasEncoderPassBranch, installEncoderPass, installAttachmentGuard, addFinalQualitySafetyMargin, extendQualitySearchFloor, allowPositiveSavingsSearch, enforceHdr10Playback, validateHdr10Playback, enableBluRayHdr10Base, alignNvencFrameCadence, hasAlignedNvencFrameCadence, alignEncodeFailureHandling, hasSafeEncodeFailureHandling, alignBalancedQuality, alignComparisonCalibration, assertNoActiveWorkers, enableHdr10Fallback, enrichAdaptiveEvidence, extendAdaptiveAnalysisBudget, installAdaptiveRetryHook, isReady, normalizeContradictorySdrColor, requireOnlyMeaningfulContentLight, updateFlow };
+module.exports = { installedLocalBlock, reportFailedReplacement, hasFailedReplacementReport, allowEmptySubtitleStreams, hasEmptySubtitleGuard, disableCpuEncodeFallback, hasNoCpuEncodeFallback, useGpuVmafForQualitySearch, hasGpuVmafQualitySearch, alignNvidiaHardwareRouting, hasNvidiaHardwareRouting, useNvdecForQualitySearch, hasNvdecQualitySearch, isCurrent, addEncoderPassBranch, hasEncoderPassBranch, installEncoderPass, installAttachmentGuard, addFinalQualitySafetyMargin, extendQualitySearchFloor, allowPositiveSavingsSearch, enforceHdr10Playback, validateHdr10Playback, enableBluRayHdr10Base, alignNvencFrameCadence, hasAlignedNvencFrameCadence, alignEncodeFailureHandling, hasSafeEncodeFailureHandling, alignBalancedQuality, alignComparisonCalibration, assertNoActiveWorkers, enableHdr10Fallback, enrichAdaptiveEvidence, extendAdaptiveAnalysisBudget, installAdaptiveRetryHook, isReady, normalizeContradictorySdrColor, requireOnlyMeaningfulContentLight, updateFlow };

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the local release and rollback on a private copy of Tower's topology."""
+"""Exercise the local release and rollback on a private copy of the server's topology."""
 import argparse
 from contextlib import closing
 import json
@@ -88,6 +88,11 @@ def job_state(db):
         return conn.execute("SELECT state FROM transcode_runs WHERE external_run_id=?", (JOB,)).fetchone()
 
 
+def applied(db):
+    with closing(release.open_readonly(db)) as conn:
+        return {row[0] for row in conn.execute("SELECT id FROM schema_migrations")}
+
+
 def seed_database(baseline, work):
     seed = work / "seed"
     seed.mkdir(mode=0o700)
@@ -98,7 +103,7 @@ def seed_database(baseline, work):
     return seed / "fixture.sqlite3"
 
 
-def exercise(target, baseline_image, candidate, source, work):
+def exercise(target, baseline_image, candidate, source, work, migrations=()):
     db = Path(target.mounts["/app/data"][0]) / "media-codec-dashboard.db"
     copy_digest = release.backup_database(source, db)
     os.chown(db, 1000, 1000)
@@ -123,12 +128,17 @@ def exercise(target, baseline_image, candidate, source, work):
         release.wait_healthy(target, baseline_image, baseline["topology"])
         deployed = release.cutover(target, "proof", candidate, baseline)
         release.require(job_state(db) == ("processing",), "Active job disappeared at cutover")
+        release.require(applied(db) >= set(migrations), "Candidate did not apply its migrations")
         with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("UPDATE transcode_runs SET state='completed' WHERE external_run_id=?", (JOB,))
-        restored = release.rollback(target, "proof")
-        release.require(job_state(db) == ("completed",), "Rollback discarded post-cutover job state")
+        restored = release.rollback(target, "proof", bool(migrations))
+        # A migrating release rolls back to the database before it; any other keeps every write.
+        after = ("processing",) if migrations else ("completed",)
+        release.require(job_state(db) == after, "Rollback left the wrong job state")
+        release.require(not (applied(db) & set(migrations)), "Rollback kept the candidate's migrations")
         record = {"baseline":baseline, "candidate":deployed, "restored":restored, "sourceCopySha256":copy_digest,
-                  "jobBefore":"processing","jobAfterRollback":"completed", "isolatedNetwork":target.network}
+                  "jobBefore":"processing","jobAfterRollback":after[0], "migrations":list(migrations),
+                  "isolatedNetwork":target.network}
         release.write_record(work / "proof.json", record)
         print(json.dumps(record))
     finally:
@@ -156,7 +166,7 @@ def main():
     candidate = release.image_identity(args.image, args.revision)
     release.require(baseline["image"] != candidate["image"], "A distinct release image is required")
     source = release.db_path(release.PROD)
-    release.require_compatible_schema(source, baseline, candidate)
+    migrations = release.require_compatible_schema(source, baseline, candidate)
     LAB_ROOT.mkdir(mode=0o700, exist_ok=True)
     release.require_private_directory(LAB_ROOT)
     name = "mcd-proof-" + args.proof
@@ -170,7 +180,7 @@ def main():
     release.verify_render(prod, witness, release.inspect("container", prod.container), baseline)
     target = labspec(witness, baseline, work, name)
     release.require(release.observed(prod) == baseline, "Production changed while creating the proof")
-    exercise(target, baseline, candidate, seed_database(baseline, work), work)
+    exercise(target, baseline, candidate, seed_database(baseline, work), work, migrations)
     release.require(release.observed(prod) == baseline, "Production changed during the proof")
 
 

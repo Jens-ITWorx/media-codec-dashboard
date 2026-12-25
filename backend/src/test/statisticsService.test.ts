@@ -114,6 +114,22 @@ describe("statistics service", () => {
     expect(result.trend.reduce((sum, day) => sum + day.failed, 0)).toBe(1);
   });
 
+  it("does not count a handoff run whose queue item closed as an open run", () => {
+    const database = createDatabaseConnection(":memory:");
+    databases.push(database);
+    runMigrations(database);
+    database.pragma("foreign_keys = OFF");
+    const quality = createQualityControlRepository(database);
+    for (const id of ["tdarr:b:1", "tdarr:b:2", "tdarr-flow:open"]) quality.recordTranscodeResult({ externalRunId: id, sourcePath: `/media/${id}.mkv`, state: "queued" });
+    const queueItem = database.prepare(`INSERT INTO tdarr_queue_items (batch_id, media_id, external_run_id, source_path, tdarr_path, tdarr_library_id,
+      tdarr_library_name, status, submitted_at, terminal_outcome) VALUES ('b', ?, ?, '/m', '/m', 'tv', 'TV', ?, '2026-12-01T00:00:00Z', ?)`);
+    // Closed through the reporter's proof: the reporter run holds the end state, the handoff row stays as it was.
+    queueItem.run(1, "tdarr:b:1", "completed", "completed");
+    // Still in Tdarr's queue: open.
+    queueItem.run(2, "tdarr:b:2", "queued", null);
+    expect(createStatisticsService(database).get().processing).toMatchObject({ runs: 3, active: 2 });
+  });
+
   it("uses only current fully verified physical conversions for realized savings", () => {
     const completedAt = new Date().toISOString();
     const database = createDatabaseConnection(":memory:");

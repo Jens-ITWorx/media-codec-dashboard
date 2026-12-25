@@ -3,12 +3,11 @@
 // counts on its own. Unknown stays unknown: a count that is not confirmed is
 // null (and its element is left out), never 0.
 import { formatCount } from "./formatters";
-import { getLifecycleProjection } from "./lifecycleProjection";
 import { ROUTE_PATHS } from "./navigation";
 import { getOverviewAlerts } from "./overviewAlerts";
 import { getOverviewTodo } from "./overviewTodo";
 import { getProcessingProjection, getProcessingQueueRows, type ProcessingQueueRow } from "./processingProjection";
-import { getReadinessHealthItems, getReadyDetail, getRunningIdle, getRunningTask, healthcheckLabel, type ReadinessHealthItem, type RunningIdle, type RunningTask } from "./regiePresentation";
+import { getReadinessHealthItems, getReadyDetail, getRunningIdle, getRunningTask, type ReadinessHealthItem, type RunningIdle, type RunningTask } from "./regiePresentation";
 import { getTdarrLiveCounts } from "./tdarrStatus";
 import type { DashboardItem, DashboardShellSnapshot, LiveOperations, QualityControlWorkspace, TdarrWorkspace } from "./types";
 
@@ -61,11 +60,12 @@ export function getOverviewStatusSentence(
   shell?: DashboardShellSnapshot,
   /** The number of lines in Te doen; the screen passes the list it already built. */
   todoCount: number = getOverviewTodo(data, live, shell).length,
+  /** The operating status; App passes the system signal's (`getSystemSignal`), so the lead and the signal agree. */
+  kind: OverviewStatusKind = getOverviewStatusKind(data, live, shell),
 ): OverviewStatusSentence {
   const counts = getTdarrLiveCounts(live?.tdarr);
-  const kind = getOverviewStatusKind(data, live, shell);
   const lead = kind === "unreachable"
-    ? "Tdarr niet bereikbaar."
+    ? "Actuele verwerking onbekend."
     : kind === "unconfirmed"
       ? "Verwerkingsstatus nog niet bevestigd."
       : kind === "attention"
@@ -76,9 +76,15 @@ export function getOverviewStatusSentence(
             ? "Verwerking loopt."
             : "Automatische verwerking actief.";
   const parts: string[] = [];
-  if (counts.transcoding != null) parts.push(`${formatCount(counts.transcoding)} bezig`);
-  else if (counts.reachable) parts.push("actieve taken nog niet bevestigd");
-  if (counts.queued != null) parts.push(`${formatCount(counts.queued)} in wachtrij`);
+  // The same scope as the status strip: waiting jobs only. A partially classified queue has no total.
+  const queueKnown = counts.queued != null && !live?.tdarr?.queue?.some(item => item.status === "unknown");
+  if (counts.transcoding === 0 && queueKnown && counts.queued === 0
+    && !live?.tdarr?.queue?.some(item => ["submitted", "scanning", "processing"].includes(item.status))) {
+    parts.push("Wachtrij leeg");
+  } else {
+    if (counts.transcoding != null && counts.transcoding > 0) parts.push(`${formatCount(counts.transcoding)} bezig`);
+    if (queueKnown && counts.queued != null) parts.push(`${formatCount(counts.queued)} in wachtrij`);
+  }
   // One line in Te doen is one thing that asks for attention.
   const actionCount = todoCount;
   const attention = actionCount > 0 ? `${formatCount(actionCount)} ${actionCount === 1 ? "vraagt" : "vragen"} je aandacht` : null;
@@ -100,30 +106,6 @@ export function getOverviewHealthItems(tdarr: TdarrWorkspace | null | undefined,
 
 export { getReadyDetail };
 
-export type OverviewStageKey = "library" | "ready" | "queue" | "processing" | "verification";
-export type OverviewStage = { current?: boolean; href: string; key: OverviewStageKey; label: string; note?: string; value: number | null };
-
-/** The pipeline stages. A stage without a confirmed count has value null and is left out by `Pipeline`. */
-export function getOverviewStages(data: QualityControlWorkspace, live: LiveOperations | null | undefined, libraryHref: string): OverviewStage[] {
-  const tdarr = live?.tdarr;
-  const counts = getTdarrLiveCounts(tdarr);
-  const automation = counts.reachable ? tdarr?.automation : null;
-  const verification = getLifecycleProjection(data, live).find((stage) => stage.id === "verification")?.count ?? null;
-  const healthChecking = counts.healthChecking ?? 0;
-  const processingNote = healthChecking > 0
-    ? `${healthcheckLabel(healthChecking)} actief${counts.transcoding === 0 ? " · geen omzetting" : ""}`
-    : automation
-      ? `${formatCount(automation.active)} van ${formatCount(automation.maxActive)} toegelaten`
-      : undefined;
-  return [
-    { href: libraryHref, key: "library", label: "Bibliotheek", note: "bestanden", value: data.summary.total },
-    { href: ROUTE_PATHS.processing, key: "ready", label: "Klaar", note: getReadyDetail(tdarr, true), value: data.summary.states?.["ready-to-encode"] ?? null },
-    { href: ROUTE_PATHS.processing, key: "queue", label: "In wachtrij", note: "Aangeboden, nog niet actief", value: counts.queued },
-    { current: counts.transcoding != null && counts.transcoding > 0, href: ROUTE_PATHS.processing, key: "processing", label: "Bezig", note: processingNote, value: counts.transcoding },
-    { href: ROUTE_PATHS.processing, key: "verification", label: "Verifiëren", note: "wachten op eindcontrole", value: verification },
-  ];
-}
-
 export type OverviewActiveTask = RunningTask;
 
 /** The conversion that runs now; the same selection and path-match rule as Verwerking (`getRunningTask`). */
@@ -140,11 +122,11 @@ export const getOverviewIdle = getRunningIdle;
 export type OverviewQueuePreview = { handoff: number; known: boolean; reachable: boolean; rows: ProcessingQueueRow[]; waiting: number };
 
 /** The first waiting queue rows, in the order of the payload. No position is implied. */
-export function getOverviewQueuePreview(data: QualityControlWorkspace, live: LiveOperations | null | undefined, limit = 3): OverviewQueuePreview {
+export function getOverviewQueuePreview(data: QualityControlWorkspace | null, live: LiveOperations | null | undefined, limit = 3): OverviewQueuePreview {
   const projection = getProcessingProjection(live?.tdarr, data);
   if (!projection.reachable) return { handoff: 0, known: false, reachable: false, rows: [], waiting: 0 };
   const waiting = projection.groups.waiting;
-  return { handoff: projection.groups.handoff.length, known: projection.groups.unknown.length === 0, reachable: true, rows: getProcessingQueueRows(waiting.slice(0, limit), data.processing ?? [], projection.workers), waiting: waiting.length };
+  return { handoff: projection.groups.handoff.length, known: projection.groups.unknown.length === 0, reachable: true, rows: getProcessingQueueRows(waiting.slice(0, limit), data?.processing ?? [], projection.workers), waiting: waiting.length };
 }
 
 export type RecentImportGroup<T extends DashboardItem = DashboardItem> = {

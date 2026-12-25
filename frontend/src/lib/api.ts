@@ -21,6 +21,7 @@ import type {
   QualityPilotSelection,
   LedgerFilters,
   LedgerPayload,
+  LibraryWallPayload,
   LiveOperations,
   TdarrWorkspace,
   StatisticsPayload,
@@ -57,6 +58,129 @@ export async function fetchStatistics(signal?: AbortSignal): Promise<StatisticsP
   const response = await apiFetch("/api/platform/statistics", { signal });
   requireOk(response, "Inzichten konden niet worden geladen");
   return readApiJson<StatisticsPayload>(response, "Inzichten konden niet worden geladen");
+}
+
+export type RemuxAdviceItem = {
+  torrent: string;
+  release: string | null;
+  file: string | null;
+  status: "replace" | "better-but-larger" | "keep" | "differs" | "higher-resolution" | "adds-hdr" | "not-comparable" | "unmatched" | "incomplete" | "queued" | "failed" | "unreadable";
+  detail?: string | null;
+  sourceKind?: "remux" | "bluray" | "web" | "hdtv" | "unknown";
+  downloadBytes?: number | null;
+  downloadCodec?: string | null;
+  downloadHdr?: string | null;
+  downloadBitrate?: number | null;
+  downloadResolution?: string | null;
+  downloadVmaf?: number | null;
+  libraryCodec?: string | null;
+  libraryHdr?: string | null;
+  libraryBitrate?: number | null;
+  libraryResolution?: string | null;
+  mediaId?: number;
+  title?: string;
+  secondaryTitle?: string | null;
+  libraryPath?: string;
+  libraryBytes?: number | null;
+  libraryVmaf?: number | null;
+  av1Vmaf?: number | null;
+  av1Crf?: number | null;
+  av1PredictedBytes?: number | null;
+  /** Audio and subtitles the conversion copies unchanged from the remux; part of av1PredictedBytes. */
+  av1CopiedBytes?: number | null;
+  /** Download time minus library time for the same picture, when a different intro or logo shifted them. */
+  offsetSeconds?: number | null;
+  measuredAt?: string | null;
+};
+export type RemuxAdvicePayload =
+  | { available: false; reason: "missing" | "invalid" }
+  | { available: true; label: string; generatedAt: string; targetVmaf: number; items: RemuxAdviceItem[] };
+
+export async function fetchRemuxAdvice(signal?: AbortSignal): Promise<RemuxAdvicePayload> {
+  const response = await apiFetch("/api/platform/remux-advice", { signal });
+  requireOk(response, "Het remux-advies kon niet worden geladen");
+  return readApiJson<RemuxAdvicePayload>(response, "Het remux-advies kon niet worden geladen");
+}
+
+export type ReleaseHdrFormat = "DV" | "HDR10+" | "HDR10" | "HLG";
+/** What a release name and NFO state; null = not stated. Mirrors backend/src/domain/releaseNfo.ts. */
+export type ReleaseFacts = {
+  name: string;
+  source: "remux" | "uhd-bluray" | "bluray" | "web" | "hdtv" | "dvd" | "unknown";
+  codec: string | null;
+  width: number | null;
+  height: number | null;
+  resolutionClass: number | null;
+  fps: number | null;
+  videoBitrateBps: number | null;
+  totalBitrateBps: number | null;
+  sourceBitrateBps: number | null;
+  crf: number | null;
+  sizeBytes: number | null;
+  durationSeconds: number | null;
+  perEpisode: boolean;
+  hdr: ReleaseHdrFormat[];
+  hdrStated: boolean;
+  dvProfile: number | null;
+  edition: string | null;
+  aiMarkers: string[];
+  audio: { codecs: string[]; atmos: boolean; channels: number | null };
+  subtitles: { stated: boolean; dutch: boolean };
+  gpuEncoded: boolean;
+};
+export type ReleaseLibraryFacts = {
+  label: string;
+  codec: string | null;
+  resolutionClass: number | null;
+  hdr: ReleaseHdrFormat[];
+  hdrKnown: boolean;
+  videoBitrateBps: number | null;
+  totalBitrateBps: number | null;
+  sizeBytes: number | null;
+  durationSeconds: number | null;
+  sourceTier: string | null;
+  episodes: number | null;
+  dvOnly: boolean;
+  fps: number | null;
+  edition: string | null;
+  /** atmos null: your file name does not say. */
+  audio: { codecs: string[]; channels: number | null; atmos: boolean | null } | null;
+  audit: { priority: string; reason: string | null; replace: "required" | "optional" | null } | null;
+  preserved: { code: string; label: string } | null;
+  /** The platform's conversion that is the file on disk now; gpu null when the encoder was not recorded. */
+  transcode: {
+    encoder: string | null; gpu: boolean | null; sourceCodec: string | null; sourceSizeBytes: number | null;
+    metric: { name: "VMAF" | "XPSNR"; score: number; passed: boolean } | null; share: string | null;
+    sourceWeight: number | null;
+  } | null;
+  /** The audit's verdict on an AV1 file against comparable files in the library. */
+  av1Health: { status: "probable-loss" | "inspect"; reason: string | null; share: string | null } | null;
+  /** A season's codec weight per episode (GPU encodes included); null for a single file. */
+  efficiency: { video: number | null; total: number | null; gpu: boolean } | null;
+};
+export type ReleaseEstimateResult = {
+  release: ReleaseFacts;
+  match: { status: "matched" | "ambiguous" | "not-found" | "unparsed"; candidates: Array<{ key: string; label: string }>; selected: string | null; note: string | null };
+  library: ReleaseLibraryFacts | null;
+  verdict: { kind: "promising" | "doubtful" | "not-better"; reasons: string[] } | null;
+};
+
+/** An estimate from a pasted release name and NFO. Nothing is downloaded or stored. */
+export async function estimateRelease(input: { releaseName: string; nfo: string; sizeBytes?: number; target?: string }, signal?: AbortSignal): Promise<ReleaseEstimateResult> {
+  const response = await apiFetch("/api/platform/release-estimate", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+    signal,
+  });
+  requireOk(response, "De inschatting kon niet worden gemaakt");
+  return readApiJson<ReleaseEstimateResult>(response, "De inschatting kon niet worden gemaakt");
+}
+
+export async function fetchLibraryWall(signal?: AbortSignal): Promise<LibraryWallPayload> {
+  const response = await apiFetch("/api/platform/library/wall", { signal });
+  requireOk(response, "De wand kon niet worden opgemeten");
+  return readApiJson<LibraryWallPayload>(response, "De wand kon niet worden opgemeten");
 }
 
 export async function fetchCodecLabExperiments(offset: number, signal?: AbortSignal): Promise<{ experiments: CodecLabExperiment[]; nextOffset?: number }> {

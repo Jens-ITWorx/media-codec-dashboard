@@ -34,7 +34,7 @@ Installed as `/app/configs/vmaf-tools/ab-av1-mfc-0.11.7.3`, SHA-256 `6dc7bf093f4
 
 ## Incident: 0.11.7.2 and 10-bit sources (2026-11-17)
 
-0.11.7.2 sent every VMAF comparison to `libvmaf_cuda`. In FFmpeg 8.1 that filter rejects `yuv420p10le` (`Unsupported input format`), so every quality search of a 10-bit source failed. Between 06:03 and 09:38 UTC 31 files ended as `quality-sample-failed`; the sources were kept. The calibration had converted every clip to `yuv420p` and therefore did not exercise 10-bit. Mitigation at 09:43 UTC: the libvmaf_cuda ffmpeg was renamed, which makes the Flow fall back to CPU VMAF. 0.11.7.3 limits the GPU to `yuv420p` and was verified end to end on Tower: a 10-bit HEVC source runs CPU libvmaf with scores identical to 0.11.7.1 (0.11.7.2 reproduces the failure), an 8-bit source runs on the GPU with scores identical to the CPU in 22 s instead of 47 s.
+0.11.7.2 sent every VMAF comparison to `libvmaf_cuda`. In FFmpeg 8.1 that filter rejects `yuv420p10le` (`Unsupported input format`), so every quality search of a 10-bit source failed. Between 06:03 and 09:38 UTC 31 files ended as `quality-sample-failed`; the sources were kept. The calibration had converted every clip to `yuv420p` and therefore did not exercise 10-bit. Mitigation at 09:43 UTC: the libvmaf_cuda ffmpeg was renamed, which makes the Flow fall back to CPU VMAF. 0.11.7.3 limits the GPU to `yuv420p` and was verified end to end on the server: a 10-bit HEVC source runs CPU libvmaf with scores identical to 0.11.7.1 (0.11.7.2 reproduces the failure), an 8-bit source runs on the GPU with scores identical to the CPU in 22 s instead of 47 s.
 
 ## ffmpeg with libvmaf_cuda
 

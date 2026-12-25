@@ -16,6 +16,12 @@ export const ROUTE_PAGE_COPY: Record<DashboardRoute, RoutePageCopy> = {
     heading: "Overzicht",
     kicker: "Dagelijkse mediastatus",
   },
+  library: {
+    description: "De hele bibliotheek op planken van 1 TB: de dikte is de grootte, het kapje toont wat nog niet in AV1 staat.",
+    heading: "Bibliotheek",
+    kicker: "De wand",
+    shortHeading: "Bibliotheek",
+  },
   series: {
     description: "Serie-inventaris per titel, met een feitelijke codecverdeling zonder automatische omzettingsgoedkeuring.",
     heading: "Series",
@@ -87,8 +93,9 @@ export type PrimaryDestination = {
 export const PRIMARY_DESTINATIONS: readonly PrimaryDestination[] = [
   { description: "Wat vraagt nu aandacht?", label: "Overzicht", route: "overview", shortLabel: "Overzicht" },
   { description: "Films en series in één bibliotheek", label: "Bibliotheek", route: "films", shortLabel: "Bibliotheek" },
-  { description: "Bronbewijs en beslissingen", label: "Kwaliteit", route: "quality", shortLabel: "Kwaliteit" },
+  // Hybride v3: the order of all three mockups, the daily path first (what runs), then the evidence behind it.
   { description: "Veilige Tdarr-verwerking", label: "Verwerking", route: "processing", shortLabel: "Verwerking" },
+  { description: "Bronbewijs en beslissingen", label: "Kwaliteit", route: "quality", shortLabel: "Kwaliteit" },
   { description: "Wat het heeft opgeleverd, per bestand en in cijfers", label: "Resultaten", route: "statistics", shortLabel: "Resultaten" },
   { description: "Bronnen, integraties en voorkeuren", label: "Instellingen", route: "settings", shortLabel: "Instellingen" },
 ];

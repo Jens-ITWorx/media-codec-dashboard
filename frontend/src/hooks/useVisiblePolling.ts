@@ -29,6 +29,7 @@ export function useVisiblePolling(
     let cancelled = false;
     let timer: number | undefined;
     let failures = 0;
+    let running = false;
 
     const wait = () => {
       if (maxIntervalMs == null || failures === 0) return intervalMs;
@@ -36,37 +37,27 @@ export function useVisiblePolling(
     };
 
     const schedule = () => {
-      if (cancelled) return;
+      if (cancelled || document.hidden) return;
       timer = window.setTimeout(run, wait());
     };
 
     const run = async () => {
-      if (cancelled) return;
-      if (document.hidden) {
-        schedule();
-        return;
-      }
+      if (cancelled || running || document.hidden) return;
+      running = true;
       try {
         await onTickRef.current();
         failures = 0;
       } catch {
         failures += 1;
+      } finally {
+        running = false;
+        schedule();
       }
-      schedule();
     };
 
     const onVisibilityChange = () => {
-      if (document.hidden || cancelled) return;
-      // A tick that throws on return to the tab is caught here like a scheduled one and counts for the backoff;
-      // otherwise every return with the backend down would log an unhandled rejection.
-      void (async () => {
-        try {
-          await onTickRef.current();
-          failures = 0;
-        } catch {
-          failures += 1;
-        }
-      })();
+      if (timer != null) window.clearTimeout(timer);
+      if (!document.hidden) void run();
     };
 
     schedule();

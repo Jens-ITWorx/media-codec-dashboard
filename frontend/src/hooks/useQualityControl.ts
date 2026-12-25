@@ -18,9 +18,13 @@ export function useQualityControl(enabled: boolean) {
   /** True after the latest request failed; the poll rethrows it so the backoff engages. */
   const failedRef = useRef(false);
 
-  const refresh = useCallback(async (options: { background?: boolean } = {}) => {
+  /** `force` starts a new read even when one is under way: that one may have left before a change the operator made. */
+  const refresh = useCallback(async (options: { background?: boolean; force?: boolean } = {}) => {
     if (!enabled) return;
-    if (inFlightRef.current) return inFlightRef.current;
+    if (inFlightRef.current) {
+      if (!options.force) return inFlightRef.current;
+      controllerRef.current?.abort();
+    }
     const controller = new AbortController();
     controllerRef.current = controller;
     if (!dataRef.current) setLoading(true);

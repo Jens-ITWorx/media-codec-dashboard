@@ -27,8 +27,8 @@ describe("Tdarr node names", () => {
   it("gives every active worker the label of its node", () => {
     const worker = { id: "worker", type: "transcodegpu", file: "/tdarr/a.mkv", progress: null, fps: 50, eta: null, stage: "Encode", startedAt: null, sourceSizeBytes: null, outputSizeBytes: null };
     const node = { paused: false, workers: 1, activeWorkers: 1, gpuWorkers: 1, cpuWorkers: 0, healthCheckWorkers: 0, active: [worker] };
-    const projection = getProcessingProjection({ reachable: true, queue: [], nodes: [{ ...node, id: "tower-gpu", name: "Node Name" }, { ...node, id: "n2", name: "RTX" }] } as unknown as TdarrWorkspace, null);
-    expect(projection.workers.map((item) => item.nodeName)).toEqual(["Tdarr-node tower-gpu", "RTX"]);
+    const projection = getProcessingProjection({ reachable: true, queue: [], nodes: [{ ...node, id: "server-gpu", name: "Node Name" }, { ...node, id: "n2", name: "RTX" }] } as unknown as TdarrWorkspace, null);
+    expect(projection.workers.map((item) => item.nodeName)).toEqual(["Tdarr-node server-gpu", "RTX"]);
   });
 
   it("drops the placeholder from a reported problem instead of showing it", () => {
@@ -391,5 +391,31 @@ describe("problem count on the Problemen tab (Afwerking slice 1)", () => {
   it("is unknown, never zero, when Tdarr is unknown or the source problems could not be read", () => {
     expect(getProblemCount([], 2, true)).toBeNull();
     expect(getProblemCount([issue("alert:storage")], null, false)).toBeNull();
+  });
+});
+
+describe("a failure whose next attempt already waits or runs", () => {
+  const cause = { reasonCode: "gpu-memory" as const, summary: "De grafische kaart zat vol.", detail: null, action: "Bied het bestand opnieuw aan.", jobId: "j1" };
+  const failed = queueItem({ id: 1, status: "failed", terminalOutcome: "failed", failureCause: cause });
+
+  it("asks for nothing, says that a new attempt follows, and does not count as a problem", () => {
+    for (const status of ["submitted", "queued", "processing"] as const) {
+      const projection = getProcessingProjection({ reachable: true, nodes: [], queue: [failed, queueItem({ id: 2, status })] } as unknown as TdarrWorkspace, null);
+      expect(projection.issues, status).toHaveLength(1);
+      expect(projection.issues[0], status).toMatchObject({ severity: "info", detail: "De grafische kaart zat vol.", action: "Een nieuwe poging voor dit bestand wacht of loopt al. Je hoeft niets te doen." });
+      expect(getProblemCount(projection.issues, 0, false), status).toBe(0);
+    }
+  });
+
+  it("holds for a problem that Tdarr reports itself", () => {
+    const problem = { jobId: "job-1", file: "/tdarr/one.mkv", title: "One", libraryId: null, nodeName: null, status: "error", startedAt: null, completedAt: null, durationSeconds: null, reasonCode: "gpu-memory", summary: "Kaart vol", technicalDetail: null, action: "Bied opnieuw aan", reportAvailable: true };
+    const projection = getProcessingProjection({ reachable: true, nodes: [], problems: [problem], queue: [queueItem({ id: 2, status: "queued" })] } as unknown as TdarrWorkspace, null);
+    expect(projection.issues[0]!.severity).toBe("info");
+  });
+
+  it("stays a problem for every other file, also in the same group", () => {
+    const other = queueItem({ id: 3, status: "failed", terminalOutcome: "failed", sourcePath: "/source/two.mkv", tdarrPath: "/tdarr/two.mkv", failureCause: { ...cause, jobId: "j2" } });
+    const projection = getProcessingProjection({ reachable: true, nodes: [], queue: [failed, other, queueItem({ id: 2, status: "queued" })] } as unknown as TdarrWorkspace, null);
+    expect(projection.issues.map((issue) => [issue.severity, issue.members.map((member) => member.id)])).toEqual([["critical", ["3"]], ["info", ["1"]]]);
   });
 });

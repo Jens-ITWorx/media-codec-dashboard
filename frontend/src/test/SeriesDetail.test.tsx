@@ -95,15 +95,17 @@ describe("SeriesDetail", () => {
     expect(within(tiles).getByText("Afleveringen").nextElementSibling).toHaveTextContent("3");
   });
 
-  it("groups episodes per season with the season counts and the shared technical values once", () => {
+  it("puts every season on its own shelf with the episode numbers, specials and Overig last", () => {
     const base = createSeriesItem();
-    const episode = (id: number, code: string, status: "av1" | "non-av1", overrides: Partial<SeriesLibraryItem["items"][number]> = {}) => ({
+    const episode = (id: number, code: string | null, status: "av1" | "non-av1", overrides: Partial<SeriesLibraryItem["items"][number]> = {}) => ({
       ...base.items[1]!, id, secondaryTitle: code, status, codecRaw: status === "av1" ? "AV1" : "h265", codecNormalized: (status === "av1" ? "av1" : "h265") as SeriesLibraryItem["items"][number]["codecNormalized"],
-      resolution: "1080p", qualityProfile: "HDTV-1080p", path: `/mnt/series/X/${code}.mkv`, ...overrides,
+      resolution: "1080p", qualityProfile: "HDTV-1080p", path: `/mnt/series/X/${code ?? "los"}.mkv`, sizeBytes: id * 1e9, ...overrides,
     });
     const item: SeriesLibraryItem = {
-      ...base, av1Count: 1, backlogCount: 4, unknownCount: 0, episodeCount: 5,
+      ...base, av1Count: 1, backlogCount: 6, unknownCount: 0, episodeCount: 7,
       items: [
+        episode(9, null, "non-av1", { secondaryTitle: "Making of" }),
+        episode(8, "S00E01", "non-av1"),
         episode(1, "S01E01", "av1"),
         episode(2, "S01E02", "non-av1"),
         episode(3, "S02E01", "non-av1"),
@@ -115,33 +117,58 @@ describe("SeriesDetail", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Alle afleveringen" }));
 
     const panel = screen.getByRole("tabpanel");
-    const seasons = panel.querySelectorAll("details");
-    expect(seasons).toHaveLength(2);
-    const s1 = seasons[0]!;
-    const s2 = seasons[1]!;
-    expect(s1.querySelector("summary")).toHaveTextContent("S01 · 2 afleveringen · 1 AV1");
-    expect(s2.querySelector("summary")).toHaveTextContent("S02 · 3 afleveringen · 0 AV1");
-    // The first season with non-AV1 episodes is open; the other one is collapsed.
-    expect(s1).toHaveAttribute("open");
-    expect(s2).not.toHaveAttribute("open");
-    // Season 2: codec and profile are the same for all three, so the header says them once; the rows only differ.
-    expect(within(s2.querySelector("summary")!).getByText("h265 · HDTV-1080p")).toBeInTheDocument();
-    expect(within(s2).queryAllByText(/HDTV-1080p/)).toHaveLength(1);
-    const rows = within(s2).getAllByRole("listitem");
-    expect(rows.map((row) => row.textContent)).toEqual(["S02E01Niet-AV11080p", "S02E02Niet-AV11080p", "S02E03Niet-AV1720p"]);
-    // Season 1 mixes codecs: the codec stays in each row, the shared resolution and profile go to the header.
-    expect(within(s1.querySelector("summary")!).getByText("1080p · HDTV-1080p")).toBeInTheDocument();
-    expect(within(s1).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["S01E01AV1AV1", "S01E02Niet-AV1h265"]);
+    const shelves = within(panel).getAllByRole("group");
+    expect(shelves.map((shelf) => shelf.getAttribute("aria-label"))).toEqual(["S01: 2 GB tot 1 GB per aflevering", "S02: 5 GB tot 3 GB per aflevering", "Specials: 8 GB", "Overig: 9 GB"]);
+    // One shelf per season; the episode number stands horizontally on its spine.
+    const s1 = within(shelves[0]!).getAllByRole("button");
+    expect(s1.map((spine) => spine.querySelector(".ds-spine__short")?.textContent)).toEqual(["1", "2"]);
+    // An AV1 episode is dimmed and says so; the others carry their codec.
+    expect(s1[0]).toHaveAccessibleName("S01E01, aflevering 1, 1 GB, al AV1");
+    expect(s1[0]).toHaveClass("ds-spine--dimmed");
+    expect(s1[1]).toHaveAccessibleName("S01E02, aflevering 2, 2 GB, HEVC");
+    // The season heading keeps its counts, and the technical values every episode shares, once.
+    expect(screen.getByRole("heading", { name: "S01 · 2 afleveringen · 1 AV1" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "S02 · 3 afleveringen · 0 AV1" })).toBeInTheDocument();
+    expect(within(panel).getByText("h265 · HDTV-1080p")).toBeInTheDocument();
+  });
+
+  it("fills the block under the seasons with the chosen episode and gives Escape back to the spine", () => {
+    const { container } = render(<SeriesDetail item={createSeriesItem()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Alle afleveringen" }));
+    const block = screen.getByRole("region", { name: "Gekozen aflevering" });
+    expect(block).toHaveTextContent("Kies een rug om de aflevering te bekijken.");
+    expect(block).not.toHaveClass("series-pick--open");
+    const spine = screen.getByRole("button", { name: /^S01E02,/ });
+    fireEvent.click(spine);
+    expect(spine).toHaveAttribute("aria-pressed", "true");
+    expect(within(block).getByText("S01E02")).toBeInTheDocument();
+    expect(block).toHaveClass("series-pick--open");
+    expect(block).toHaveTextContent("Niet-AV1");
+    expect(block).toHaveTextContent("HEVC");
+    expect(block).toHaveTextContent("2160p");
+    expect(block).toHaveTextContent("grootte onbekend");
+    const close = within(block).getByRole("button", { name: "Sluiten" });
+    close.focus();
+    // Escape is used here: the block around the detail does not close as well.
+    expect(fireEvent.keyDown(close, { key: "Escape" })).toBe(false);
+    expect(block).toHaveTextContent("Kies een rug om de aflevering te bekijken.");
+    expect(spine).toHaveAttribute("aria-pressed", "false");
+    expect(spine).toHaveFocus();
+    fireEvent.click(spine);
+    spine.focus();
+    expect(fireEvent.keyDown(spine, { key: "Escape" })).toBe(false);
+    expect(spine).toHaveAttribute("aria-pressed", "false");
+    // Nothing chosen: Escape is left to the block around the detail.
+    expect(fireEvent.keyDown(spine, { key: "Escape" })).toBe(true);
+    expect(container.querySelector("details.episode-season")).toBeNull();
   });
 
   it("keeps the filter: a season shows only its matching episodes and says how many are shown", () => {
     render(<SeriesDetail item={createSeriesItem()} />);
 
     const panel = screen.getByRole("tabpanel");
-    const season = panel.querySelector("details")!;
-    expect(season.querySelector("summary")).toHaveTextContent("S01 · 3 afleveringen · 1 AV1 · 1 getoond");
-    expect(within(season).getAllByRole("listitem")).toHaveLength(1);
-    expect(season).toHaveAttribute("open");
+    expect(within(panel).getByRole("heading", { name: "S01 · 3 afleveringen · 1 AV1 · 1 getoond" })).toBeInTheDocument();
+    expect(within(within(panel).getByRole("group", { name: /^S01/ })).getAllByRole("button")).toHaveLength(1);
   });
 
   it("supports roving keyboard navigation across the inventory tabs", () => {

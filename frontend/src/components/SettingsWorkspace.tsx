@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Check, CircleAlert, Clock, type LucideIcon } from "lucide-react";
+import { Check, CircleAlert, Clock, RefreshCw, type LucideIcon } from "lucide-react";
 
 import type { PlatformHealth } from "./AppShell";
 import { SettingsTaskNavigation } from "./SettingsTaskNavigation";
+import { SessionAccess } from "./SessionAccess";
 import { WorkspacePreferences } from "./WorkspacePreferences";
 import { ReleaseIdentity } from "./ReleaseIdentity";
-import { EmptyState, PageHeader, Skeleton, Tag, type TagTone } from "./ui";
+import { EmptyState, Icon, PageHeader, SectionHeader, Skeleton, Tag, type TagTone } from "./ui";
 import { formatCount, formatDateTime } from "../lib/formatters";
 import { sourceEventLabel } from "../lib/sourceEventLabels";
 import { formatUnknownCount } from "../lib/tdarrStatus";
@@ -133,7 +134,7 @@ export function SettingsWorkspace({
       <PageHeader
         actions={
           <button className="ds-button" disabled={refreshing} onClick={() => void onRefresh()} type="button">
-            {refreshing ? "Vernieuwen…" : "Nu vernieuwen"}
+            <Icon icon={RefreshCw} /><span className="ds-button__label">{refreshing ? "Vernieuwen…" : "Vernieuwen"}</span>
           </button>
         }
         description={<>Bronstatus: {HEALTH_WORDS[platformHealth]} · {formatCount(operations.webhooks.pending)} wachtende events · laatste sync: {formatDateTime(syncState.lastSuccessfulUpdateAt ?? fetchedAt)}</>}
@@ -154,8 +155,8 @@ export function SettingsWorkspace({
         <div className="ins-panel">
           <section aria-labelledby="device-profile-heading" className="ins-group" hidden={activeSection !== "devices"} id="devices">
             <header className="ins-group__head">
-              <h2 id="device-profile-heading">Mijn apparaten</h2>
-              <p>HDR10 en HDR10+ ondersteund · geen Dolby Vision.</p>
+              <SectionHeader id="device-profile-heading" level={2} title="Apparaten" />
+              <p>HDR10 en HDR10+ werken op je apparaten; Dolby Vision zonder HDR10-laag niet.</p>
             </header>
             <p className="ins-text">Een Dolby Vision-label alleen maakt een bestand niet onbruikbaar. De aanwezige HDR10-basislaag en het profielbewijs bepalen de vervanglijst.</p>
             <a className="ins-link" href="/quality?view=playback">Afspeelcompatibiliteit bekijken</a>
@@ -163,30 +164,33 @@ export function SettingsWorkspace({
 
           <section aria-labelledby="settings-automation-heading" className="ins-group" hidden={activeSection !== "automation"} id="automation">
             <header className="ins-group__head">
-              <h2 id="settings-automation-heading">Automatisering</h2>
-              <p>Automatisering en veilige herhalingen</p>
+              <SectionHeader id="settings-automation-heading" level={2} title="Automatisering" />
+              <p>Bepaalt hoeveel werk vanzelf start. De kwaliteitscontrole blijft altijd gelden.</p>
             </header>
             {activeSection === "automation" ? <Suspense fallback={<SettingsChunkFallback label="Automatisering wordt geladen" />}><AutomationAdministration /></Suspense> : null}
           </section>
 
           <section aria-labelledby="settings-preferences-heading" className="ins-group" hidden={activeSection !== "preferences"} id="preferences">
             <header className="ins-group__head">
-              <h2 id="settings-preferences-heading">Weergave op dit apparaat</h2>
+              <SectionHeader id="settings-preferences-heading" level={2} title="Weergave" />
+              <p>Licht, beweging en contrast. Geldt alleen op dit apparaat.</p>
             </header>
             <WorkspacePreferences />
+            <SessionAccess />
           </section>
 
           <section aria-labelledby="settings-integrations-heading" className="ins-group" hidden={activeSection !== "integrations"} id="integrations">
             <header className="ins-group__head">
-              <h2 id="settings-integrations-heading">Verbindingen en kwaliteitsflows</h2>
+              <SectionHeader id="settings-integrations-heading" level={2} title="Verbindingen" />
+              <p>Sleutels blijven op de server en zijn hier nooit zichtbaar.</p>
             </header>
             <Suspense fallback={<SettingsChunkFallback label="Diagnostiek wordt geladen" />}>{activeSection === "integrations" ? <IntegrationDiagnostics /> : null}</Suspense>
           </section>
 
           <section aria-labelledby="settings-sources-heading" className="ins-group" hidden={activeSection !== "source-monitoring"} id="source-monitoring">
             <header className="ins-group__head">
-              <h2 id="settings-sources-heading">Bronnen & events</h2>
-              <p>Runtime, Sonarr, Radarr en webhooks · {formatCount(operations.webhooks.pending)} wachtend</p>
+              <SectionHeader id="settings-sources-heading" level={2} title="Imports" />
+              <p>Nieuwe bestanden uit Sonarr en Radarr · {formatCount(operations.webhooks.pending)} wachtend</p>
             </header>
 
             <section className="ins-sec" id="sources">
@@ -336,7 +340,7 @@ export function SettingsWorkspace({
 
           <section aria-labelledby="settings-operations-heading" className="ins-group" hidden={!["operations", "notifications"].includes(activeSection)}>
             <header className="ins-group__head">
-              <h2 id="settings-operations-heading">{activeSection === "notifications" ? "Meldingen" : "Beheer & herstel"}</h2>
+              <SectionHeader id="settings-operations-heading" level={2} title={activeSection === "notifications" ? "Meldingen" : "Beheer en herstel"} />
               <p>{activeSection === "notifications" ? "Gegroepeerde open gebeurtenissen en oorzaken staan in de beheerconsole." : "Runtime, herstelpunten en operationele controle."}</p>
             </header>
             {/* The console loads on demand: only when this group is chosen and the operator leaves it open. */}

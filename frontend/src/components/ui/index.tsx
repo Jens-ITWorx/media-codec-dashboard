@@ -21,7 +21,7 @@ export function Icon({ icon: Glyph, size = "md" }: { icon: LucideIcon; size?: "m
 }
 
 /** One compact heading per page: title, an optional one-line description and at most a few actions. */
-export function PageHeader({ actions, description, title }: { actions?: ReactNode; description?: ReactNode; title: string }) {
+export function PageHeader({ actions, description, title }: { actions?: ReactNode; description?: ReactNode; title: ReactNode }) {
   return (
     <header className="ds-page-header">
       <div className="ds-page-header__copy">
@@ -90,5 +90,7 @@ export { PosterThumb, type PosterSize } from "./PosterThumb";
 export { StepBar, type Step, type StepState } from "./StepBar";
 export { Pipeline, type PipelineStage } from "./Pipeline";
 export { HealthLine, type HealthItem } from "./HealthLine";
-export { DataRows, type DataColumn, type DataGroup, type DataSelectProps } from "./DataRows";
+export { DataRows, type DataColumn, type DataDetail, type DataGroup, type DataSelectProps } from "./DataRows";
 export { NowPlaying, type NowPlayingTask } from "./NowPlaying";
+export { Shelf, ShelfGhost, shelfItemLabel, type ShelfItem, type ShelfProps } from "./Shelf";
+export { BlockerLine } from "./BlockerLine";

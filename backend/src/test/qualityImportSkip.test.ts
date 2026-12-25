@@ -12,6 +12,7 @@ import { createMediaTimelineReader } from "../repositories/mediaTimeline";
 import { createQualityControlRepository } from "../repositories/qualityControlRepository";
 import { pruneQualityHistory } from "../services/qualityRetentionService";
 import { createStatisticsService } from "../services/statisticsService";
+import { createStatisticsSnapshotService } from "../services/statisticsSnapshotService";
 import type { QualityAuditItem, QualityReportStore } from "../services/qualityReportStore";
 
 const cleanup: Array<() => void> = [];
@@ -309,6 +310,7 @@ describe("quality import controller", () => {
     const { database, repository } = fixture();
     let generatedAt = G1;
     const afterImportWrite = vi.fn();
+    const onImported = vi.fn();
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     const controller = createQualityImportController({
       database,
@@ -316,16 +318,64 @@ describe("quality import controller", () => {
       qualityControlRepository: repository,
       retentionCount: 8,
       startupTimings: {},
-      onImported: () => undefined,
+      onImported,
       isShuttingDown: () => false,
       afterImportWrite,
     });
 
     expect(await controller.importQualityReport()).toBe(true);
     expect(afterImportWrite).toHaveBeenCalledTimes(1);
+    expect(onImported).toHaveBeenLastCalledWith("changed");
 
     generatedAt = G2;
     expect(await controller.importQualityReport()).toBe(false);
     expect(afterImportWrite).toHaveBeenCalledTimes(1);
+    expect(onImported).toHaveBeenLastCalledWith("confirmed");
+  });
+
+  it("keeps the statistics snapshot after a confirmation, with the confirmed report time", async () => {
+    const { database, repository } = fixture();
+    let generatedAt = G1;
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    // maxAge 0: every read finds the snapshot stale, as the forecast reads do after a minute.
+    const statistics = createStatisticsSnapshotService(database, {
+      getContext: () => ({ qualitySummary: null, sourceUpgradeCounts: {} }), maxAgeMs: 0,
+    });
+    cleanup.push(() => { void statistics.close(); });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+    let runs = 0;
+    database.function("count_statistics_run", () => { runs += 1; return 0; });
+    database.exec(`CREATE TEMP TRIGGER count_statistics_updates AFTER UPDATE ON statistics_cache BEGIN SELECT count_statistics_run(); END;
+      CREATE TEMP TRIGGER count_statistics_inserts AFTER INSERT ON statistics_cache BEGIN SELECT count_statistics_run(); END;`);
+    const controller = createQualityImportController({
+      database,
+      qualityReportStore: { warm: async () => true, readSnapshot: () => ({ items: REPORT, generatedAt, auditVersion: "1.2.0" }) } as unknown as QualityReportStore,
+      qualityControlRepository: repository,
+      retentionCount: 8,
+      startupTimings: {},
+      onImported: (kind) => { if (kind === "confirmed") statistics.refreshIfChanged(); else statistics.refresh(); },
+      isShuttingDown: () => false,
+    });
+
+    await settle();
+    expect(await controller.importQualityReport()).toBe(true);
+    await settle();
+    const afterImport = runs;
+    expect(statistics.get().assessment.generatedAt).toBe(G1);
+    await settle();
+    expect(runs).toBe(afterImport);
+
+    // The report includes an unlinked item, so the confirmation also moves an assessment's created_at.
+    generatedAt = G2;
+    expect(await controller.importQualityReport()).toBe(false);
+    await settle();
+    statistics.get();
+    await settle();
+    expect(runs).toBe(afterImport);
+
+    const { generatedAt: _shown, cache: _cache, ...shown } = statistics.get();
+    const { generatedAt: _fresh, ...fresh } = createStatisticsService(database).get();
+    expect(shown).toEqual(fresh);
+    expect(shown.assessment.generatedAt).toBe(G2);
   });
 });

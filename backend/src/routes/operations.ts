@@ -3,6 +3,7 @@ import { performance } from "node:perf_hooks";
 import { z } from "zod";
 
 import { countWords } from "../domain/dutchCount";
+import { countSourceUpgrades } from "../domain/sourceUpgrades";
 import type { TdarrClient, TdarrProblem } from "../integrations/tdarrClient";
 import { createStructuredLogger } from "../logger";
 import { createProcessingActivityMonitor } from "../services/processingActivityMonitor";
@@ -36,6 +37,8 @@ const automationSettingsSchema = z.object({
   maintenanceEnd: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable(),
 }).strict().superRefine((value, context) => {
   if ((value.maintenanceStart == null) !== (value.maintenanceEnd == null)) context.addIssue({ code: "custom", message: "Beide onderhoudstijden zijn vereist", path: ["maintenanceEnd"] });
+  // An equal start and end would be a window that never opens: the automation would idle without saying why.
+  if (value.maintenanceStart != null && value.maintenanceStart === value.maintenanceEnd) context.addIssue({ code: "custom", message: "Begin- en eindtijd van het venster mogen niet gelijk zijn", path: ["maintenanceEnd"] });
 });
 const nodePauseSchema = z.object({ paused: z.boolean() }).strict();
 const startAutomationSchema = z.object({ confirm: z.literal("START") }).strict();
@@ -137,7 +140,9 @@ export function createOperationsRouter(deps: OperationsRouteDeps): Router {
     const sourceAutopilot = deps.sourceAutopilot?.getState() ?? null;
     // An array refusal is the "array" gate's own Te doen line while the disk is down, and stale
     // once it is back (the next successful tick clears it): never a second automation alert.
-    if (automation?.lastError && automation.lastErrorCode !== "array") alerts.push({ id: "automation", severity: "critical", title: "Automatische doorstroming vraagt aandacht", message: automation.lastError, action: "Controleer worker, Flow en padkoppeling" });
+    // Likewise a no-worker refusal while every node is paused: the pause is the worker gate's line ("Tdarr-node staat gepauzeerd").
+    if (automation?.lastError && automation.lastErrorCode === "gpu") alerts.push({ id: "automation", severity: "info", title: "Omzettingen wachten op de grafische kaart", message: automation.lastError, action: "Niets te doen; dit lost vanzelf op" });
+    else if (automation?.lastError && automation.lastErrorCode !== "array" && automation.lastErrorCode !== "paused") alerts.push({ id: "automation", severity: "critical", title: "Automatische doorstroming vraagt aandacht", message: automation.lastError, action: "Controleer worker, Flow en padkoppeling" });
     if (sourceAutopilot?.lastError) alerts.push({ id: "source-autopilot", severity: "warning", title: "Bronautopilot vraagt aandacht", message: sourceAutopilot.lastError, action: "Controleer Sonarr/Radarr en de bronautopilotlimieten" });
     if ((counts.failed ?? 0) > 0) alerts.push({ id: "queue-failed", severity: "critical", title: `${countWords(counts.failed ?? 0, "verwerking", "verwerkingen")} mislukt`, message: "Deze bestanden hebben geen veilig eindresultaat bereikt.", action: "Open het transcoderapport en controleer Tdarr" });
     const stalledIndexing = queue.filter(item => item.status === "scanning" && Date.now() - Date.parse(item.submittedAt) > 20 * 60_000).length;
@@ -145,7 +150,7 @@ export function createOperationsRouter(deps: OperationsRouteDeps): Router {
     const staleQueue = queue.filter((item) => !["completed", "failed"].includes(item.status) && Date.now() - Date.parse(item.lastCheckedAt ?? item.submittedAt) > 20 * 60_000).length;
     if (staleQueue > 0) alerts.push({ id: "queue-stale", severity: "warning", title: `${staleQueue === 1 ? "1 overdracht lijkt" : `${staleQueue} overdrachten lijken`} stil te staan`, message: "Er kwam meer dan twintig minuten geen nieuwe betrouwbare status binnen.", action: "Vernieuw de status en controleer de Tdarr-worker" });
     if (reconciliation?.blockers.length) alerts.push({ id: "queue-reconciliation", severity: "critical", title: "Tdarr-reconciliatie vraagt actie", message: reconciliation.blockers.join(" "), action: "Vernieuw de Tdarr-status en inspecteer onduidelijke overdrachten" });
-    const failedUpgrades = sourceUpgrades.filter((item) => item.status === "failed").length;
+    const failedUpgrades = countSourceUpgrades(sourceUpgrades).failed ?? 0;
     if (failedUpgrades > 0) alerts.push({ id: "upgrade-failed", severity: "warning", title: `${countWords(failedUpgrades, "bronzoekopdracht", "bronzoekopdrachten")} mislukt`, message: "Sonarr of Radarr heeft de gevraagde bronzoekactie niet afgerond.", action: "Controleer de betreffende bronaanvraag" });
     if ((quality?.states["qc-failed"] ?? 0) > 0) alerts.push({ id: "qc-failed", severity: "critical", title: `${quality!.states["qc-failed"] === 1 ? "1 bestand faalde" : `${quality!.states["qc-failed"]} bestanden faalden`} kwaliteitscontrole`, message: "De output werd niet als geverifieerd eindbestand aanvaard.", action: "Bekijk de objectieve metingen en streamcontrole" });
     const operationalStatus = alerts.some((alert) => alert.severity === "critical")
@@ -286,12 +291,14 @@ export function createOperationsRouter(deps: OperationsRouteDeps): Router {
     const runtimeAt = performance.now();
     await deps.prepareQualitySummary?.();
     const checkedAt = new Date().toISOString();
+    if (freshRuntime) deps.processingHistory?.record({ sampledAt: checkedAt, nodes: runtime.nodes ?? [], gpu: runtime.gpu ?? null });
+    const history = deps.processingHistory?.snapshot();
     const activityWarnings = activityMonitor.observe({sampledAt:checkedAt,available:freshRuntime && connection?.reachable === true,nodes:runtime.nodes ?? []});
     const automation = deps.tdarr.automation?.getState() ?? null;
     // Shown as the "Array" admission condition (Overzicht, Verwerking); one tiny read per request.
     // The gate itself lives in the automation service and the handoff route.
     const arrayState = deps.tdarr.arrayState?.();
-    const payload = { ...connection, ...removeResolvedTdarrProblems(runtime), checkedAt, activityWarnings, globalPause, automation, ...getOperationalContext(automation), ...(arrayState ? { arrayState } : {}) };
+    const payload = { ...connection, ...removeResolvedTdarrProblems(runtime), checkedAt, activityWarnings, globalPause, automation, ...getOperationalContext(automation), ...(arrayState ? { arrayState } : {}), ...(history ? { history } : {}) };
     const projectedAt = performance.now();
     res.setHeader("Server-Timing", `connection;dur=${connectionDuration.toFixed(1)}, runtime;dur=${runtimeDuration.toFixed(1)}, global-pause;dur=${pauseDuration.toFixed(1)}, operations;dur=${(projectedAt - runtimeAt).toFixed(1)}`);
     res.set("Cache-Control", "no-store").json(payload);
@@ -406,9 +413,11 @@ export function createOperationsRouter(deps: OperationsRouteDeps): Router {
     if (!qualityItem || !media) { res.status(404).json({ error: "Dit kwaliteitsitem is niet meer aan de bibliotheek gekoppeld" }); return; }
     if (qualityItem.decisionCode !== "replace-source" && qualityItem.decisionCode !== "source-upgrade-optional" && qualityItem.sourceDispositionCode !== "upgrade-optional" && qualityItem.workflowState !== "source-review" && qualityItem.workflowState !== "exception") { res.status(409).json({ error: "Alleen een bevestigde bronupgrade kan naar Sonarr of Radarr worden gestuurd" }); return; }
     if ((media.source !== "sonarr" && media.source !== "radarr") || !media.externalMediaId) { res.status(409).json({ error: "De bronidentiteit is onvolledig" }); return; }
+    const requestedAt = new Date().toISOString();
+    // A search past the cooldown without a new source is over and no longer stands in the way.
+    deps.repository.reconcileSourceUpgradeRequests?.(requestedAt);
     const existing = deps.repository.listSourceUpgradeRequests?.(500).find((item) => item.mediaId === media.id && (item.status === "requested" || item.status === "searching"));
     if (existing) { res.json({ ...existing, duplicate: true }); return; }
-    const requestedAt = new Date().toISOString();
     const request = deps.repository.createSourceUpgradeRequest({ mediaId: media.id, source: media.source, instanceId: media.instanceId ?? "default", externalMediaId: media.externalMediaId, title: media.title, baselinePath: media.path, baselineSizeBytes: media.sizeBytes ?? null, baselineImportedAt: media.lastImportedAt ?? null, requestedAt, detail: qualityItem.recommendation });
     try {
       const command = await deps.searchSourceMedia(media.source, media.externalMediaId, media.instanceId ?? "default");

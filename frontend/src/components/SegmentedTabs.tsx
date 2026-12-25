@@ -87,7 +87,7 @@ export function SegmentedTabs<Value extends string>({
           <button
             aria-controls={getSegmentedPanelId(idPrefix, option.value)}
             aria-selected={isActive}
-            className={isActive ? "detail-tab detail-tab--active" : "detail-tab"}
+            className="detail-tab"
             id={getSegmentedTabId(idPrefix, option.value)}
             key={option.value}
             onClick={() => onChange(option.value)}

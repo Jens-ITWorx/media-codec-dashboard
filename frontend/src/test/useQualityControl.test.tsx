@@ -58,4 +58,20 @@ describe("useQualityControl polling", () => {
     await act(async () => Promise.resolve());
     expect(fetchQualityControl).toHaveBeenCalledTimes(2);
   });
+  it("a forced refresh after a change does not reuse a read that started before it", async () => {
+    const after = { ...workspace, generatedAt: "2026-08-28T12:05:00.000Z" };
+    let resolveSlow: (value: QualityControlWorkspace) => void = () => undefined;
+    vi.mocked(fetchQualityControl).mockReset()
+      .mockResolvedValueOnce(workspace)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSlow = resolve; }))
+      .mockResolvedValue(after);
+    const { result } = renderHook(() => useQualityControl(true));
+    await waitFor(() => expect(result.current.data).toEqual(workspace));
+    act(() => { void result.current.refresh({ background: true }); });
+    await act(async () => { await result.current.refresh({ background: true, force: true }); });
+    expect(fetchQualityControl).toHaveBeenCalledTimes(3);
+    expect(result.current.data).toEqual(after);
+    await act(async () => { resolveSlow(workspace); await Promise.resolve(); });
+    expect(result.current.data).toEqual(after);
+  });
 });

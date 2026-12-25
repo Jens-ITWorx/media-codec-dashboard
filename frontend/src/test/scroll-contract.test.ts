@@ -19,9 +19,9 @@ const historyCss = readFileSync(resolve(process.cwd(), "src/components/LedgerWor
 
 describe("desktop scroll contract", () => {
   it("gives mobile processing tabs a 44px touch target without changing desktop tabs", () => {
-    expect(sharedCss).toMatch(/@media\s*\(max-width:\s*780px\)[\s\S]*?\.processing-records\s+\.detail-tab\s*\{[^}]*min-height:\s*44px/);
+    expect(sharedCss).toMatch(/@media\s*\(max-width:\s*780px\)\s*\{\s*\.app-shell \.detail-tab, \.detail-tab\s*\{\s*min-height:\s*var\(--ds-tap-target\)/);
     // Outside the phone breakpoint the tabs keep their desktop height.
-    expect(sharedCss.slice(0, sharedCss.indexOf("@media"))).not.toMatch(/\.processing-records\s+\.detail-tab\s*\{[^}]*min-height:\s*44px/);
+    expect(sharedCss).toMatch(/\.app-shell \.detail-tab, \.detail-tab\s*\{[^}]*min-height:\s*32px/);
   });
 
   it("keeps the dashboard grid shrinkable on narrow mobile viewports", () => {
@@ -40,32 +40,55 @@ describe("desktop scroll contract", () => {
   it("gives the library list natural height inside the dashboard scroll", () => {
     // Regiekamer slice 6: the grid and the rows have no height or scroll of their own; the dashboard scrolls them.
     const outsideMedia = libraryRegieCss.slice(0, libraryRegieCss.indexOf("@media"));
-    for (const block of ["bib", "bib-cols", "bib-list", "bib-browser", "bib-grid"]) {
+    for (const block of ["bib", "bib-main", "bib-list", "bib-browser", "bib-grid"]) {
       const rule = outsideMedia.match(new RegExp(`\\.${block}\\s*\\{[^}]*\\}`))?.[0] ?? "";
       expect(rule).not.toBe("");
       expect(rule).not.toMatch(/overflow|max-height|(?<![-\w])height:/);
     }
   });
 
-  it("keeps the library detail unclipped and only makes its column sticky on a wide screen", () => {
+  it("keeps the library detail unclipped in the block under the list", () => {
     // The detail panel itself never scrolls or clips, beside the list or in the drawer.
-    expect(libraryRegieCss).toMatch(/\.bib-side \.bib-detail \.detail-panel, \.bib-drawer \.bib-detail \.detail-panel\s*\{[^}]*height:\s*auto;[^}]*max-height:\s*none;[^}]*overflow:\s*visible;/);
+    expect(libraryRegieCss).toMatch(/\.bib-drawer \.bib-detail \.detail-panel\s*\{[^}]*height:\s*auto;[^}]*max-height:\s*none;[^}]*overflow:\s*visible;/);
     // The rules for the parts inside the detail hold in both places: in the dashboard and in the drawer. Slice 9
     // took their !important away; their doubled classes keep them above the rules of the detail itself.
     expect(libraryCss).toMatch(/:is\(\.dashboard\.dashboard--library, \.bib-drawer\.bib-drawer\) \.library-workspace__media-detail\s*\{[^}]*overflow:\s*visible;/);
     expect(libraryCss).toMatch(/:is\(\.dashboard\.dashboard--library, \.bib-drawer\.bib-drawer\) \.detail-panel--series \.episode-list--scrollable\s*\{[^}]*max-height:\s*none;[^}]*overflow:\s*visible;/);
     expect(libraryCss.replace(/\/\*[\s\S]*?\*\//g, "")).not.toContain("!important");
-    // From 1181 px the column stays beside the chosen title (as on Kwaliteit); below that there is no column.
-    expect(libraryRegieCss).toMatch(/@media \(min-width: 1181px\)\s*\{[\s\S]*?\.bib-side\s*\{[^}]*position:\s*sticky;[^}]*overflow-y:\s*auto;/);
-    expect(libraryRegieCss.slice(0, libraryRegieCss.indexOf("@media"))).not.toMatch(/\.bib-side\s*\{[^}]*(?:position:\s*sticky|overflow)/);
-    expect(libraryRegieCss).not.toMatch(/animation|transition/);
+    // De plank: no column beside the page any more; the body holds the page alone.
+    const shell = readFileSync(resolve(process.cwd(), "src/components/shell.css"), "utf8");
+    expect(shell).not.toMatch(/inspector/);
+    expect(shell).toMatch(/\.rk-body\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);/);
+    // De plank: only the block under the shelves (and under the seasons of a series) stays in view; nothing else sticks.
+    expect(libraryRegieCss).not.toMatch(/overflow-y:\s*auto/);
+    const sticky = [...libraryRegieCss.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{[^}]*position:\s*sticky/g)].map((match) => match[1]!.trim());
+    // The empty prompt under the shelves stays in the flow and never covers them. On the shelves the open block stands
+    // in the flow under the chosen shelf; only covers and the list keep it in view. Without a chosen title there
+    // is no column beside them: the covers and the list take the whole width. Inside the sheet of a phone its close
+    // button stays on top.
+    expect(sticky).toEqual([".bib-pick--stick", ".bib-detail .series-pick--open", ".bib-pick--stick .bib-pick__top"]);
+    // Kwaliteit: only the dossier block under the list sticks, and only while a title or file is chosen; under the
+    // shelf only on a phone, where the shelf alone fills the view.
+    const qualityRegieCss = readFileSync(resolve(process.cwd(), "src/components/QualityWorkspaceRegie.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect([...qualityRegieCss.matchAll(/([^{}]+)\{[^}]*position:\s*sticky/g)].map((match) => match[1]!.trim())).toEqual([".kw-block--open", ".kw-cols:not(.kw-cols--single) > .kw-block", ".kw-onder > .kw-block--open"]);
+    expect(qualityRegieCss).toMatch(/@media \(max-width: 780px\)\s*\{[^@]*\.kw-block--open\s*\{\s*bottom:\s*calc\(58px \+ env\(safe-area-inset-bottom, 0px\)\);/);
+    // On a phone the page itself scrolls: body and #root clip sideways instead of hiding, so they are no scroll
+    // container that never scrolls and the chosen block can stick to the view.
+    const globalCss = readFileSync(resolve(process.cwd(), "src/global.css"), "utf8");
+    const phoneRoot = globalCss.match(/@media \(max-width: 780px\)\s*\{([^@]*)\}/g)?.join("\n") ?? "";
+    expect(phoneRoot).toMatch(/(?<![\w-])html\s*\{[^}]*overflow-x:\s*hidden;[^}]*overflow-y:\s*auto;/);
+    expect(phoneRoot).toMatch(/body, #root\s*\{[^}]*overflow-x:\s*clip;[^}]*overflow-y:\s*visible;/);
+    expect(phoneRoot).not.toMatch(/html, body, #root\s*\{[^}]*overflow/);
+    expect(libraryRegieCss).toMatch(/@media \(prefers-reduced-motion: no-preference\)\s*\{\s*html:not\(\[data-motion="reduced"\]\) \.bib-card__poster\s*\{[^}]*transition:\s*transform/);
     // The series counters wrap by themselves, four across or two by two (afwerking-contract.test.ts): the column
     // count follows the width of the detail, never the width of the window.
-    const seriesStats = libraryRegieCss.match(/:is\(\.bib-side, \.bib-drawer\) \.bib-detail \.detail-panel--series \.series-stats\s*\{[^}]*\}/)?.[0] ?? "";
+    const seriesStats = libraryRegieCss.match(/\.bib-drawer \.bib-detail \.detail-panel--series \.series-stats\s*\{[^}]*\}/)?.[0] ?? "";
     expect(seriesStats).toMatch(/container-type:\s*inline-size/);
     // The switch is a container query on the row, not a media query on the window.
-    expect(libraryRegieCss).toMatch(/@container \(min-width: \d+px\)\s*\{\s*:is\(\.bib-side, \.bib-drawer\) \.bib-detail \.detail-panel--series \.series-stats__card\s*\{/);
-    expect(libraryRegieCss).not.toMatch(/@media[^{]*\{[^@]*\.series-stats/);
+    expect(libraryRegieCss).toMatch(/@container \(min-width: \d+px\)\s*\{\s*\.bib-drawer \.bib-detail \.detail-panel--series \.series-stats__card\s*\{/);
+    const mediaBlocks = [...libraryRegieCss.matchAll(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g)].map((match) => match[0]);
+    expect(mediaBlocks.length).toBeGreaterThan(0);
+    expect(mediaBlocks.filter((block) => block.includes(".series-stats"))).toEqual([]);
   });
 
   it("opens the refinements on their own line after the other filter controls", () => {
@@ -78,16 +101,18 @@ describe("desktop scroll contract", () => {
     expect(phone).toMatch(/\.bib-filters \.bib-chip,[^{]*\{[^}]*min-height:\s*var\(--ds-tap-target\);/);
   });
 
-  it("opens the library detail in the drawer below 1181 px and hands the opener back for focus", () => {
-    // The former list/detail panes with "Terug naar lijst" are replaced by the shared drawer; LibraryWorkspace.test.tsx proves the behaviour.
-    expect(librarySource).toContain('const COMPACT_QUERY = "(max-width: 1180px)";');
-    expect(librarySource).toMatch(/<DialogDrawer[^>]*open=\{compact && drawerOpen && chosen\}[^>]*returnFocusRef=\{triggerRef\}/);
-    expect(librarySource).toMatch(/\{compact \? null : <div className="bib-side">\{detail\}<\/div>\}/);
-    expect(librarySource).not.toContain("library-workspace--");
+  it("opens the chosen library title in the block under the list in every view and restores focus", () => {
+    // De plank: shelves, covers and the list share the block; there is no inspector or drawer for the library.
+    expect(librarySource).toContain("const pickShown = drawerOpen && chosen;");
+    expect(librarySource).toContain("useEscapeClose(pickShown, closePick, pickRef);");
+    expect(librarySource).toContain("opener.focus()");
+    expect(librarySource).not.toMatch(/Inspector|DialogDrawer/);
+    expect(librarySource).not.toContain("Terug naar lijst");
   });
 
-  it("keeps the poster grid at eight, five and three per row without page-level overflow", () => {
-    expect(libraryRegieCss).toMatch(/\.bib-grid\s*\{[^}]*--bib-cols:\s*8;[^}]*min-width:\s*0;[^}]*grid-template-columns:\s*repeat\(auto-fill,/);
+  it("keeps the poster grid at five, five and three per row without page-level overflow", () => {
+    // Hybride v3: five roomy posters per row on wide screens.
+    expect(libraryRegieCss).toMatch(/\.bib-grid\s*\{[^}]*--bib-cols:\s*5;[^}]*min-width:\s*0;[^}]*grid-template-columns:\s*repeat\(auto-fill,/);
     expect(libraryRegieCss).toMatch(/@media \(max-width: 1180px\)\s*\{\s*\.bib-grid\s*\{\s*grid-template-columns:\s*repeat\(5, minmax\(0, 1fr\)\);/);
     expect(libraryRegieCss).toMatch(/@media \(max-width: 780px\)\s*\{\s*\.bib-grid\s*\{\s*grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\);/);
     expect(libraryRegieCss).toMatch(/\.bib-card__line\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/);
@@ -118,7 +143,7 @@ describe("desktop scroll contract", () => {
     expect(historyCss).toMatch(/\.gs-tiles\s*\{[^}]*grid-template-columns:\s*repeat\(6, minmax\(0, 1fr\)\);/);
     expect(historyCss).toMatch(/\.gs-more__grid\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit, minmax\(180px, 1fr\)\);/);
     const phone = historyCss.slice(historyCss.indexOf("@media (max-width: 780px)"));
-    expect(phone).toMatch(/\.gs \.ds-rows__cell:first-child\s*\{[^}]*flex:\s*1 1 55%;/);
+    expect(phone).toMatch(/\.gs \.ds-rows__cell:first-child\s*\{[^}]*flex:\s*1 1 50%;/);
     expect(phone).toMatch(/\.gs \.ds-rows__cell:nth-child\(3\)\s*\{\s*flex:\s*1 0 100%;/);
     expect(phone).toMatch(/\.gs \.ds-rows__select,[^{]*\{\s*min-height:\s*var\(--ds-tap-target\);/);
     expect(phone).toMatch(/\.dashboard \.gs-tabs a, \.gs \.gs-seg button,[^{]*\{\s*min-height:\s*var\(--ds-tap-target\);/);
@@ -127,7 +152,7 @@ describe("desktop scroll contract", () => {
   it("draws the focus ring of a history segment inside the button, where the scrolling box cannot clip it", () => {
     // `.gs-seg` scrolls sideways, which clips on both axes: an outset ring would be cut off.
     const focus = historyCss.match(/\.gs \.gs-seg button:focus-visible\s*\{[^}]*\}/)?.[0] ?? "";
-    expect(focus).toMatch(/outline:\s*none;\s*box-shadow:\s*inset 0 0 0 2px var\(--ds-accent\);/);
+    expect(focus).toMatch(/outline:\s*none;\s*box-shadow:\s*inset 0 0 0 3px var\(--ds-accent\);/);
     expect(focus).not.toContain("--ds-focus");
     // It follows the rule of the chosen segment, so a focused chosen segment shows the ring and not only its underline.
     expect(historyCss.indexOf(focus)).toBeGreaterThan(historyCss.indexOf('.gs .gs-seg button[aria-pressed="true"]'));
@@ -154,15 +179,13 @@ describe("desktop scroll contract", () => {
   });
 
   it("removes collapsed disclosure content from the scroll layout", () => {
-    // Without !important since slice 9: the rule is stated again for the grids that would otherwise win.
     expect(processingCss).toMatch(/\.processing-submission:not\(\[open\]\)\s*>\s*:not\(summary\),[^{]*\{\s*display:\s*none;/);
-    expect(processingCss).toMatch(/\.processing-live--composed \.processing-command-deck dl:is\(\.processing-submission:not\(\[open\]\) > :not\(summary\)\)/);
   });
 
   it("stacks mobile quality evidence below the filename instead of clipping it", () => {
     // Regiekamer slice 5: the file rows are DataRows cells; on a phone every cell after the first drops below it, and text and labels wrap.
     const qualityCss = readFileSync(resolve(process.cwd(), "src/components/QualityWorkspaceRegie.css"), "utf8");
-    const rowsCss = readFileSync(resolve(process.cwd(), "src/components/ui/regiekamer.css"), "utf8");
+    const rowsCss = readFileSync(resolve(process.cwd(), "src/components/ui/ui.css"), "utf8");
     expect(rowsCss).toMatch(/@media \(max-width: 780px\)\s*\{[\s\S]*?\.ds-rows__cell:first-child\s*\{\s*flex:\s*1 0 100%;/);
     expect(qualityCss).toMatch(/\.kw-cell\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/);
     expect(qualityCss).toMatch(/\.kw \.ds-rows \.ds-tag\s*\{[^}]*white-space:\s*normal;/);
@@ -215,7 +238,6 @@ describe("desktop scroll contract", () => {
 
 describe("drawer and phone detail contract (slice 9 review)", () => {
   const tokensCss = readFileSync(resolve(process.cwd(), "src/design/tokens.css"), "utf8");
-  const detailCss = part("MediaDetailRegie");
 
   it("dims the page behind a drawer with a translucent scrim, not an opaque surface", () => {
     const scrim = /--ds-scrim:\s*rgba\(\s*\d+,\s*\d+,\s*\d+,\s*(0?\.\d+)\s*\)/.exec(tokensCss);
@@ -224,9 +246,7 @@ describe("drawer and phone detail contract (slice 9 review)", () => {
     expect(sharedCss).toMatch(/\.dialog-drawer-backdrop\s*\{[^}]*background:\s*var\(--ds-scrim\)/);
   });
 
-  it("lets an episode row of a series fill the width on a phone", () => {
-    expect(detailCss).toMatch(/@media\s*\(max-width:\s*780px\)[\s\S]*?\.detail-panel--series \.episode-list__row\s*\{[^}]*align-items:\s*stretch/);
-  });
+  // The episode rows of a series are a shelf per season since De plank (task 6); their phone rule went in task 11.
 });
 
 describe("review contract of the resolved layers (slice 9)", () => {

@@ -1,3 +1,5 @@
+import { createQualityDelivery } from "./qualityDelivery";
+import { corpusAnalysisSchema, itemAnalysisSchema } from "../integrations/ollamaClient";
 import { createHash } from "node:crypto";
 
 import type { OllamaClient, OllamaItemAnalysis } from "../integrations/ollamaClient";
@@ -181,7 +183,32 @@ export function createQualityIntelligenceService(options: {
     return { corpus, cohorts, fingerprint, analysis };
   }
 
+  const transport = options.ollama?.delivery;
+  const delivery = transport && createQualityDelivery(options.repository.deliveryDatabase, transport, (row, content) => {
+    if (row.target === "corpus") {
+      const current = corpusSnapshot();
+      if (current.fingerprint !== row.fingerprint) return false;
+      options.repository.saveCorpusAnalysis({
+        fingerprint: row.fingerprint, model: row.model, sampleCount: current.corpus.outcomes.length,
+        analysis: corpusAnalysisSchema.parse(JSON.parse(content)),
+      });
+    } else {
+      const itemKey = row.target.slice(5);
+      const item = options.reportStore.findById(itemKey);
+      if (!item) throw new Error("Quality report not loaded");
+      if (itemFingerprint(item) !== row.fingerprint) return false;
+      const baseline = deterministicAnalysis(item);
+      const analysis = itemAnalysisSchema.parse(JSON.parse(content));
+      options.repository.saveReport({
+        itemKey, path: item.path, inputHash: row.fingerprint, model: row.model, schemaVersion: SCHEMA_VERSION,
+        analysis: !baseline.worthTranscoding && analysis.worthTranscoding ? baseline : analysis,
+      });
+    }
+    return true;
+  });
+
   return {
+    recover: () => delivery?.recover() ?? Promise.resolve(),
     async getItemReport(itemKey: string) {
       const item = resolveItem(itemKey);
       const inputHash = itemFingerprint(item);
@@ -201,7 +228,12 @@ export function createQualityIntelligenceService(options: {
       if (!status.reachable || !status.modelAvailable) throw new Error(status.error || `Ollama-model ${options.ollama.model} is niet beschikbaar`);
       const item = resolveItem(itemKey);
       const baseline = deterministicAnalysis(item);
-      const analysis = await options.ollama.analyzeItem(buildItemPrompt(item, baseline, options.repository.getCorpusData()));
+      const prompt = buildItemPrompt(item, baseline, options.repository.getCorpusData());
+      if (delivery && transport) {
+        await delivery.submit("item:" + itemKey, itemFingerprint(item), transport.item(prompt));
+        return this.getItemReport(itemKey);
+      }
+      const analysis = await options.ollama.analyzeItem(prompt);
       const safeAnalysis: OllamaItemAnalysis = !baseline.worthTranscoding && analysis.worthTranscoding
         ? baseline
         : analysis;
@@ -233,8 +265,12 @@ export function createQualityIntelligenceService(options: {
       const cohorts = groupOutcomes(corpus.outcomes);
       const fingerprint = createHash("sha256").update(JSON.stringify({ counts: corpus.counts, cohorts })).digest("hex");
       const prompt = `Analyseer deze geaggregeerde bibliotheekresultaten en stel maximaal zes veilige verbeteringen voor. Een voorstel moet duidelijk zeggen welk bewijs het gebruikt. Doe geen voorstel op basis van minder voorbeelden dan minimumSampleSize. Wijzig niets automatisch; elk voorstel vereist expliciete goedkeuring. VMAF/XPSNR en streamvalidatie blijven harde post-encode gates.\n\n${JSON.stringify({ counts: corpus.counts, cohorts }, null, 2)}`;
-      const analysis = await options.ollama.analyzeCorpus(prompt);
-      options.repository.saveCorpusAnalysis({ fingerprint, model: options.ollama.model, sampleCount: corpus.outcomes.length, analysis });
+      if (delivery && transport) {
+        await delivery.submit("corpus", fingerprint, transport.corpus(prompt, cohorts));
+        return this.getCorpusReport();
+      }
+      const analysis = await options.ollama.analyzeCorpus(prompt, cohorts);
+      options.repository.saveCorpusAnalysis({ fingerprint, model: options.ollama.corpusModel?.(cohorts) ?? options.ollama.model, sampleCount: corpus.outcomes.length, analysis });
       return this.getCorpusReport();
     },
     async getReportsModule() {

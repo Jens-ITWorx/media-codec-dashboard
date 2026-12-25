@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useEscapeClose } from "../hooks/useEscapeClose";
 import { workerPhase, workerTiming } from "../lib/workerPresentation";
 import { formatBytes, formatDateTime, formatCodec } from "../lib/formatters";
 import {
@@ -10,12 +11,14 @@ import {
   type ProcessingQueueRow,
 } from "../lib/processingProjection";
 import type { QualityControlWorkspace, TdarrWorkspace } from "../lib/types";
-import { DialogDrawer } from "./DialogDrawer";
 import { Artwork } from "./Artwork";
 import { toArtworkProxyUrl } from "../lib/artwork";
 import { LedgerEvidence } from "./LedgerEvidence";
 import { MediaEvidenceHeader } from "./MediaEvidenceHeader";
-import { DataRows, EmptyState, PosterThumb, Tag, type DataColumn, type TagTone } from "./ui";
+import { DataRows, EmptyState, PosterThumb, Tag, type DataColumn, type DataDetail, type TagTone } from "./ui";
+
+/** The details of the chosen task open in place, under its row (like Geschiedenis). */
+const DETAIL_ID = "processing-queue-detail";
 
 function mediaMetadata(row: ProcessingQueueRow): string[] {
   const metadata: string[] = [];
@@ -38,7 +41,8 @@ function progressDescription(worker: ProcessingActiveWorker): string {
     return `${worker.progress.toLocaleString("nl-BE", { maximumFractionDigits: 1 })}%${worker.fps != null && worker.fps > 0 ? ` · ${worker.fps} fps` : ""}`;
   }
   if (worker.fps != null && worker.fps > 0) return `Encode actief · ${worker.fps} fps`;
-  return `${workerPhase(worker)} · ${workerTiming(worker)}`;
+  // Tdarr's remaining time is not trustworthy (De plank): only the elapsed time.
+  return `${workerPhase(worker)} · ${workerTiming({ eta: null, startedAt: worker.startedAt })}`;
 }
 
 function formatDuration(seconds: number | null | undefined): string | null {
@@ -48,6 +52,10 @@ function formatDuration(seconds: number | null | undefined): string | null {
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   return minutes === 0 ? `${hours} u` : `${hours} u ${minutes} min`;
+}
+
+function waitingLabel(groups: ProcessingQueueGroups) {
+  return groups.unknown.length ? "—" : groups.waiting.length;
 }
 
 function QueueActivityRail({
@@ -60,7 +68,7 @@ function QueueActivityRail({
   workers: ProcessingActiveWorker[];
 }) {
   const handoff = groups.handoff.length;
-  const waiting = groups.waiting.length;
+  const waiting = waitingLabel(groups);
   const processing = groups.processing.length;
   const inFlight = [...groups.handoff, ...groups.waiting, ...groups.processing];
   const trackedPaths = new Set(inFlight.map((item) => normalizeOperationalPath(item.tdarrPath)).filter((path): path is string => path !== null));
@@ -70,7 +78,7 @@ function QueueActivityRail({
   }).length;
   const observedActive = inFlight.length + untrackedWorkers;
   const maxActive = tdarr?.automation?.maxActive ?? null;
-  const freeCapacity = maxActive == null ? null : Math.max(0, maxActive - observedActive);
+  const freeCapacity = maxActive == null || groups.unknown.length ? null : Math.max(0, maxActive - observedActive);
   const forecast = tdarr?.automation?.forecast ?? null;
   const drain = formatDuration(forecast?.estimatedDrainSeconds);
   const moving = observedActive > 0;
@@ -107,12 +115,14 @@ const STATUS_TONES: Record<ProcessingQueueRow["status"]["tone"], TagTone | undef
   active: "accent", attention: "warning", complete: "ok", handoff: undefined, queue: undefined, unknown: "unknown",
 };
 
-/** The media cell: one button that opens the task drawer, exactly as the former row did. */
+/** The media cell: one button that opens the task's details under its row, exactly as the former row did. */
 function QueueRowButton({
   onOpen,
+  open,
   row,
 }: {
   onOpen: (row: ProcessingQueueRow, trigger: HTMLButtonElement) => void;
+  open: boolean;
   row: ProcessingQueueRow;
 }) {
   const worker = row.worker;
@@ -122,7 +132,8 @@ function QueueRowButton({
 
   return (
     <button
-      aria-haspopup="dialog"
+      aria-controls={open ? DETAIL_ID : undefined}
+      aria-expanded={open}
       aria-label={`${row.status.label}: ${title}. Details openen`}
       className="pw-queue-row"
       onClick={(event) => activate(event.currentTarget)}
@@ -162,9 +173,9 @@ function QueueRowButton({
 }
 
 /** No position, "why now" or start column: the payload confirms none of them. */
-function queueColumns(onOpen: (row: ProcessingQueueRow, trigger: HTMLButtonElement) => void): DataColumn<ProcessingQueueRow>[] {
+function queueColumns(onOpen: (row: ProcessingQueueRow, trigger: HTMLButtonElement) => void, selectedId: number | null): DataColumn<ProcessingQueueRow>[] {
   return [
-    { header: "Titel", key: "title", render: (row) => <QueueRowButton onOpen={onOpen} row={row} /> },
+    { header: "Titel", key: "title", render: (row) => <QueueRowButton onOpen={onOpen} open={row.item.id === selectedId} row={row} /> },
     {
       header: "Bron",
       key: "source",
@@ -183,10 +194,13 @@ function queueColumns(onOpen: (row: ProcessingQueueRow, trigger: HTMLButtonEleme
   ];
 }
 
-function QueueTaskList({ groups, onOpen, qualityItems, workers }: {
+function QueueTaskList({ detail, groups, onOpen, qualityItems, selectedId, workers }: {
+  /** The details of the chosen task: in place, in a row of their own under the task. */
+  detail: DataDetail | null;
   groups: ProcessingQueueGroups;
   onOpen: (row: ProcessingQueueRow, trigger: HTMLButtonElement) => void;
   qualityItems: NonNullable<QualityControlWorkspace>["processing"];
+  selectedId: number | null;
   workers: ProcessingActiveWorker[];
 }) {
   const [search, setSearch] = useState("");
@@ -213,33 +227,28 @@ function QueueTaskList({ groups, onOpen, qualityItems, workers }: {
   return <section className="processing-task-list" aria-label="Platformtaken">
     <div className="processing-task-toolbar">
       <label><span>Zoek verwerkingstaak</span><input type="search" placeholder="Titel, bestand of bibliotheek…" value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} /></label>
-      <label><span>Taakstatus</span><select value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}><option value="all">Alle lopende taken</option><option value="processing">Bezig ({groups.processing.length})</option><option value="handoff">Overdracht ({groups.handoff.length})</option><option value="waiting">In wachtrij ({groups.waiting.length})</option></select></label>
+      <label><span>Taakstatus</span><select value={status} onChange={(event) => { setStatus(event.target.value); setPage(0); }}><option value="all">Alle lopende taken</option><option value="processing">Bezig ({groups.processing.length})</option><option value="handoff">Overdracht ({groups.handoff.length})</option><option value="waiting">In wachtrij ({waitingLabel(groups)})</option></select></label>
       <label><span>Volgorde</span><select value={sort} onChange={(event) => { setSort(event.target.value); setPage(0); }}><option value="activity">Bezig eerst</option><option value="oldest">Langst wachtend eerst</option><option value="title">Titel A–Z</option></select></label>
       {search || status !== "all" ? <button onClick={() => { setSearch(""); setStatus("all"); setPage(0); }} type="button">Filters wissen</button> : null}
     </div>
     <div className="processing-task-caption"><span role="status">{filtered.length ? currentPage * 20 + 1 : 0}–{Math.min((currentPage + 1) * 20, filtered.length)} van {filtered.length} taken</span><small>Weergavevolgorde · Tdarr bepaalt de uitvoering</small></div>
-    {rows.length ? <DataRows caption="Platformtaken" columns={queueColumns(onOpen)} groups={[{ key: "tasks", rows }]} rowKey={(row) => String(row.item.id)} />
+    {rows.length ? <DataRows caption="Platformtaken" columns={queueColumns(onOpen, selectedId)} detail={detail} groups={[{ key: "tasks", rows }]} rowKey={(row) => String(row.item.id)} rowOpens selectedKey={selectedId === null ? null : String(selectedId)} />
       : <EmptyState title="Geen taken voor deze filters">Wis de filters om alle lopende platformtaken te zien.</EmptyState>}
     {filtered.length > 20 ? <footer className="processing-task-pager"><button aria-label="Vorige taken" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} type="button">← Vorige</button><span>Pagina {currentPage + 1} van {Math.ceil(filtered.length / 20)}</span><button aria-label="Volgende taken" disabled={(currentPage + 1) * 20 >= filtered.length} onClick={() => setPage(currentPage + 1)} type="button">Volgende →</button></footer> : null}
   </section>;
 }
 
-function QueueDetail({ onClose, row }: { onClose: () => void; row: ProcessingQueueRow }) {
+function QueueDetail({ row }: { row: ProcessingQueueRow }) {
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const worker = row.worker;
   const metadata = mediaMetadata(row);
   const title = row.qualityItem?.title ?? row.item.title;
   return (
     <>
-      <header>
+      <div className="processing-queue-detail__head">
         <span aria-hidden="true" className="processing-queue-detail__artwork"><Artwork src={toArtworkProxyUrl(row.posterUrl, "detail")} fallback="▣" /></span>
-        <div>
-          <p className="panel__meta">Taakdetails</p>
-          <h3 id="processing-queue-detail-title">{title}</h3>
-          <p>{row.status.detail}</p>
-        </div>
-        <button data-dialog-initial-focus onClick={onClose} type="button">Sluiten</button>
-      </header>
+        <p>{row.status.detail}</p>
+      </div>
       <section className="processing-queue-detail" aria-label="Details van verwerkingstaak">
         <MediaEvidenceHeader identity={{ mediaId: row.qualityItem ? row.item.mediaId : null, reportItemId: row.qualityItem?.reportItemId ?? null, title, path: row.item.sourcePath }} source={{ codec: row.qualityItem?.codec ?? row.item.sourceCodec ?? null, hdr: row.qualityItem?.hdrType ?? null, resolution: row.qualityItem?.resolution ?? null, tier: row.qualityItem?.sourceTier ?? null, confidence: row.qualityItem?.sourceConfidence ?? null, sizeBytes: row.item.sourceSizeBytes ?? row.qualityItem?.latestRun?.sourceSizeBytes ?? null }} />
         <dl>
@@ -281,35 +290,61 @@ export function ProcessingQueuePanel({
   groups,
   statusUnknown,
   tdarr,
+  visible = true,
   workers,
 }: {
   data: QualityControlWorkspace | null;
   groups: ProcessingQueueGroups;
   statusUnknown: boolean;
   tdarr: TdarrWorkspace | null | undefined;
+  /** False while the tab that holds the panel is not shown: the task's details belong to that tab and close. */
+  visible?: boolean;
   workers: ProcessingActiveWorker[];
 }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const close = useCallback(() => setSelectedId(null), []);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  /** Focus goes back to the row that opened the details; when that row is gone, to the list, never to the body. */
+  const returnFocus = useCallback(() => {
+    const back = triggerRef.current;
+    if (back?.isConnected) back.focus();
+    if (back?.isConnected && document.activeElement === back) return;
+    (panelRef.current?.querySelector<HTMLElement>(".processing-task-toolbar input") ?? panelRef.current?.querySelector<HTMLElement>("header h3"))?.focus();
+  }, []);
+  const close = useCallback(() => {
+    setSelectedId(null);
+    returnFocus();
+  }, [returnFocus]);
+  useEffect(() => {
+    if (!visible) setSelectedId(null);
+  }, [visible]);
   const selectedItem = [...groups.handoff, ...groups.waiting, ...groups.processing].find(item => item.id === selectedId);
   const selectedRow = !statusUnknown && selectedItem
     ? getProcessingQueueRows([selectedItem], data?.processing ?? [], workers)[0] ?? null : null;
   useEffect(() => {
-    if (selectedId !== null && (statusUnknown || !selectedItem)) setSelectedId(null);
-  }, [selectedId, selectedItem, statusUnknown]);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
+    if (selectedId === null || (!statusUnknown && selectedItem)) return;
+    // The task left the list (or its status became unknown): the details went with it, and focus that was in them
+    // went to the body. It goes back to the list instead.
+    setSelectedId(null);
+    if (document.activeElement === null || document.activeElement === document.body) returnFocus();
+  }, [returnFocus, selectedId, selectedItem, statusUnknown]);
+  useEscapeClose(selectedRow !== null, close, detailRef);
+  // A second choice of the open task closes it again.
   const open = (row: ProcessingQueueRow, trigger: HTMLButtonElement) => {
     triggerRef.current = trigger;
-    setSelectedId(row.item.id);
+    if (row.item.id === selectedId) close();
+    else setSelectedId(row.item.id);
   };
-  const waitingCount = groups.waiting.length;
+  const selectedTitle = selectedRow ? selectedRow.qualityItem?.title ?? selectedRow.item.title : "";
+  const waitingCount = waitingLabel(groups);
   return (
     <>
-      <section className="processing-queue processing-queue--workspace processing-queue--refined">
+      <section className="processing-queue processing-queue--workspace processing-queue--refined" ref={panelRef}>
         <header>
           <div>
             <p className="panel__meta">Lopende platformtaken</p>
-            <h3>Overdracht, wachtrij en verwerking</h3>
+            <h3 tabIndex={-1}>Overdracht, wachtrij en verwerking</h3>
           </div>
           <span className="processing-queue__freshness">
             {statusUnknown
@@ -320,27 +355,30 @@ export function ProcessingQueuePanel({
         {statusUnknown ? (
           <EmptyState title="Platformtaken onbekend">Tdarr is niet bereikbaar; de wachtrij wordt bewust niet als leeg gepresenteerd.</EmptyState>
         ) : <>
+          {groups.unknown.length > 0 ? <p role="status"><strong>Wachtrij niet volledig bevestigd</strong> · Tdarr meldt {groups.unknown.length === 1 ? "1 taak" : `${groups.unknown.length} taken`} met een onbekende status. Het aantal wachtende taken en de vrije capaciteit zijn onbekend.</p> : null}
           <QueueActivityRail groups={groups} tdarr={tdarr} workers={workers} />
           {groups.waiting.length || groups.handoff.length || groups.processing.length ? (
-            <QueueTaskList groups={groups} onOpen={open} qualityItems={data?.processing ?? []} workers={workers} />
-          ) : groups.unknown.length > 0 ? (
-            <EmptyState title="Wachtrij niet volledig bevestigd">Tdarr meldt {groups.unknown.length === 1 ? "1 taak" : `${groups.unknown.length} taken`} met een onbekende status; een lege wachtrij kan daarom niet worden aangenomen.</EmptyState>
-          ) : tdarr?.automation?.enabled === false ? (
+            <QueueTaskList
+              detail={selectedRow ? { rowKey: String(selectedRow.item.id), content: (
+                <section aria-labelledby={`${DETAIL_ID}-title`} className="pw-task-detail" id={DETAIL_ID} ref={detailRef}>
+                  <div className="pw-task-detail__top">
+                    <div>
+                      <p className="pw-task-detail__eyebrow">Taakdetails</p>
+                      <h3 id={`${DETAIL_ID}-title`}>{selectedTitle}</h3>
+                    </div>
+                    <button aria-keyshortcuts="Escape" className="ds-button" onClick={close} title="Sluiten (Esc)" type="button">Sluiten</button>
+                  </div>
+                  <QueueDetail row={selectedRow} />
+                </section>
+              ) } : null}
+              groups={groups} onOpen={open} qualityItems={data?.processing ?? []} selectedId={selectedRow ? selectedRow.item.id : null} workers={workers} />
+          ) : groups.unknown.length > 0 ? null : tdarr?.automation?.enabled === false ? (
             <EmptyState title="Geen platformtaken · automatische verwerking staat uit">Nieuwe taken worden niet automatisch gestart. Start omzettingen onder de lijst of schakel de automatisering in bij Instellingen.</EmptyState>
           ) : (
             <EmptyState title="Geen platformtaken actief">Er zijn nu geen bevestigde platformtaken. Controleer de voorwaarden hierboven als er wel kandidaten klaarstaan.</EmptyState>
           )}
         </>}
       </section>
-      <DialogDrawer
-        id="processing-queue-detail"
-        labelledBy="processing-queue-detail-title"
-        onClose={close}
-        open={selectedRow !== null}
-        returnFocusRef={triggerRef}
-      >
-        {selectedRow ? <QueueDetail onClose={close} row={selectedRow} /> : null}
-      </DialogDrawer>
     </>
   );
 }

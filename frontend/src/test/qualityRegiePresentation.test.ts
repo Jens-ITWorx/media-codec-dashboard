@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { collectionReason, deepMeasuredSummary, dossierSource, dossierVerdict, getCollectionGroups, qualityPathSteps, verdictTone } from "../lib/qualityRegiePresentation";
-import type { QualityAuditItem, QualityCollection } from "../lib/types";
+import { collectionDecisionTags, decisionFilter, decisionSplit, deepMeasuredSummary, groupDecisionTags, dossierSource, dossierVerdict, getCollectionGroups, qualityPathSteps, verdictTone } from "../lib/qualityRegiePresentation";
+import type { QualityAuditItem, QualityCollection, QualityReportFilters } from "../lib/types";
 
 type PathInput = Parameters<typeof qualityPathSteps>[0];
 
@@ -95,15 +95,69 @@ describe("dossier and list presentation", () => {
     expect(dossierSource({ collectionKind: "movie", library: undefined })).toBeNull();
   });
 
-  it("gives the main decisions of a title as words with their counts", () => {
+  it("gives the main decisions of a title as tags that know what they filter on", () => {
     const decisions: QualityCollection["decisions"] = [
-      { code: "replace-source", label: "Bron vervangen", tone: "danger", count: 3 },
       { code: "source-upgrade-optional", label: "Bronupgrade aanbevolen", tone: "warning", count: 2 },
+      { code: "replace-source", label: "Bron vervangen", tone: "danger", count: 3 },
       { code: "retained", label: "Optimaal behouden", tone: "calm", count: 1 },
     ];
-    expect(collectionReason({ decisions, total: 6 })).toBe("Bron vervangen (3) · Bronupgrade aanbevolen (2)");
-    expect(collectionReason({ decisions: decisions.slice(0, 1), total: 1 })).toBe("Bron vervangen");
-    expect(collectionReason({ decisions: [], total: 1 })).toBeNull();
+    expect(collectionDecisionTags({ decisions })).toEqual([
+      { code: "replace-source", key: "replace-source|Bron vervangen", label: "Bron vervangen", text: "Bron vervangen · 3", tone: "danger" },
+      { code: "source-upgrade-optional", key: "source-upgrade-optional|Bronupgrade aanbevolen", label: "Bronupgrade aanbevolen", text: "Bronupgrade aanbevolen · 2", tone: "warning" },
+    ]);
+    expect(collectionDecisionTags({ decisions: decisions.slice(1, 2) })).toEqual([
+      { code: "replace-source", key: "replace-source|Bron vervangen", label: "Bron vervangen", text: "Bron vervangen", tone: "danger" },
+    ]);
+    expect(collectionDecisionTags({ decisions: [] })).toEqual([]);
+  });
+
+  it("adds up the decisions of a shelf's titles per label, so a Dolby Vision reason stays its own tag", () => {
+    const title = (decisions: QualityCollection["decisions"]) => ({ decisions }) as QualityCollection;
+    const tags = groupDecisionTags([
+      title([{ code: "replace-source", label: "Bron vervangen verplicht", tone: "danger", count: 4 }]),
+      title([{ code: "replace-source", label: "Vervangen: Dolby Vision zonder HDR10", tone: "danger", count: 1 }, { code: "source-upgrade-optional", label: "Bronupgrade aanbevolen", tone: "warning", count: 2 }]),
+      title([{ code: "replace-source", label: "Bron vervangen verplicht", tone: "danger", count: 3 }]),
+    ]);
+    expect(tags.map((tag) => tag.text)).toEqual(["Bron vervangen verplicht · 7", "Bronupgrade aanbevolen · 2", "Vervangen: Dolby Vision zonder HDR10 · 1"]);
+    expect(new Set(tags.map((tag) => tag.key)).size).toBe(3);
+  });
+
+  it("splits the open decisions into what the operator decides, only when the parts add up to the count", () => {
+    const decisions = { "replace-source": 4665, "source-upgrade-optional": 1909, "manual-review": 364, "av1-present": 22491, "ready-for-av1": 3 };
+    expect(decisionSplit(decisions, 6938)).toEqual([
+      { code: "replace-source", count: 4665, text: "bron vervangen" },
+      { code: "source-upgrade-optional", count: 1909, text: "upgrade aanbevolen" },
+      { code: "manual-review", count: 364, text: "handmatig controleren" },
+    ]);
+    // A part that is zero is left out; a split that does not add up (counts from different moments) is not shown.
+    expect(decisionSplit({ ...decisions, "manual-review": 0 }, 6574).map((part) => part.code)).toEqual(["replace-source", "source-upgrade-optional"]);
+    expect(decisionSplit(decisions, 8437)).toEqual([]);
+    expect(decisionSplit(undefined, 6938)).toEqual([]);
+    expect(decisionSplit(decisions, null)).toEqual([]);
+  });
+
+  it("filters on a tag: a Dolby Vision reason on its proven reason over all files, any other on its decision", () => {
+    const filters = { workflow: "all", decision: "all", sourceReason: "all", collection: "abc", codec: "hevc" } as unknown as QualityReportFilters;
+    expect(decisionFilter(filters, { code: "replace-source", label: "Vervangen: Dolby Vision zonder HDR10" })).toEqual({
+      filters: { ...filters, workflow: "all", decision: "all", sourceReason: "playback-dolby-vision-only", collection: null }, mode: "all",
+    });
+    expect(decisionFilter(filters, { code: "source-upgrade-optional", label: "Bronupgrade aanbevolen" })).toEqual({
+      filters: { ...filters, workflow: "replace", decision: "source-upgrade-optional", sourceReason: "all", collection: null, codec: "all" }, mode: "collections",
+    });
+    // A weak AV1 file is a replacement of an AV1 file: the filter adds the codec, so it shows what the tag says.
+    expect(decisionFilter({ ...filters, codec: "all" }, { code: "replace-source", label: "Betere AV1-versie zoeken" })).toEqual({
+      filters: { ...filters, workflow: "replace", decision: "replace-source", sourceReason: "all", collection: null, codec: "av1" }, mode: "collections",
+    });
+  });
+
+  it("takes each group's titles and files from the server's totals, so a heading never counts only one page", () => {
+    const title = (id: string, total: number) => ({ id, total, decisions: [{ code: "replace-source", label: "x", tone: "danger", count: total }] }) as unknown as QualityCollection;
+    const [group] = getCollectionGroups([title("a", 2), title("b", 3)], "all", { "source-required": { titles: 180, files: 1540 } });
+    expect(group).toMatchObject({ titles: 180, files: 1540 });
+    expect(group!.collections).toHaveLength(2);
+    // Without totals, or with totals that are behind the loaded titles, the loaded titles count.
+    expect(getCollectionGroups([title("a", 2), title("b", 3)], "all")[0]).toMatchObject({ titles: 2, files: 5 });
+    expect(getCollectionGroups([title("a", 2), title("b", 3)], "all", { "source-required": { titles: 1, files: 2 } })[0]).toMatchObject({ titles: 2, files: 5 });
   });
 
   it("groups titles by the existing urgency order and keeps the blocking sentence", () => {

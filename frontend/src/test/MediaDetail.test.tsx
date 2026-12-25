@@ -171,3 +171,30 @@ describe("MediaDetail without repeated facts (Afwerking slice 2)", () => {
     expect(besluit).not.toHaveTextContent("/media/movies/arrival.mkv");
   });
 });
+
+describe("MediaDetail poster (audit of De plank)", () => {
+  const item = {
+    codecNormalized: "h265", id: 7, mediaType: "movie", path: "/movies/django.mkv", posterUrl: "https://image.tmdb.org/t/p/original/django.jpg",
+    resolution: "2160p", sizeBytes: 60e9, source: "radarr", status: "non-av1", title: "Django Unchained",
+  } as DashboardItem;
+
+  it("loads the poster in the small card size, never the 780 px detail size, for a 116 px box", () => {
+    const { container } = render(<MediaDetail item={item} />);
+    const img = container.querySelector<HTMLImageElement>(".detail-poster img")!;
+    expect(img.getAttribute("src")).toContain("variant=card");
+    expect(img.getAttribute("src")).not.toContain("variant=detail");
+  });
+
+  it("shows the title on a neutral placeholder while the poster loads and after it fails, never an empty box", () => {
+    const { container } = render(<MediaDetail item={item} />);
+    const poster = container.querySelector<HTMLElement>(".detail-poster")!;
+    expect(poster.querySelector(".detail-poster__title")).toHaveTextContent("Django Unchained");
+    fireEvent.error(poster.querySelector("img")!);
+    expect(poster.querySelector("img")).toBeNull();
+    expect(poster.querySelector(".detail-poster__title")).toHaveTextContent("Django Unchained");
+    // Without a poster at all the same placeholder stands there.
+    cleanup();
+    const bare = render(<MediaDetail item={{ ...item, posterUrl: null } as DashboardItem} />).container.querySelector(".detail-poster")!;
+    expect(bare.querySelector(".detail-poster__title")).toHaveTextContent("Django Unchained");
+  });
+});

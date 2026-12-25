@@ -26,15 +26,18 @@ export function useSourceProblems(enabled: boolean): SourceProblemsState {
   const [items, setItems] = useState<SourceProblem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const mounted = useRef(true);
+  const latest = useRef(0);
   const reload = useCallback(async (): Promise<boolean> => {
+    // A poll and a reload after an action can overlap: only the newest request may set the list.
+    const request = ++latest.current;
     try {
       const response = await apiFetch("/api/operations/tdarr/source-problems");
       if (!response.ok) throw new Error("Bronproblemen onbekend");
       const next = await readApiJson<{ items: SourceProblem[] }>(response, "Bronproblemen onbekend");
-      if (mounted.current) { setItems(Array.isArray(next.items) ? next.items : []); setFailed(false); }
+      if (mounted.current && request === latest.current) { setItems(Array.isArray(next.items) ? next.items : []); setFailed(false); }
       return true;
     } catch {
-      if (mounted.current) setFailed(true);
+      if (mounted.current && request === latest.current) setFailed(true);
       return false;
     }
   }, []);
@@ -50,9 +53,15 @@ export function useSourceProblems(enabled: boolean): SourceProblemsState {
   return { failed, items: enabled ? items : null, reload };
 }
 
-/** The number of those files: undefined while loading (or off), null when it could not be read, never 0 for unknown. */
+/**
+ * The number of those files: undefined while loading (or off), null when the last read failed, never 0 for unknown.
+ * A list kept from an earlier read may stay on screen, but after a failed read its number is not confirmed any more.
+ */
+export function sourceProblemCount({ failed, items }: Pick<SourceProblemsState, "failed" | "items">): number | null | undefined {
+  return failed ? null : items ? items.length : undefined;
+}
+
 export function useSourceProblemCount(enabled: boolean): number | null | undefined {
-  const { failed, items } = useSourceProblems(enabled);
-  if (!enabled) return undefined;
-  return items ? items.length : failed ? null : undefined;
+  const state = useSourceProblems(enabled);
+  return enabled ? sourceProblemCount(state) : undefined;
 }

@@ -30,5 +30,7 @@ __pycache__/
 AGENTS.md
 CLAUDE.md
 .secrets/
+# Private names the public export must not contain (tools/export-public-source.sh).
+.private-markers
 secrets/*
 !secrets/.gitkeep

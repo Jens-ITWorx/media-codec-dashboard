@@ -3,7 +3,7 @@ const test = require("node:test");
 
 const { disableCpuEncodeFallback, hasNoCpuEncodeFallback } = require("./cpu-fallback");
 
-// The fallback nodes as installed on Tower before 2026.38 (same ids, names and values).
+// The fallback nodes as installed on the server before 2026.38 (same ids, names and values).
 function fixture() {
   const setter = (id, name, value) => ({ id, name, pluginName: "setFlowVariable", inputsDB: { variable: "fallbackToCPUEncoding", value } });
   return {

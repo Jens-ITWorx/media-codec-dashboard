@@ -78,6 +78,7 @@ export function createMediaTimelineReader(database: DatabaseConnection) {
         events.push({ at: row.requestedAt, stage: "decision", title: "Betere bron gezocht in Sonarr/Radarr", detail: null, tone: "neutral" });
         if (row.detectedAt) events.push({ at: row.detectedAt, stage: "import", title: "Nieuwe bronversie gevonden", detail: row.detail, tone: "good" });
         else if (row.status === "failed") events.push({ at: row.updatedAt, stage: "decision", title: "Bronzoekopdracht mislukt", detail: row.detail, tone: "attention" });
+        else if (row.status === "cancelled") events.push({ at: row.updatedAt, stage: "decision", title: "Geen nieuwe bron gevonden", detail: row.detail, tone: "neutral" });
       }
 
       const handoffRows = handoffs.all(mediaId) as Array<{ id: number; externalRunId: string; submittedAt: string; checkedAt: string | null; status: string; terminalOutcome: string | null; tdarrStatus: string | null; failureSummary: string | null }>;

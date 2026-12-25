@@ -8,6 +8,11 @@ import type { TdarrRecoveryFile } from "../integrations/tdarrClient";
 import type { EncoderPassService } from "./encoderPassService";
 
 const ABANDONED_RUN_MS = 24 * 60 * 60 * 1000;
+/** An approved conversion costs hours of GPU time; when the replacement keeps failing, someone has to look. */
+const MAX_AUTOMATIC_REPLACEMENTS = 2;
+/** A full graphics card ends a job within seconds, so more attempts cost nothing; the wait gives the other program time to finish. */
+const MAX_AUTOMATIC_GPU_ATTEMPTS = 6;
+const GPU_MEMORY_WAIT_MS = 15 * 60_000;
 
 export type RecoveryReviewItem = TdarrRecoveryFile & {
   mediaId: number | null; failedRunId: string | null; title: string;
@@ -151,6 +156,44 @@ export function createQualityRetryService(db: DatabaseConnection, quality: Quali
       VALUES (?,?,?,?,?,?,?,?,'pending',?)`).run(id, failedRunId, source.path, mediaId, media.size_bytes, media.last_imported_at, parent?.external_run_id ?? null, attempt, new Date().toISOString());
     return db.prepare("SELECT * FROM quality_recovery_requests WHERE external_run_id=?").get(id) as RecoveryRequest;
   }));
+  // Nothing is wrong with these files: the output was approved but could not take the original's place, or a full disk
+  // or a full graphics card ended the job. Only a file's last handoff counts, and only while the library still holds the same original.
+  // The CROSS JOINs keep those few runs as the outer loop; the planner would walk every failed run (200 ms per tick).
+  const failedReplacements = db.prepare(`
+    WITH failed AS MATERIALIZED (
+      SELECT external_run_id, ${MAX_AUTOMATIC_REPLACEMENTS} AS max_attempts FROM transcode_runs
+      WHERE state = 'failed' AND failure_code = 'replacement-failed' AND failure_retryable = 1
+      UNION
+      SELECT (SELECT latest.external_run_id FROM transcode_runs latest WHERE latest.source_path = q.source_path COLLATE NOCASE
+        ORDER BY latest.created_at DESC, latest.updated_at DESC, latest.external_run_id DESC LIMIT 1),
+        CASE q.failure_reason_code WHEN 'gpu-memory' THEN ${MAX_AUTOMATIC_GPU_ATTEMPTS} ELSE ${MAX_AUTOMATIC_REPLACEMENTS} END
+      FROM tdarr_queue_items q
+      WHERE q.status = 'failed' AND (q.failure_reason_code = 'storage-full' OR (q.failure_reason_code = 'gpu-memory' AND q.last_checked_at <= ?))
+        AND NOT EXISTS (SELECT 1 FROM tdarr_queue_items later WHERE later.source_path = q.source_path COLLATE NOCASE
+          AND (later.submitted_at > q.submitted_at OR (later.submitted_at = q.submitted_at AND later.id > q.id)))
+    )
+    SELECT m.id AS mediaId, m.path, tr.external_run_id AS failedRunId
+    FROM failed CROSS JOIN transcode_runs tr ON tr.external_run_id = failed.external_run_id
+    CROSS JOIN media_items m ON m.path = tr.source_path COLLATE NOCASE
+    WHERE tr.state = 'failed' AND m.status = 'non-av1' AND m.size_bytes = tr.source_size_bytes
+      AND (tr.source_imported_at IS NULL OR tr.source_imported_at = m.last_imported_at)
+      AND NOT EXISTS (SELECT 1 FROM quality_recovery_requests r WHERE r.failed_run_id = tr.external_run_id)
+      AND (SELECT COUNT(*) FROM quality_recovery_requests r WHERE r.source_path = m.path COLLATE NOCASE
+        AND r.source_size_bytes = m.size_bytes AND r.source_imported_at IS m.last_imported_at) < failed.max_attempts
+    ORDER BY tr.updated_at, m.id DESC`);
+  /** Puts them back in the ordinary recovery queue, where every admission gate still applies. Returns how many. */
+  const offerFailedReplacements = (): number => {
+    if (!settings().enabled) return 0;
+    let offered = 0;
+    for (const { mediaId, path, failedRunId } of failedReplacements.all(new Date(Date.now() - GPU_MEMORY_WAIT_MS).toISOString()) as { mediaId: number; path: string; failedRunId: string }[]) {
+      const media = current(path);
+      if (!media || media.id !== mediaId || activeRecovery(path) || !recoveryBudget(path, media).allowed
+        || !quality.getOperatorRecoveryEligibility(mediaId, failedRunId)) continue;
+      requestRecovery([{ mediaId, failedRunId }]);
+      offered += 1;
+    }
+    return offered;
+  };
   const canReassessHdr = (row: QualityRetryAttempt) => row.status === "retained" && row.attempt === 1
     && Boolean(db.prepare("SELECT 1 FROM transcode_runs WHERE external_run_id=? AND preservation_reason='dynamic-hdr-protected'").get(row.external_run_id));
   const canReassessSearch = (row: QualityRetryAttempt) => {
@@ -254,6 +297,7 @@ export function createQualityRetryService(db: DatabaseConnection, quality: Quali
     },
     list: () => db.prepare("SELECT * FROM quality_retry_attempts ORDER BY created_at DESC, attempt DESC LIMIT 100").all() as QualityRetryAttempt[],
     requestRecovery,
+    offerFailedReplacements,
     reviewRecovery,
     closeAbandonedRun,
     recoverySummary: () => Object.fromEntries((db.prepare("SELECT status,COUNT(*) AS count FROM quality_recovery_requests GROUP BY status").all() as { status: string; count: number }[]).map(row => [row.status, row.count])),
@@ -286,7 +330,7 @@ export function createQualityRetryService(db: DatabaseConnection, quality: Quali
         }
         return row.media_id !== null && row.attempt <= settings().maxAttempts && quality.getOperatorRecoveryEligibility(row.media_id, row.failed_run_id);
       }).map(row => ({ ...row, recovery: true, source_fingerprint: row.source_fingerprint ?? "", attempt: row.attempt - 1,
-        metric: null, cq: null, score: null, output_percent: null, next_cq: null, reason: "Expliciet opnieuw aangeboden met verse kwaliteitsanalyse" }));
+        metric: null, cq: null, score: null, output_percent: null, next_cq: null, reason: "Opnieuw aangeboden met verse kwaliteitsanalyse" }));
       const recoveryPaths = new Set((db.prepare("SELECT external_run_id,source_path FROM quality_recovery_requests WHERE status IN ('pending','dispatching','submitted','indeterminate')").all() as { external_run_id: string; source_path: string }[])
         .filter(row => !staleRecoveries.has(row.external_run_id)).map(row => row.source_path.toLowerCase()));
       const rows = db.prepare("SELECT * FROM quality_retry_attempts WHERE status='pending' ORDER BY created_at").all() as QualityRetryAttempt[];

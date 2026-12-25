@@ -28,7 +28,8 @@ describe("QueueDecisionControl", () => {
       } as Response)
       .mockResolvedValueOnce({ ok: true, json: async () => ({}) } as Response);
 
-    render(<QueueDecisionControl mediaId={42} />);
+    const onSaved = vi.fn();
+    render(<QueueDecisionControl mediaId={42} onSaved={onSaved} />);
 
     const planned = screen.getByRole("button", { name: "Inplannen" });
     await waitFor(() => expect(planned).toHaveAttribute("aria-pressed", "true"));
@@ -38,6 +39,8 @@ describe("QueueDecisionControl", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Uitstellen" })).toHaveAttribute("aria-pressed", "true"));
     expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/operations/decisions/42");
     expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: "PUT" });
+    // The library, the priorities and the signal read again after a saved decision.
+    expect(onSaved).toHaveBeenCalledOnce();
   });
 
   it("does not allow a write until the initial decision read has completed", async () => {

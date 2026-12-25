@@ -39,7 +39,7 @@ afterEach(cleanup);
 describe("tap targets on a phone", () => {
   it.each([
     ["src/components/StatisticsPartsRegie.css", ".stats-panel--quality-history > nav button"],
-    ["src/components/StatisticsPartsRegie.css", ".stats-quality-run-detail > header button"],
+    ["src/components/StatisticsPartsRegie.css", ".stats-quality-history__list > button"],
     ["src/components/QualityPartsRegie.css", ".quality-pagination button"],
     ["src/components/ProcessingActiveTasks.css", ".active-task-card__details summary"],
     ["src/components/ProcessingActiveTasks.css", ".processing-timing-details > summary"],
@@ -87,7 +87,7 @@ const payload = (overrides: Record<string, unknown> = {}) => ({
 describe("Inzichten", () => {
   it("names pass and deviation in words, not only in colour", () => {
     render(<StatisticsWorkspace data={payload({ recentQualityRuns: [run("a"), run("b", { passed: false })] })} error={null} live={null} loading={false} />);
-    expect(screen.getByRole("button", { name: /Film a/ })).toHaveTextContent("Geslaagd");
+    expect(screen.getByRole("button", { name: /Film a/ })).toHaveTextContent("Geverifieerd");
     expect(screen.getByRole("button", { name: /Film b/ })).toHaveTextContent("Afwijking");
   });
 
@@ -101,8 +101,11 @@ describe("Inzichten", () => {
   it("says when the list of recent results is cut off", () => {
     const runs = Array.from({ length: 23 }, (_, index) => run(String(index)));
     render(<StatisticsWorkspace data={payload({ recentQualityRuns: runs })} error={null} live={null} loading={false} />);
-    expect(screen.getByText("20 van 23 getoond")).toBeInTheDocument();
-    expect(within(document.querySelector(".stats-quality-history__list")!).getAllByRole("button")).toHaveLength(20);
+    expect(screen.getByText("5 van 23 getoond")).toBeInTheDocument();
+    expect(within(document.querySelector(".stats-quality-history__list")!).getAllByRole("button")).toHaveLength(5);
+    fireEvent.click(screen.getByRole("button", { name: "Alle metingen tonen" }));
+    expect(screen.getByText("23 zichtbaar")).toBeInTheDocument();
+    expect(within(document.querySelector(".stats-quality-history__list")!).getAllByRole("button")).toHaveLength(23);
   });
 
   it("writes every percentage without a space before the sign", () => {

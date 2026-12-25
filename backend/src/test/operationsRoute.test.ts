@@ -897,6 +897,17 @@ describe("operations routes", () => {
         client: { checkConnection: async () => ({ reachable: true, nodes: [] }), getRuntime: async () => ({ nodes: [] }) } as never,
         queueService: { list: () => [] } as never, automation: { getState: () => ({ enabled: true, lastError: reason, lastErrorCode: null }) } as never, arrayState: () => disk7Down } }));
       expect((await request(other).get("/api/operations/tdarr").expect(200)).body.alerts).toContainEqual(expect.objectContaining({ id: "automation" }));
+      // Waiting for the graphics card passes by itself: worth a line, never something to act on.
+      const waiting = createTestApp(createDeps({ tdarr: {
+        client: { checkConnection: async () => ({ reachable: true, nodes: [] }), getRuntime: async () => ({ nodes: [] }) } as never,
+        queueService: { list: () => [] } as never, automation: { getState: () => ({ enabled: true, lastError: "Nieuwe omzettingen wachten", lastErrorCode: "gpu" }) } as never } }));
+      expect((await request(waiting).get("/api/operations/tdarr").expect(200)).body.alerts.filter((alert: { id: string }) => alert.id === "automation"))
+        .toEqual([expect.objectContaining({ severity: "info", message: "Nieuwe omzettingen wachten" })]);
+      // The no-worker refusal while every node is paused is the pause itself: no second automation alert either.
+      const paused = createTestApp(createDeps({ tdarr: {
+        client: { checkConnection: async () => ({ reachable: true, nodes: [] }), getRuntime: async () => ({ nodes: [] }) } as never,
+        queueService: { list: () => [] } as never, automation: { getState: () => ({ enabled: true, lastError: "Tdarr heeft geen actieve verwerkingsworker", lastErrorCode: "paused" }) } as never } }));
+      expect((await request(paused).get("/api/operations/tdarr").expect(200)).body.alerts.map((alert: { id: string }) => alert.id)).not.toContain("automation");
     });
 
     it("rechecks the array right before claiming a handoff: a disk lost during preflight refuses without claim or queue", async () => {
@@ -938,6 +949,80 @@ describe("operations routes", () => {
         const preview = await request(app).post("/api/operations/conversion-preview").send({ mediaIds: [2] }).expect(200);
         await request(app).post("/api/operations/conversion-handoff").send({ batchId: preview.body.batchId, confirm: "SUBMIT" }).expect(202);
         expect(queue).toHaveBeenCalledOnce();
+      } finally { database.close(); }
+    });
+
+    it("refuses a manual handoff of a source whose earlier handoff is still uncertain, without claim or queue", async () => {
+      const { app, database, queue, repository } = handoffApp(() => ({ known: true, dataHealthy: true, problems: [] }));
+      try {
+        const preview = await request(app).post("/api/operations/conversion-preview").send({ mediaIds: [2] }).expect(200);
+        // The automation claimed the same file and is still waiting on Tdarr.
+        repository.getOrCreateConversionBatch({ batchId: "auto-1", selectionHash: "auto-hash", mediaIds: [2], status: "submitting",
+          createdAt: "2026-12-24T09:00:00.000Z", payloadJson: JSON.stringify({ items: [{ id: 2, path: "/Films/H265.mkv", tdarrPath: "/mnt/media/Films/H265.mkv" }] }) });
+        const refused = await request(app).post("/api/operations/conversion-handoff").send({ batchId: preview.body.batchId, confirm: "SUBMIT" });
+        expect(refused.status).toBe(409);
+        expect(refused.body.error).toMatch(/onzekere overdracht/);
+        expect(queue).not.toHaveBeenCalled();
+        expect(repository.findConversionBatch(preview.body.batchId)?.status).toBe("previewed");
+      } finally { database.close(); }
+    });
+
+    it("refuses a manual handoff with 409, not 500, while an uncertain handoff has no readable target record", async () => {
+      const { app, database, queue } = handoffApp(() => ({ known: true, dataHealthy: true, problems: [] }));
+      try {
+        const preview = await request(app).post("/api/operations/conversion-preview").send({ mediaIds: [2] }).expect(200);
+        database.prepare("INSERT INTO conversion_batches (batch_id,selection_hash,media_ids_json,status,created_at,updated_at,payload_json,idempotency_key) VALUES ('bad','bad-hash','[9]','indeterminate','2026-12-24T09:00:00Z','2026-12-24T09:00:00Z','not json','conversion-batch:bad')").run();
+        const refused = await request(app).post("/api/operations/conversion-handoff").send({ batchId: preview.body.batchId, confirm: "SUBMIT" });
+        expect(refused.status).toBe(409);
+        expect(refused.body.error).toMatch(/geen leesbaar doelbewijs/);
+        expect(queue).not.toHaveBeenCalled();
+      } finally { database.close(); }
+    });
+
+    it("refuses a manual handoff with the automation's own storage or pause reason, without claim or queue", async () => {
+      const database = createDatabaseConnection(":memory:");
+      runMigrations(database);
+      try {
+        const repository = createOperationsRepository(database);
+        const queue = vi.fn(async () => undefined);
+        let blocker: string | null = "Handmatige overdracht geweigerd: 20 GiB vrij, minimaal 36 GiB nodig inclusief reserve.";
+        const manualAdmissionBlocker = vi.fn(async () => blocker);
+        const app = createTestApp(createDeps({
+          repository,
+          tdarr: { client: { checkConnection: vi.fn(), getFileStatus: vi.fn(), preflight: vi.fn(async () => [target]), queue },
+            queueService: { list: vi.fn(() => []), refreshActive: vi.fn(), recordSubmission: vi.fn() },
+            automation: { getState: () => ({ enabled: true }), manualAdmissionBlocker } as never },
+          getMediaItems: () => [{ id: 2, title: "H265", path: "/Films/H265.mkv", source: "radarr", status: "non-av1", codecNormalized: "h265", sizeBytes: 2_000 }],
+        }));
+        const preview = await request(app).post("/api/operations/conversion-preview").send({ mediaIds: [2] }).expect(200);
+        const refused = await request(app).post("/api/operations/conversion-handoff").send({ batchId: preview.body.batchId, confirm: "SUBMIT" });
+        expect(refused.status).toBe(409);
+        expect(refused.body).toMatchObject({ error: blocker, status: "previewed" });
+        expect(manualAdmissionBlocker).toHaveBeenCalledWith([expect.objectContaining({ id: 2, sizeBytes: 2_000 })]);
+        expect(queue).not.toHaveBeenCalled();
+        blocker = null;
+        await request(app).post("/api/operations/conversion-handoff").send({ batchId: preview.body.batchId, confirm: "SUBMIT" }).expect(202);
+        expect(queue).toHaveBeenCalledOnce();
+      } finally { database.close(); }
+    });
+
+    it("ends a manual handoff uncertain, not submitting, when recording keeps failing after Tdarr accepted it", async () => {
+      const database = createDatabaseConnection(":memory:");
+      runMigrations(database);
+      try {
+        const repository = createOperationsRepository(database);
+        const recordSubmission = vi.fn(() => { throw new Error("SQLITE_BUSY: database is locked"); });
+        const app = createTestApp(createDeps({
+          repository,
+          tdarr: { client: { checkConnection: vi.fn(), getFileStatus: vi.fn(), preflight: vi.fn(async () => [target]), queue: vi.fn(async () => undefined) },
+            queueService: { list: vi.fn(() => []), refreshActive: vi.fn(), recordSubmission,
+              probeDelivery: vi.fn(async () => ({ confirmed: [target], unresolved: [], failedChecks: 0 })) } as never },
+          getMediaItems: () => [{ id: 2, title: "H265", path: "/Films/H265.mkv", source: "radarr", status: "non-av1", codecNormalized: "h265", sizeBytes: 2_000 }],
+        }));
+        const preview = await request(app).post("/api/operations/conversion-preview").send({ mediaIds: [2] }).expect(200);
+        const failed = await request(app).post("/api/operations/conversion-handoff").send({ batchId: preview.body.batchId, confirm: "SUBMIT" });
+        expect(failed.status).toBe(502);
+        expect(repository.findConversionBatch(preview.body.batchId)).toMatchObject({ status: "indeterminate", detail: expect.stringContaining("SQLITE_BUSY") });
       } finally { database.close(); }
     });
 
@@ -1345,6 +1430,28 @@ describe("operations routes", () => {
     expect(updateSourceUpgradeRequest).toHaveBeenCalledWith(7, "searching", "Arr-opdracht 88 gestart");
   });
 
+  it("ends searches that are past the cooldown before it calls a new one a duplicate", async () => {
+    const base = createDeps();
+    let status: "searching" | "cancelled" = "searching";
+    const earlier = () => ({ id: 6, mediaId: 42, source: "radarr" as const, instanceId: "default", externalMediaId: "42", title: "Better source", status, requestedAt: "2026-01-01T00:00:00.000Z", detectedAt: null, detail: null });
+    const searchSourceMedia = vi.fn(async () => ({ commandId: 89 }));
+    const response = await request(createTestApp(createDeps({
+      repository: {
+        ...base.repository,
+        createSourceUpgradeRequest: vi.fn((input) => ({ id: 7, mediaId: input.mediaId, source: input.source, instanceId: input.instanceId, externalMediaId: input.externalMediaId, title: input.title, status: "searching" as const, requestedAt: input.requestedAt, detectedAt: null, detail: null })),
+        updateSourceUpgradeRequest: vi.fn(),
+        listSourceUpgradeRequests: () => [earlier()],
+        reconcileSourceUpgradeRequests: () => { status = "cancelled"; return 0; },
+      },
+      getMediaItems: () => [{ id: 42, title: "Better source", path: "/Films/source.mkv", source: "radarr", status: "non-av1", codecNormalized: "h265", sizeBytes: 1000, instanceId: "default", externalMediaId: "42", lastImportedAt: "2026-08-25T00:00:00.000Z" }],
+      resolveQualityReportItem: () => ({ mediaId: 42, workflowState: "source-review", recommendation: "Zoek een remux" }),
+      searchSourceMedia,
+    }))).post("/api/operations/source-upgrades").send({ reportItemId: "abcdef0123456789abcd", confirm: "SEARCH" });
+
+    expect(response.status).toBe(202);
+    expect(searchSourceMedia).toHaveBeenCalledOnce();
+  });
+
   it("looks the linked source-upgrade media up by id instead of reading the whole library", async () => {
     const base = createDeps();
     const searchSourceMedia = vi.fn(async () => ({ commandId: 88 }));
@@ -1393,4 +1500,18 @@ it("lists integration cards and runs one throttled, read-only connection test", 
   await request(app).post("/api/operations/integrations/unknown/test").expect(404);
   await request(app).post("/api/operations/integrations/BAD%20ID/test").expect(400);
   expect(probe).toHaveBeenCalledTimes(1);
+});
+
+describe("processing window settings", () => {
+  it("refuses a window whose start equals its end, which would never open", async () => {
+    const updateSettings = vi.fn(async (value: unknown) => value);
+    const app = createTestApp(createDeps({ tdarr: { client: {} as never, queueService: {} as never,
+      automation: { getState: () => ({}), updateSettings } as never } }));
+    const body = { enabled: true, batchSize: 1, maxActive: 1, perCollectionLimit: 1, maintenanceStart: "01:00", maintenanceEnd: "01:00" };
+    const refused = await request(app).patch("/api/operations/tdarr/automation").send(body);
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body.issues)).toContain("mogen niet gelijk zijn");
+    expect(updateSettings).not.toHaveBeenCalled();
+    await request(app).patch("/api/operations/tdarr/automation").send({ ...body, maintenanceEnd: "07:00" }).expect(200);
+  });
 });

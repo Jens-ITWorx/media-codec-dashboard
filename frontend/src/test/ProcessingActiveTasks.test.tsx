@@ -34,6 +34,11 @@ describe("active processing tasks", () => {
     expect(details.open).toBe(true);
     expect(screen.getByText(file)).toBeVisible();
   });
+  it("never shows the ledger's codec group 'other' as a codec", () => {
+    show([worker], [{ ...queue, sourceCodec: "other" }]);
+    expect(screen.getByText("S02E03 · 4 GB")).toBeInTheDocument();
+    expect(screen.queryByText(/OTHER/i)).not.toBeInTheDocument();
+  });
   it("never associates a same-title file on a different path or ambiguous queue ownership", () => {
     const { container } = show([worker], [{ ...queue, tdarrPath: "/mnt/other/Example.mkv" }]);
     expect(screen.queryByRole("heading", { name: "Example" })).not.toBeInTheDocument();

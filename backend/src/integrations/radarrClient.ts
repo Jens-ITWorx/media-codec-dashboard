@@ -1,5 +1,6 @@
 import { normalizeCodec, toCodecStatus } from "../domain/media";
 import type { MediaRecordInput } from "../repositories/mediaRepository";
+import { explainRefusedRedirect } from "./redirectRefusal";
 
 type FetchResponse = {
   ok: boolean;
@@ -9,7 +10,7 @@ type FetchResponse = {
   text: () => Promise<string>;
 };
 
-type FetchLike = (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<FetchResponse>;
+type FetchLike = (input: string, init?: { method?: string; headers?: Record<string, string>; body?: string; redirect?: "error"; signal?: AbortSignal }) => Promise<FetchResponse>;
 
 type RadarrClientOptions = {
   baseUrl: string;
@@ -53,7 +54,7 @@ function defaultNow(): string {
   return new Date().toISOString();
 }
 
-function defaultFetch(input: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<FetchResponse> {
+function defaultFetch(input: string, init?: { method?: string; headers?: Record<string, string>; body?: string; redirect?: "error"; signal?: AbortSignal }): Promise<FetchResponse> {
   return fetch(input, init) as Promise<FetchResponse>;
 }
 
@@ -100,6 +101,7 @@ async function fetchJson(fetchImpl: FetchLike, url: string, apiKey: string, time
   try {
   const response = await fetchImpl(url, {
     signal: controller.signal,
+    redirect: "error",
     headers: {
       "X-Api-Key": apiKey,
       Accept: "application/json",
@@ -112,6 +114,8 @@ async function fetchJson(fetchImpl: FetchLike, url: string, apiKey: string, time
   }
 
   return await response.json();
+  } catch (error) {
+    throw explainRefusedRedirect(error, "Radarr");
   } finally { clearTimeout(timer); }
 }
 
@@ -121,10 +125,12 @@ async function searchMovie(fetchImpl: FetchLike, baseUrl: string, apiKey: string
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/api/v3/command`, { method: "POST", signal: controller.signal, headers: { "X-Api-Key": apiKey, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({ name: "MoviesSearch", movieIds: [movieId] }) });
+    const response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/api/v3/command`, { method: "POST", signal: controller.signal, redirect: "error", headers: { "X-Api-Key": apiKey, Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({ name: "MoviesSearch", movieIds: [movieId] }) });
     if (!response.ok) { await discardResponseBody(response); throw new Error(`Radarr zoekopdracht faalde met status ${response.status}`); }
     const payload = await response.json() as { id?: unknown };
     return { commandId: typeof payload?.id === "number" ? payload.id : null };
+  } catch (error) {
+    throw explainRefusedRedirect(error, "Radarr");
   } finally { clearTimeout(timer); }
 }
 

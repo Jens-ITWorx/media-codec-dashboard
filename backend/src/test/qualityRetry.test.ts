@@ -511,3 +511,99 @@ describe("versioned lower-CQ search reassessment", () => {
     expect(() => technical.service.plan(technical.input.sourcePath, "a".repeat(64), 100000, true, "quality-search-2026.22")).toThrow();
   });
 });
+
+describe("an approved conversion that could not replace its original", () => {
+  /** The run as the flow leaves it: approved output, replacement failed. */
+  function failedReplacement(change: Partial<TranscodeResultInput> = {}) {
+    const f = fixture();
+    vi.spyOn(f.quality, "getOperatorRecoveryEligibility").mockReturnValue(true);
+    f.quality.recordTranscodeResult({ ...f.input, qualityRetry: undefined, comparisons: undefined, validation: undefined,
+      failureCode: "replacement-failed", failureRetryable: true, ...change });
+    return f;
+  }
+  const handoff = (db: ReturnType<typeof fixture>["db"], reason: string | null, submittedAt = "2026-12-24T10:00:00.000Z") => {
+    db.pragma("foreign_keys = OFF");
+    db.prepare(`INSERT INTO tdarr_queue_items (batch_id, media_id, external_run_id, source_path, tdarr_path, tdarr_library_id, tdarr_library_name,
+      status, tdarr_status, submitted_at, last_checked_at, terminal_outcome, source_size_bytes, failure_reason_code)
+      VALUES (?, 1, ?, '/Films/source.mkv', '/mnt/media/Films/source.mkv', 'lib', 'Films', 'failed', 'Transcode error', ?, ?, 'failed', 100000, ?)`)
+      .run(submittedAt, `tdarr:${submittedAt}`, submittedAt, submittedAt, reason);
+  };
+
+  it("is offered again by itself, once per failed attempt", () => {
+    const { service } = failedReplacement();
+    expect(service.candidates()).toEqual([]);
+    expect(service.offerFailedReplacements()).toBe(1);
+    expect(service.recoveries()).toMatchObject([{ failed_run_id: "run1", status: "pending" }]);
+    expect(service.candidates()).toMatchObject([{ media_id: 1, recovery: true }]);
+    expect(service.offerFailedReplacements()).toBe(0);
+    expect(service.recoveries()).toHaveLength(1);
+  });
+
+  it("stops after two automatic attempts for the same file, and starts afresh for a new one", () => {
+    const { db, quality, service, input } = failedReplacement();
+    const failAgain = (run: string) => {
+      db.prepare("UPDATE quality_recovery_requests SET status = 'finished'").run();
+      quality.recordTranscodeResult({ ...input, externalRunId: run, qualityRetry: undefined, comparisons: undefined, validation: undefined,
+        sourceSizeBytes: (db.prepare("SELECT size_bytes FROM media_items WHERE id = 1").pluck().get() as number), failureCode: "replacement-failed", failureRetryable: true });
+      // Only the file's last run counts; the real eligibility check compares it.
+      vi.mocked(quality.getOperatorRecoveryEligibility).mockImplementation((_id, runId) => runId === run);
+    };
+    expect(service.offerFailedReplacements()).toBe(1);
+    failAgain("run2");
+    expect(service.offerFailedReplacements()).toBe(1);
+    failAgain("run3");
+    expect(service.offerFailedReplacements()).toBe(0);
+    db.prepare("UPDATE media_items SET size_bytes = 200000, last_imported_at = '2026-12-24T12:00:00Z' WHERE id = 1").run();
+    failAgain("run4");
+    expect(service.offerFailedReplacements()).toBe(1);
+  });
+
+  it("also covers a job that a full disk ended earlier, but no other failure", () => {
+    const full = failedReplacement({ failureCode: "ffmpeg-encode-failed" });
+    handoff(full.db, "storage-full");
+    expect(full.service.offerFailedReplacements()).toBe(1);
+
+    const other = failedReplacement({ failureCode: "ffmpeg-encode-failed" });
+    handoff(other.db, "encoder");
+    expect(other.service.offerFailedReplacements()).toBe(0);
+
+    // The full disk was an earlier handoff; the last one failed for its own reason.
+    const later = failedReplacement({ failureCode: "ffmpeg-encode-failed" });
+    handoff(later.db, "storage-full");
+    handoff(later.db, "encoder", "2026-12-24T18:00:00.000Z");
+    expect(later.service.offerFailedReplacements()).toBe(0);
+  });
+
+  it("offers a job that a full graphics card ended again after a quarter of an hour, up to six times", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T21:14:59.000Z") });
+    try {
+      const { db, quality, service, input } = failedReplacement({ failureCode: "ffmpeg-encode-failed" });
+      handoff(db, "gpu-memory", "2026-12-24T21:00:00.000Z");
+      expect(service.offerFailedReplacements()).toBe(0);
+      vi.setSystemTime(new Date("2026-12-24T21:15:00.000Z"));
+      expect(service.offerFailedReplacements()).toBe(1);
+      for (let hour = 1; hour <= 6; hour += 1) {
+        const at = `2026-12-25T0${hour}:00:00.000Z`;
+        vi.setSystemTime(new Date(`2026-12-25T0${hour}:20:00.000Z`));
+        db.prepare("UPDATE quality_recovery_requests SET status = 'finished'").run();
+        quality.recordTranscodeResult({ ...input, externalRunId: `gpu${hour}`, qualityRetry: undefined, comparisons: undefined, validation: undefined,
+          failureCode: "ffmpeg-encode-failed", failureRetryable: true });
+        handoff(db, "gpu-memory", at);
+        expect(service.offerFailedReplacements()).toBe(hour < 6 ? 1 : 0);
+      }
+      expect(service.recoveries()).toHaveLength(6);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    ["the file was replaced meanwhile", (f: ReturnType<typeof fixture>) => f.db.prepare("UPDATE media_items SET size_bytes = 200000").run()],
+    ["the file is AV1 now", (f: ReturnType<typeof fixture>) => f.db.prepare("UPDATE media_items SET status = 'av1'").run()],
+    ["the source is not approved", (f: ReturnType<typeof fixture>) => vi.mocked(f.quality.getOperatorRecoveryEligibility).mockReturnValue(false)],
+    ["retrying is switched off", (f: ReturnType<typeof fixture>) => f.service.saveSettings({ enabled: false, maxAttempts: 6 })],
+  ])("is left alone when %s", (_name, change) => {
+    const f = failedReplacement();
+    change(f);
+    expect(f.service.offerFailedReplacements()).toBe(0);
+    expect(f.service.recoveries()).toEqual([]);
+  });
+});

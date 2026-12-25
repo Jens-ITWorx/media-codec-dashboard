@@ -154,13 +154,13 @@ describe("a background tick does not interrupt the operator", () => {
     const { container } = render(<ProcessingCandidatePreview />);
     await flush();
     const section = container.querySelector("section")!;
-    expect(screen.getByText("Grote H264-bron")).toBeInTheDocument();
+    expect(screen.getByText("Grote H264-bron", { selector: "strong" })).toBeInTheDocument();
     await advance(60_000);
     expect(apiFetch).toHaveBeenCalledTimes(2);
     expect(section).toHaveAttribute("aria-busy", "false");
-    expect(screen.getByRole("button", { name: "Vernieuwen" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Opnieuw controleren" })).toBeEnabled();
     await act(async () => { reject(offline()); });
-    expect(screen.getByText("Grote H264-bron")).toBeInTheDocument();
+    expect(screen.getByText("Grote H264-bron", { selector: "strong" })).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/^Verouderd:/);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

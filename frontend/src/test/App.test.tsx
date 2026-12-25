@@ -1,10 +1,10 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, act, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import App from "../App";
-import type { DashboardItem, DashboardPayload, LedgerPayload, MediaWorkspacePayload, QualityControlWorkspace } from "../lib/types";
+import type { DashboardItem, DashboardPayload, LedgerPayload, LibraryWallPayload, MediaWorkspacePayload, QualityControlWorkspace, WallFilm } from "../lib/types";
 
 function createEmptyLedgerPayload(): LedgerPayload {
   return {
@@ -758,7 +758,25 @@ afterEach(() => {
   window.history.replaceState({}, "", "/");
 });
 
-describe("App", () => {
+// Every test renders the whole app and loads its route lazily; under a full parallel suite that alone can take
+// longer than the default 5 s.
+describe("App", { timeout: 30_000 }, () => {
+  // The route workspaces are lazy chunks. The first test that opens one would otherwise pay the module transform
+  // inside a findBy* window of one second, which a loaded machine exceeds (the Beheer tab of Verwerking was not
+  // found in time). Loading them once up front makes those tests depend on the app, not on the machine.
+  beforeAll(async () => {
+    await Promise.all([
+      import("../components/ProcessingWorkspace"),
+      import("../components/QualityAuditWorkspace"),
+      import("../components/SettingsWorkspace"),
+      import("../components/StatisticsWorkspace"),
+      import("../components/LedgerWorkspace"),
+      import("../components/LibrarySearchResults"),
+      import("../components/CodecLabWorkspace"),
+      import("../components/LibraryWallRoute"),
+    ]);
+  }, 120_000);
+
   it("preserves the selected global search result when the films route already contains another query", async () => {
     window.history.replaceState({}, "", "/films?search=Previous");
     const base = createDashboardPayload();
@@ -777,10 +795,13 @@ describe("App", () => {
       return { ok: true, json: async () => url.pathname === "/api/platform/series" ? { ...createSeriesWorkspacePayload(), series: [], visibleCount: 0 } : createShellSnapshot() } as Response;
     });
     render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /Previous film/i }));
     await screen.findByRole("heading", { name: "Previous film" });
-    fireEvent.change(screen.getByRole("searchbox", { name: "Zoek in de mediabibliotheek" }), { target: { value: "Chosen target" } });
-    fireEvent.click(screen.getByRole("button", { name: "Zoekopdracht uitvoeren" }));
+    // Search is a dialog (De plank): its control in the bar opens it, the results stand under the form.
+    fireEvent.click(within(document.querySelector<HTMLElement>(".rk-top")!).getByRole("button", { name: "Zoeken" }));
     const dialog = await screen.findByRole("dialog", { name: "Zoeken in je bibliotheek" });
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: "Zoek in de mediabibliotheek" }), { target: { value: "Chosen target" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Zoeken" }));
     fireEvent.click(await within(dialog).findByRole("button", { name: /Chosen target/ }));
     await waitFor(() => expect(fetchSpy.mock.calls.some(([input]) => { const url = new URL(String(input), "http://localhost"); return url.pathname === "/api/platform/films" && url.searchParams.get("search") === "Chosen target" && url.searchParams.get("selectedId") === "702"; })).toBe(true));
     await act(async () => release());
@@ -790,6 +811,34 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: /^Chosen target/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: /^Another matching result/ })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText(/Geen titel gekozen/)).not.toBeInTheDocument();
+  });
+  it("forgets the Alle media results when a scoped search closes the dialog", async () => {
+    window.history.replaceState({}, "", "/films");
+    const base = createDashboardPayload();
+    const movie = { ...base.items.find((item) => item.mediaType === "movie")!, id: 901, title: "Stale result" };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/platform/films") return { ok: true, json: async () => createMediaWorkspacePayload(base, "films", { items: [movie] }) } as Response;
+      return { ok: true, json: async () => url.pathname === "/api/platform/series" ? { ...createSeriesWorkspacePayload(), series: [], visibleCount: 0 } : createShellSnapshot() } as Response;
+    });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Films" });
+    const open = async () => {
+      fireEvent.click(within(document.querySelector<HTMLElement>(".rk-top")!).getByRole("button", { name: "Zoeken" }));
+      return screen.findByRole("dialog", { name: "Zoeken in je bibliotheek" });
+    };
+    // A search over all media shows its results under the form.
+    let dialog = await open();
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: "Zoek in de mediabibliotheek" }), { target: { value: "Stale" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Zoeken" }));
+    expect(await within(dialog).findByRole("button", { name: /Stale result/ })).toBeInTheDocument();
+    // The same dialog, scoped to Films: it goes to the films and closes.
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Zoeken in" }), { target: { value: "films" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Zoeken" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Zoeken in je bibliotheek" })).toBeNull());
+    // Opened again, it does not bring back the results of the earlier Alle media search.
+    dialog = await open();
+    expect(within(dialog).queryByRole("button", { name: /Stale result/ })).toBeNull();
   });
   it("keeps the chosen title of each library route when the operator chooses on another route", async () => {
     window.history.replaceState({}, "", "/films");
@@ -830,18 +879,22 @@ describe("App", () => {
     } as Response));
     render(<App />);
     await screen.findByRole("heading", { name: "Films" });
-    const search = screen.getByRole("searchbox", { name: "Zoek in de mediabibliotheek" });
     const shortcut = new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true });
     const handled = vi.spyOn(shortcut, "preventDefault");
-    window.dispatchEvent(shortcut);
+    act(() => { window.dispatchEvent(shortcut); });
+    // Ctrl/Cmd+K opens the search dialog with its field ready.
+    const dialog = screen.getByRole("dialog", { name: "Zoeken in je bibliotheek" });
+    const search = within(dialog).getByRole("searchbox", { name: "Zoek in de mediabibliotheek" });
     expect(search).toHaveFocus();
     expect(handled).toHaveBeenCalledTimes(1); // one owner for the shortcut, no duplicate listener
-    fireEvent.change(screen.getByRole("combobox", { name: "Zoeken in" }), { target: { value: "series" } });
+    fireEvent.change(within(dialog).getByRole("combobox", { name: "Zoeken in" }), { target: { value: "series" } });
     fireEvent.change(search, { target: { value: "Andor" } });
-    fireEvent.click(screen.getByRole("button", { name: "Zoekopdracht uitvoeren" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Zoeken" }));
     expect(window.location.pathname).toBe("/series");
     expect(window.location.search).toContain("search=Andor");
     expect(window.location.search).not.toContain("codec=av1");
+    // Searching in one collection goes there and closes the dialog.
+    expect(screen.queryByRole("dialog", { name: "Zoeken in je bibliotheek" })).toBeNull();
   });
   it("keeps the Resultaten tabs on their own routes", async () => {
     window.history.replaceState({}, "", "/statistics");
@@ -855,7 +908,7 @@ describe("App", () => {
     render(<App />);
     // One page, one name: the header says Resultaten on both routes; the browser tab names the open tab too.
     expect(await screen.findByRole("heading", { level: 1, name: "Resultaten" })).toBeInTheDocument();
-    expect(document.title).toBe("Inzichten · Resultaten · Media Fidelity Control");
+    expect(document.title).toBe("Inzichten · Resultaten · Media Codec");
     const tabs = screen.getByRole("navigation", { name: "Onderdelen van Resultaten" });
     const history = within(tabs).getByRole("link", { name: "Geschiedenis" });
     const insights = within(tabs).getByRole("link", { name: "Inzichten" });
@@ -882,7 +935,7 @@ describe("App", () => {
     const tabsAfter = within(screen.getByRole("navigation", { name: "Onderdelen van Resultaten" }));
     expect(tabsAfter.getByRole("link", { name: "Geschiedenis" })).toHaveAttribute("aria-current", "page");
     expect(tabsAfter.getByRole("link", { name: "Inzichten" })).not.toHaveAttribute("aria-current");
-    expect(document.title).toBe("Geschiedenis · Resultaten · Media Fidelity Control");
+    expect(document.title).toBe("Geschiedenis · Resultaten · Media Codec");
     expect(screen.getByRole("heading", { level: 1, name: "Resultaten" })).toBeInTheDocument();
     expect(primary.getByRole("link", { name: "Resultaten" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => expect(fetchSpy.mock.calls.some(([value]) => String(value).startsWith("/api/platform/ledger?"))).toBe(true));
@@ -893,7 +946,7 @@ describe("App", () => {
     expect(await screen.findByText("Geen geïmporteerde experimenten")).toBeInTheDocument();
     expect(tabsAfter.getByRole("link", { name: "Codec Lab" })).toHaveAttribute("aria-current", "page");
     expect(primary.getByRole("link", { name: "Resultaten" })).toHaveAttribute("aria-current", "page");
-    expect(document.title).toBe("Codec Lab · Resultaten · Media Fidelity Control");
+    expect(document.title).toBe("Codec Lab · Resultaten · Media Codec");
 
     fireEvent.click(tabsAfter.getByRole("link", { name: "Inzichten" }));
     expect(window.location.pathname).toBe("/statistics");
@@ -929,7 +982,7 @@ describe("App", () => {
     } as Response));
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Films" })).toBeInTheDocument();
-    expect(document.title).toBe("Films · Media Fidelity Control");
+    expect(document.title).toBe("Films · Media Codec");
     const link = screen.getByRole("link", { name: "Series", hidden: true });
     expect(link).toHaveAttribute("href", "/series?search=film");
     for (const modifier of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) {
@@ -939,7 +992,7 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("link", { name: /^Overzicht( \(|$)/ }));
     expect(window.location.pathname).toBe("/");
     expect(document.getElementById("main-content")).toHaveFocus();
-    expect(document.title).toContain("Media Fidelity Control");
+    expect(document.title).toContain("Media Codec");
   });
 
   it("has no serious or critical axe violations on the overview", async () => {
@@ -955,7 +1008,8 @@ describe("App", () => {
     });
 
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Overzicht" })).toBeInTheDocument();
+    // De plank: Overzicht has no page header; its one h1 is the lead.
+    expect(await screen.findByRole("heading", { name: "Voor jou" })).toBeInTheDocument();
 
     const results = await axe.run(document.body, {
       rules: {
@@ -974,28 +1028,32 @@ describe("App", () => {
       const url = String(input);
       if (url.startsWith("/api/platform/settings")) return { ok: true, json: async () => createShellSnapshot() } as Response;
       if (url.startsWith("/api/platform/quality-control")) return { ok: true, json: async () => createQualityControlPayload() } as Response;
+      // De plank: the shelf reads the finished conversions and the candidates after the queue.
+      if (url.startsWith("/api/platform/ledger")) return { ok: true, json: async () => createEmptyLedgerPayload() } as Response;
+      if (url.startsWith("/api/operations/tdarr/automation/candidates")) return { ok: true, json: async () => ({ checkedAt: "2026-07-09T10:00:00.000Z", totalEligible: 0, excludedUncertain: 0, items: [] }) } as Response;
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Overzicht" })).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { name: "Te doen" })).toBeInTheDocument();
-    const pipeline = screen.getByRole("navigation", { name: "Pijplijn" });
-    expect(within(pipeline).getByRole("link", { name: /Bibliotheek\s*4\s*bestanden/ })).toBeInTheDocument();
-    // Without a live snapshot the queue and the running work are unknown: no pipeline stage and no invented count.
-    expect(within(pipeline).queryByRole("link", { name: /In wachtrij|Bezig/ })).toBeNull();
-    expect(screen.queryByText("In wachtrij")).toBeNull();
-    expect(screen.queryByText("Bezig")).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Voor jou" })).toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Pijplijn" })).toBeNull();
+    expect(within(screen.getByRole("main")).queryByText("In wachtrij")).toBeNull();
+    expect(within(screen.getByRole("main")).queryByText("Bezig")).toBeNull();
+    // De plank: the signal strip is gone; the overview itself says that the running task is not confirmed (below).
+    expect(screen.queryByRole("region", { name: "Signaalstrook" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Lopende taak nog niet bevestigd" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Net binnen" })).toBeInTheDocument();
-    // "Meer details" is gone: the import is one poster, its reason in the tooltip; the lifecycle counts are on Inzichten.
+    // Hybride v3: Net binnen is an always-visible poster strip at the bottom of Overzicht.
+    expect(await screen.findByRole("list", { name: "Net binnen" })).toBeInTheDocument();
+    // "Meer details" is gone: the import is one line, its reason in the tooltip; the lifecycle counts are on Inzichten.
     expect(screen.queryByRole("heading", { name: "Recente imports" })).toBeNull();
-    expect(await screen.findAllByText(/(?:^|· )Geanalyseerd$/)).toHaveLength(1);
+    expect(await screen.findAllByText(/(?:^|· )Geanalyseerd(?: · |$)/)).toHaveLength(1);
     expect(screen.getByTitle(/Bron geschikt\. Wacht op toelating; capaciteit, prioriteit en veiligheidscontroles bepalen de start\./)).toBeInTheDocument();
     expect(screen.queryByText("75% bronbewijs")).toBeNull();
     expect(fetchSpy.mock.calls.some(([value]) => String(value).startsWith("/api/platform/settings"))).toBe(true);
     expect(fetchSpy.mock.calls.some(([value]) => String(value).startsWith("/api/platform/quality-control"))).toBe(true);
+    expect(fetchSpy.mock.calls.some(([value]) => /^\/api\/platform\/ledger\?.*outcome=converted.*sort=completed.*direction=desc/.test(String(value)))).toBe(true);
+    expect(screen.queryByText("Afgeronde omzettingen konden niet worden geladen.")).toBeNull();
     expect(fetchSpy.mock.calls.some(([value]) => String(value).startsWith("/api/platform/overview"))).toBe(false);
     expect(fetchSpy.mock.calls.some(([value]) => String(value).startsWith("/api/dashboard"))).toBe(false);
   });
@@ -1023,10 +1081,11 @@ describe("App", () => {
     render(<App />);
 
     expect(await screen.findByRole("button", { name: /Bronnen vragen aandacht/ })).toBeInTheDocument();
-    // Top bar on wide screens, page header on phones; CSS shows one of the two.
-    expect(screen.getAllByText("Bronwaarschuwing")).toHaveLength(2);
-    expect(document.querySelector(".route-header__phone-status .ds-status--warning")).not.toBeNull();
-    expect(screen.getByRole("heading", { name: "Te doen" })).toBeInTheDocument();
+    // De plank: Overzicht has no page header, so the status is the one in the top bar; the warning itself is a line
+    // in Voor jou on every screen size.
+    expect(screen.getAllByText("Bronwaarschuwing")).toHaveLength(1);
+    expect(document.querySelector(".route-header")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Voor jou" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Bronnen vragen aandacht/ })).toBeInTheDocument();
     expect(screen.queryByText("Bronnen bijgewerkt")).not.toBeInTheDocument();
   });
@@ -1042,7 +1101,7 @@ describe("App", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Te doen" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Voor jou" })).toBeInTheDocument();
     expect(screen.queryByText("Meer details")).toBeNull();
     expect(document.querySelector(".mission-control")).toBeNull();
     expect(document.querySelector(".operator-actions")).toBeNull();
@@ -1095,7 +1154,10 @@ describe("App", () => {
     expect(screen.getByRole("tab", { name: /^Beheer/ })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("keeps the library filters and search when a drawer on Verwerking opens and closes, however it closes", async () => {
+  it("keeps the library filters and search when Handmatig beheer on Verwerking opens and closes, however it closes", async () => {
+    // The phone width, where a drawer once had a history entry. Only that query, so the library keeps the layout this
+    // test was written for.
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 780px)", media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     window.history.replaceState({}, "", "/films?search=Dune&status=non-av1");
     const base = createDashboardPayload();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -1106,36 +1168,43 @@ describe("App", () => {
       return { ok: true, json: async () => createShellSnapshot() } as Response;
     });
     render(<App />);
-    expect(await screen.findByRole("searchbox", { name: "Zoek in de mediabibliotheek" })).toHaveValue("Dune");
+    // The search dialog holds the text of the address.
+    const searchText = async () => {
+      fireEvent.click(within(document.querySelector<HTMLElement>(".rk-top")!).getByRole("button", { name: "Zoeken" }));
+      const value = (await screen.findByRole("searchbox", { name: "Zoek in de mediabibliotheek" }) as HTMLInputElement).value;
+      fireEvent.keyDown(screen.getByRole("searchbox", { name: "Zoek in de mediabibliotheek" }), { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Zoeken in je bibliotheek" })).toBeNull());
+      return value;
+    };
+    await screen.findByRole("heading", { name: "Films" });
+    expect(await searchText()).toBe("Dune");
     fireEvent.click(screen.getAllByRole("link", { name: /^Verwerking( \(|$)/ })[0]!);
     // The drawer lives under Beheer; choosing that tab writes `?tab=beheer` into the address (Afwerking slice 1).
     fireEvent.click(await screen.findByRole("tab", { name: /^Beheer/ }));
     expect(new URLSearchParams(window.location.search).get("tab")).toBe("beheer");
     const trigger = await screen.findByRole("button", { name: "Beheren" });
-    const drawer = () => screen.queryByRole("dialog");
+    // De plank: Handmatig beheer opens in place under its button, not in a drawer; it closes with its button or Escape.
+    const panel = () => screen.queryByRole("region", { name: "Automatisering en uitzonderingen" });
     const settle = () => act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 20)); });
-
-    // The close button, Escape, the backdrop and the phone's Back button.
     const closers: Array<() => void> = [
-      () => fireEvent.click(within(drawer()!).getAllByRole("button").find((button) => /Sluit/.test(button.textContent ?? "") || button.getAttribute("aria-label")?.startsWith("Sluit"))!),
-      () => fireEvent.keyDown(document, { key: "Escape" }),
-      () => fireEvent.click(document.querySelector(".dialog-drawer-backdrop")!),
-      () => window.history.back(),
+      () => fireEvent.click(trigger),
+      () => fireEvent.keyDown(within(panel()!).getByRole("link", { name: "Automatisering instellen" }), { key: "Escape" }),
     ];
     for (const close of closers) {
       fireEvent.click(trigger);
-      expect(drawer()).not.toBeNull();
+      expect(panel()).not.toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
       close();
-      await waitFor(() => expect(drawer()).toBeNull());
+      await waitFor(() => expect(panel()).toBeNull());
       await settle();
       expect(window.location.pathname).toBe("/processing");
     }
 
-    expect(screen.getByRole("searchbox", { name: "Zoek in de mediabibliotheek" })).toHaveValue("Dune");
-    fireEvent.click(screen.getAllByRole("link", { name: /^Bibliotheek( \(|$)/ })[0]!);
-    expect(await screen.findByRole("searchbox", { name: "Titel zoeken" })).toHaveValue("Dune");
-    expect(new URLSearchParams(window.location.search).get("search")).toBe("Dune");
-    expect(new URLSearchParams(window.location.search).get("status")).toBe("non-av1");
+    expect(await searchText()).toBe("Dune");
+    // Bibliotheek opens De wand since the wall; the lists' filters are still held, as the links of the bar carry them.
+    const overview = new URL(screen.getAllByRole("link", { name: /^Overzicht( \(|$)/ })[0]!.getAttribute("href")!, "http://localhost");
+    expect(overview.searchParams.get("search")).toBe("Dune");
+    expect(overview.searchParams.get("status")).toBe("non-av1");
   });
 
   it("does not leave the drawer's history entry behind when a choice in it navigates", async () => {
@@ -1147,11 +1216,12 @@ describe("App", () => {
       return { ok: true, json: async () => url.pathname === "/api/platform/series" ? { ...createSeriesWorkspacePayload(), series: [], visibleCount: 0 } : createShellSnapshot() } as Response;
     });
     render(<App />);
-    await screen.findByRole("searchbox", { name: "Zoek in de mediabibliotheek" });
+    await screen.findByRole("heading", { name: "Films" });
     const lengthBefore = window.history.length;
-    fireEvent.change(screen.getByRole("searchbox", { name: "Zoek in de mediabibliotheek" }), { target: { value: base.items[0]!.title } });
-    fireEvent.click(screen.getByRole("button", { name: "Zoekopdracht uitvoeren" }));
+    fireEvent.click(within(document.querySelector<HTMLElement>(".rk-top")!).getByRole("button", { name: "Zoeken" }));
     const dialog = await screen.findByRole("dialog", { name: "Zoeken in je bibliotheek" });
+    fireEvent.change(within(dialog).getByRole("searchbox", { name: "Zoek in de mediabibliotheek" }), { target: { value: base.items[0]!.title } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Zoeken" }));
     fireEvent.click((await within(dialog).findAllByRole("button", { name: new RegExp(base.items[0]!.title) }))[0]!);
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Zoeken in je bibliotheek" })).toBeNull());
     await act(async () => { await new Promise((resolve) => window.setTimeout(resolve, 20)); });
@@ -1168,7 +1238,10 @@ describe("App", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Overzicht" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Voor jou" })).toBeInTheDocument();
+    // De plank: no page header on Overzicht, so its lead is the one h1 and "Overzicht" is only the link.
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Overzicht" })).toBeNull();
     expect(screen.getByRole("link", { name: /^Overzicht( \(|$)/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /^Bibliotheek( \(|$)/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Kwaliteit" })).toBeInTheDocument();
@@ -1181,11 +1254,13 @@ describe("App", () => {
     fireEvent.click(skipLink);
     expect(main).toHaveFocus();
     // The lifecycle buttons of "Meer details" are gone; Te doen is the one list with buttons on Overzicht.
-    expect(screen.getByRole("region", { name: "Te doen" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Voor jou" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Analyse.*1/ })).toBeNull();
   });
 
   it("lets the user switch from overview to the films workspace", async () => {
+    // The view these assertions read; the films and codec chances open on the shelves by default since De plank.
+    window.localStorage.setItem("media-fidelity:library-view", "covers");
     const payload = createDashboardPayload();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
@@ -1198,12 +1273,17 @@ describe("App", () => {
       }
       if (url.startsWith("/api/platform/quality-control")) return { ok: true, json: async () => createQualityControlPayload() } as Response;
       if (url.startsWith("/api/platform/settings")) return { ok: true, json: async () => createShellSnapshotFromPayload(payload) } as Response;
+      if (url.startsWith("/api/platform/library/wall")) {
+        return { ok: true, json: async () => ({ generatedAt: "2026-07-09T10:00:00.000Z", totals: { bytes: 21474836480, av1Bytes: 0, hevcBytes: 21474836480, h264Bytes: 0, otherBytes: 0, unknownBytes: 0, films: { count: 1, bytes: 21474836480 }, series: { count: 0, bytes: 0 } }, films: [{ id: 101, title: "Dune: Part Two", year: "2024", bytes: 21474836480, status: "non-av1", codec: "h265", posterUrl: null, resolution: "2160p" }], series: [], unsized: { films: 0, episodes: 0 } }) } as Response;
+      }
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
     render(<App />);
 
-    fireEvent.click(within(await screen.findByRole("navigation", { name: "Pijplijn" })).getByRole("link", { name: /Bibliotheek/ }));
+    // Hybride v3: Bibliotheek opens the film list itself; De wand is one of its views.
+    fireEvent.click(await screen.findByRole("link", { name: /^Bibliotheek/ }));
+    expect(window.location.pathname).toBe("/films");
 
     expect(await screen.findByRole("heading", { name: "Films" })).toBeInTheDocument();
     expect(screen.getByText("Filmbibliotheek")).toBeInTheDocument();
@@ -1222,9 +1302,9 @@ describe("App", () => {
     expect(duneButton).toHaveAttribute("aria-label", expect.stringContaining("Grootte 21,5 GB"));
     expect(duneButton).toHaveTextContent("HEVC");
     expect(duneButton.querySelector(".bib-card__title")).toHaveTextContent("Dune: Part Two (2024)");
-    expect(duneButton.querySelector(".bib-card__line")).toHaveTextContent(/^Niet-AV1$/);
-    // The first film is shown by default: that is said, and no card is marked as chosen.
-    expect(screen.getByText(/Geen titel gekozen/)).toBeInTheDocument();
+    expect(duneButton.querySelector(".bib-card__line")).toHaveTextContent(/^HEVC · 21,5 GB$/);
+    // The detail stays closed until the operator explicitly chooses a film.
+    expect(screen.queryByLabelText("Mediadetails")).not.toBeInTheDocument();
     expect(duneButton).toHaveAttribute("aria-pressed", "false");
     expect(duneButton).not.toHaveTextContent("Main 10");
     expect(duneButton).not.toHaveTextContent("/mnt/movies");
@@ -1250,11 +1330,13 @@ describe("App", () => {
     expect(screen.getByLabelText("Mediadetails")).toHaveTextContent("/mnt/movies/Dune.Part.Two.2024.mkv");
     expect(document.querySelector(".detail-poster img")).toHaveAttribute(
       "src",
-      "/api/artwork?variant=detail&url=https%3A%2F%2Fimages.example.test%2Fdune-poster.jpg",
+      "/api/artwork?variant=card&url=https%3A%2F%2Fimages.example.test%2Fdune-poster.jpg",
     );
   });
 
   it("lets users apply and clear codec filters with quick pills and active chips", async () => {
+    // Bibliotheek opens De wand since the wall; this test starts on the film list itself.
+    window.history.replaceState({}, "", "/films");
     const payload = createDashboardPayload();
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
@@ -1274,8 +1356,6 @@ describe("App", () => {
 
     render(<App />);
 
-    fireEvent.click(await screen.findByRole("link", { name: /^Bibliotheek( \(|$)/ }));
-
     expect(await screen.findByRole("heading", { name: "Films" })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("combobox", { name: "Videocodec" }), { target: { value: "h265" } });
 
@@ -1294,6 +1374,8 @@ describe("App", () => {
   });
 
   it("saves, restores, and removes a route-scoped personal filter view", async () => {
+    // Bibliotheek opens De wand since the wall; this test starts on the film list itself.
+    window.history.replaceState({}, "", "/films");
     const payload = createDashboardPayload();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
@@ -1306,7 +1388,6 @@ describe("App", () => {
     });
 
     render(<App />);
-    fireEvent.click(await screen.findByRole("link", { name: /^Bibliotheek( \(|$)/ }));
     fireEvent.change(await screen.findByRole("combobox", { name: "Videocodec" }), { target: { value: "h265" } });
     fireEvent.click(screen.getByRole("button", { name: "Huidige weergave opslaan" }));
 
@@ -1339,12 +1420,12 @@ describe("App", () => {
 
     // One name for this view everywhere a user reads it: the switch, the heading and the tab title.
     expect(await screen.findByRole("heading", { level: 1, name: "Grootste besparing" })).toBeInTheDocument();
-    expect(document.title).toBe("Grootste besparing · Media Fidelity Control");
+    expect(document.title).toBe("Grootste besparing · Media Codec");
     // It is a view of Bibliotheek: that destination is current, Kwaliteit is not, and the switch marks the view.
     const primary = screen.getByRole("navigation", { name: "Hoofdnavigatie" });
     expect(within(primary).getByRole("link", { name: "Bibliotheek" })).toHaveAttribute("aria-current", "page");
     expect(within(primary).getByRole("link", { name: /^Kwaliteit/ })).not.toHaveAttribute("aria-current");
-    expect(within(screen.getByRole("navigation", { name: "Bibliotheek" })).getByRole("link", { name: "Grootste besparing" })).toHaveAttribute("aria-current", "page");
+    expect(within(screen.getByRole("region", { name: "Mediafilters" })).getByRole("link", { name: "Grootste besparing" })).toHaveAttribute("aria-current", "page");
     expect(document.body).not.toHaveTextContent("Codec-inventaris");
     expect(document.body).not.toHaveTextContent("Codeckansen");
     expect(screen.queryByRole("combobox", { name: "Bron" })).not.toBeInTheDocument();
@@ -1372,15 +1453,15 @@ describe("App", () => {
     expect(await screen.findByRole("heading", { name: "Instellingen", level: 1 })).toBeInTheDocument();
     expect(document.querySelector(".dashboard--settings > .route-header")).not.toBeInTheDocument();
     // The screen carries its own one-line page header with the refresh action; the shared route header stays out.
-    expect(screen.getByRole("heading", { name: "Instellingen", level: 1 }).closest("header")).toContainElement(screen.getByRole("button", { name: "Nu vernieuwen" }));
-    expect(screen.getByRole("button", { name: "Nu vernieuwen" })).toBeEnabled();
+    expect(screen.getByRole("heading", { name: "Instellingen", level: 1 }).closest("header")).toContainElement(screen.getByRole("button", { name: "Vernieuwen" }));
+    expect(screen.getByRole("button", { name: "Vernieuwen" })).toBeEnabled();
     expect(screen.getByText("Webhook-endpoints")).toBeInTheDocument();
     expect(screen.getByText(/\/api\/webhooks\/sonarr/i)).toBeInTheDocument();
     expect(screen.getByText(/\/api\/webhooks\/radarr/i)).toBeInTheDocument();
     expect(screen.getByText("Webhookactiviteit")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Instellingen", level: 1 })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Instellingensecties" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /^Bronnen & events [(]/ })).toHaveAttribute("href", "#source-monitoring");
+    expect(screen.getByRole("link", { name: /^Imports( \(|$)/ })).toHaveAttribute("href", "#source-monitoring");
     expect(screen.queryByText("Workflow views")).not.toBeInTheDocument();
     expect(screen.queryByText("Storage impact")).not.toBeInTheDocument();
     expect(screen.getByText("2 verwerkt")).toBeInTheDocument();
@@ -1395,7 +1476,7 @@ describe("App", () => {
     expect(screen.getByText("/tv/Severance/Season 01/Severance - S01E01.mkv")).toBeInTheDocument();
   });
 
-  it("loads advanced operations only when Beheer & herstel is opened", async () => {
+  it("loads advanced operations only when Beheer en herstel is opened", async () => {
     const operationsPayload = {
       backups: [],
       notifications: [],
@@ -1427,12 +1508,12 @@ describe("App", () => {
     expect(screen.queryByRole("heading", { name: "Continuïteit en geavanceerd beheer" })).not.toBeInTheDocument();
     expect(fetchSpy.mock.calls.some(([value]) => String(value) === "/api/operations")).toBe(false);
 
-    expect(screen.getByRole("heading", { name: "Mijn apparaten" })).toBeVisible();
-    fireEvent.click(screen.getByRole("link", { name: /^Weergave [(]/ }));
-    expect(screen.queryByRole("heading", { name: "Mijn apparaten" })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /^Weergave [(]/ })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 2, name: "Apparaten" })).toBeVisible();
+    fireEvent.click(screen.getByRole("link", { name: "Weergave" }));
+    expect(screen.queryByRole("heading", { level: 2, name: "Apparaten" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Weergave" })).toHaveAttribute("aria-current", "page");
     expect(fetchSpy.mock.calls.some(([value]) => String(value) === "/api/operations")).toBe(false);
-    fireEvent.click(screen.getByRole("link", { name: /^Beheer & herstel [(]/ }));
+    fireEvent.click(screen.getByRole("link", { name: "Beheer en herstel" }));
 
     expect(await screen.findByRole("heading", { name: "Continuïteit en geavanceerd beheer" })).toBeInTheDocument();
     await waitFor(() => expect(fetchSpy.mock.calls.filter(([value]) => String(value) === "/api/operations")).toHaveLength(1));
@@ -1459,7 +1540,7 @@ describe("App", () => {
     render(<App />);
     fireEvent.click((await screen.findAllByRole("link", { name: /^Instellingen( \(|$)/ }))[0]!);
 
-    fireEvent.click(await screen.findByRole("link", { name: /^Bronnen & events [(]/ }));
+    fireEvent.click(await screen.findByRole("link", { name: /^Imports( \(|$)/ }));
     expect(await screen.findByText("Event 5")).toBeInTheDocument();
     expect(screen.queryByText("Event 6")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Alle 7 recente events tonen" }));
@@ -1499,6 +1580,7 @@ describe("App", () => {
 
     render(<App />);
 
+    fireEvent.click(await screen.findByRole("button", { name: /Andor/i }));
     expect(await screen.findByRole("heading", { name: "Andor" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Andor/i })).toBeInTheDocument();
     expect(fetchSpy.mock.calls.some(([value]) => String(value).startsWith("/api/platform/series?"))).toBe(true);
@@ -1525,14 +1607,65 @@ describe("App", () => {
 
     render(<App />);
 
+    fireEvent.click(await screen.findByRole("button", { name: /Scream \(1996/i }));
     expect(await screen.findByRole("heading", { name: "Scream" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Scream \(1996\)/i })).toBeInTheDocument();
     expect(fetchSpy.mock.calls.some(([value]) => String(value).startsWith("/api/platform/films"))).toBe(true);
     expect(fetchSpy.mock.calls.some(([value]) => String(value).startsWith("/api/dashboard"))).toBe(false);
   });
 
-  it("opens the library detail in the drawer on a narrow screen and returns to the list", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 1180px)", media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  it("opens the films on covers by default, by size after Op grootte and by title after Op titel", async () => {
+    window.history.replaceState({}, "", "/films");
+    const payload = createDuplicateTitleFilmPayload();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url.startsWith("/api/platform/films")) return { ok: true, json: async () => createMediaWorkspacePayload(payload, "films") } as Response;
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    const filmRequests = () => fetchSpy.mock.calls.map(([value]) => new URL(String(value), "http://localhost")).filter((url) => url.pathname === "/api/platform/films");
+
+    render(<App />);
+
+    // Hybride v3: Covers first, so the first request carries no shelf order.
+    await waitFor(() => expect(filmRequests().length).toBeGreaterThan(0));
+    expect(filmRequests().some((url) => url.searchParams.get("sort") === "size")).toBe(false);
+    fireEvent.click(await screen.findByRole("button", { name: "Op grootte" }));
+    await waitFor(() => expect(filmRequests().some((url) => url.searchParams.get("sort") === "size" && url.searchParams.get("direction") === "desc")).toBe(true));
+    // The view is not a filter: the address and the filter chips stay as they were.
+    expect(window.location.search).not.toContain("sort=");
+    fireEvent.click(await screen.findByRole("button", { name: "Op titel" }));
+    await waitFor(() => expect(filmRequests().at(-1)?.searchParams.get("sort")).toBe("title"));
+    expect(filmRequests().at(-1)?.searchParams.get("direction")).toBeNull();
+    expect(window.localStorage.getItem("media-fidelity:library-view")).toBe("title");
+  });
+
+  it("polls live operations on library routes", async () => {
+    window.history.replaceState({}, "", "/films");
+
+    const payload = createDuplicateTitleFilmPayload();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+
+      if (url.startsWith("/api/platform/films")) {
+        return { ok: true, json: async () => createMediaWorkspacePayload(payload, "films") } as Response;
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Scream \(1996/i }));
+    expect(await screen.findByRole("heading", { name: "Scream" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fetchSpy.mock.calls.some(([value]) => /^\/api\/operations\/tdarr(?:\?|$)/.test(String(value)))).toBe(true);
+    });
+  });
+
+  it("opens the library detail in the block under the list on a narrow screen and returns to the card", async () => {
+    // The view these assertions read; the films and codec chances open on the shelves by default since De plank.
+    window.localStorage.setItem("media-fidelity:library-view", "covers");
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 780px)", media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     window.history.replaceState({}, "", "/films");
     const payload = createDashboardPayload();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -1554,20 +1687,22 @@ describe("App", () => {
     render(<App />);
 
     expect(await screen.findByRole("heading", { name: "Films" })).toBeInTheDocument();
-    // Regiekamer slice 6: only the list is on the page; the detail opens in the drawer and closing returns to the card.
+    // Only the list is on the page; the detail opens in place in the block under it (De plank, no drawer any more)
+    // and closing returns to the card.
     const card = await screen.findByRole("button", { name: /Dune: Part Two/i });
     expect(screen.queryByLabelText("Mediadetails")).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     fireEvent.click(card);
 
-    const dialog = await screen.findByRole("dialog", { name: "Dune: Part Two" });
-    expect(within(dialog).getByRole("heading", { name: "Dune: Part Two" })).toBeInTheDocument();
-    expect(within(dialog).queryByText(/Geen titel gekozen/)).not.toBeInTheDocument();
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Sluiten" }));
-
+    const block = await screen.findByRole("region", { name: "Gekozen titel" });
+    expect(await within(block).findByRole("heading", { name: "Dune: Part Two" })).toBeInTheDocument();
+    expect(within(block).queryByText(/Geen titel gekozen/)).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    fireEvent.click(within(block).getByRole("button", { name: "Sluiten" }));
+
+    expect(screen.queryByRole("region", { name: "Gekozen titel" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Dune: Part Two/i })).toHaveFocus();
     expect(screen.getByRole("button", { name: /Dune: Part Two/i })).toHaveAttribute("aria-pressed", "true");
   });
@@ -1591,6 +1726,7 @@ describe("App", () => {
 
     render(<App />);
 
+    fireEvent.click(await screen.findByRole("button", { name: /Movie 01/i }));
     expect(await screen.findByRole("heading", { name: "Movie 01" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Movie 09/i })).toBeInTheDocument();
     expect(fetchSpy.mock.calls.some(([value]) => String(value).startsWith("/api/platform/priorities"))).toBe(true);
@@ -1598,6 +1734,8 @@ describe("App", () => {
   });
 
   it("moves the selected library detail with arrow-key navigation", async () => {
+    // The view these assertions read; the films and codec chances open on the shelves by default since De plank.
+    window.localStorage.setItem("media-fidelity:library-view", "list");
     window.history.replaceState({}, "", "/priorities");
 
     const payload = createPriorityHeavyPayload();
@@ -1616,6 +1754,7 @@ describe("App", () => {
 
     render(<App />);
 
+    fireEvent.click(await screen.findByRole("button", { name: /Movie 01/i }));
     expect(await screen.findByRole("heading", { name: "Movie 01" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Movie 02/i })).toBeInTheDocument();
 
@@ -1658,6 +1797,7 @@ describe("App", () => {
 
     render(<App />);
 
+    fireEvent.click(await screen.findByRole("button", { name: /#LikeMe/i }));
     expect(await screen.findByRole("heading", { name: "#LikeMe" })).toBeInTheDocument();
 
     fireEvent.keyDown(screen.getByRole("button", { name: /#LikeMe/i }), { key: "j" });
@@ -1690,6 +1830,7 @@ describe("App", () => {
 
     render(<App />);
 
+    fireEvent.click(await screen.findByRole("button", { name: /Dune: Part Two/i }));
     expect(await screen.findByRole("heading", { name: "Dune: Part Two" })).toBeInTheDocument();
 
     const priorityRequest = fetchSpy.mock.calls.map(([value]) => String(value)).find((url) => url.startsWith("/api/platform/priorities"));
@@ -1730,6 +1871,8 @@ describe("App", () => {
   });
 
   it("surfaces priority score context in both the ranked row and detail pane", async () => {
+    // The view these assertions read; the films and codec chances open on the shelves by default since De plank.
+    window.localStorage.setItem("media-fidelity:library-view", "list");
     window.history.replaceState({}, "", "/priorities");
 
     const payload = createPriorityHeavyPayload();
@@ -1759,10 +1902,11 @@ describe("App", () => {
     render(<App />);
 
     const priorityButton = await screen.findByRole("button", { name: /Movie 01/i });
-    expect(priorityButton).toHaveTextContent("92");
+    expect(priorityButton.closest("tr")).toHaveTextContent("92");
     expect(priorityButton).toHaveAccessibleName(/Codeckans 92, Kritiek/);
     expect(screen.getByText("Alleen-lezen controle")).toBeInTheDocument();
-    expect(await screen.findByText("Codeckans")).toBeInTheDocument();
+    fireEvent.click(priorityButton);
+    expect(await within(await screen.findByLabelText("Mediadetails")).findByText("Codeckans")).toBeInTheDocument();
     expect(screen.getAllByText("92")).toHaveLength(2);
     // The row carries the main reason for its position; every reason stays in the detail.
     expect(priorityButton).toHaveTextContent("HEVC/H.265 biedt een gerichte opslagkans");
@@ -1795,20 +1939,26 @@ describe("App", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Movie 001" })).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: /Movie 100/i })).toBeInTheDocument();
+    // The route chunk loads lazily; under a full parallel suite that can take seconds.
+    const slow = { timeout: 15_000 };
+    fireEvent.click(await screen.findByRole("button", { name: /Movie 001/i }, slow));
+    expect(await screen.findByRole("heading", { name: "Movie 001" }, slow)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Movie 100/i }, slow)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Movie 101/i })).not.toBeInTheDocument();
     expect(screen.getByText("1-100 van 125 codeckandidaten getoond")).toBeInTheDocument();
-    expect(fetchSpy.mock.calls[0]?.[0].toString()).toContain("limit=100");
+    // The system signal reads its own endpoints on every route; the first priorities read is the bounded page.
+    expect(fetchSpy.mock.calls.find(([value]) => String(value).startsWith("/api/platform/priorities"))?.[0].toString()).toContain("limit=100");
 
     fireEvent.click(screen.getByRole("button", { name: "Nog 25 laden" }));
 
     await waitFor(() => expect(screen.getByRole("button", { name: /Movie 125/i })).toBeInTheDocument(), { timeout: 15_000 });
     expect(fetchSpy.mock.calls.some(([value]) => String(value).includes("offset=100"))).toBe(true);
     expect(screen.getByText("1-125 van 125 codeckandidaten getoond")).toBeInTheDocument();
-  });
+  }, 45_000);
 
   it("disambiguates films with the same title by showing the release year in the browser list", async () => {
+    // Bibliotheek opens De wand since the wall; this test starts on the film list itself.
+    window.history.replaceState({}, "", "/films");
     const payload = createDuplicateTitleFilmPayload();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
@@ -1828,14 +1978,14 @@ describe("App", () => {
 
     render(<App />);
 
-    fireEvent.click(await screen.findByRole("link", { name: /^Bibliotheek( \(|$)/ }));
-
     expect(await screen.findByRole("heading", { name: "Films" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Scream \(1996\)/i })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: /Scream \(2022\)/i })).toBeInTheDocument();
   });
 
   it("keeps technical file details out of the priority list while preserving title context", async () => {
+    // The view these assertions read; the films and codec chances open on the shelves by default since De plank.
+    window.localStorage.setItem("media-fidelity:library-view", "list");
     window.history.replaceState({}, "", "/priorities");
     const payload = createPriorityHeavyPayload();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -1883,7 +2033,350 @@ describe("App", () => {
 
     render(<App />);
 
-    expect(await screen.findByRole("heading", { name: "Te doen" })).toBeInTheDocument();
-    expect((await screen.findAllByText(/\d+ fysieke bestanden/)).length).toBeGreaterThan(0);
+    expect(await screen.findByRole("heading", { name: "Voor jou" })).toBeInTheDocument();
+    // The shell snapshot is shown: Net binnen is loaded, not unknown (the file count left Overzicht with its page header).
+    const recent = await screen.findByRole("region", { name: "Net binnen" });
+    expect(within(recent).queryByText("onbekend")).toBeNull();
+    expect(within(recent).queryByText("De bibliotheek is nog niet geladen.")).toBeNull();
+  });
+
+  describe("an honest signal after an error or an action", () => {
+    const activityPayload = { generatedAt: "2026-07-09T10:00:00.000Z", audit: { available: true, status: "idle", phase: "idle", phaseLabel: "Idle", completed: 0, total: 0, percent: 0, currentFile: null, startedAt: null, updatedAt: null, elapsedSeconds: null, etaSeconds: null, throughputPerHour: null, freshnessSeconds: null } };
+    const transcode = { id: "w1", type: "transcodegpu", file: "/mnt/media/Films/A.mkv", progress: 40, fps: 30, eta: "5m", stage: "AV1 encode", startedAt: null, sourceSizeBytes: null, outputSizeBytes: null };
+    const node = (paused = false) => ({ id: "node", name: "GPU node", paused, workers: 1, activeWorkers: paused ? 0 : 1, gpuWorkers: 1, cpuWorkers: 0, healthCheckWorkers: 0, active: paused ? [] : [transcode] });
+    const tdarrPayload = (paused = false) => ({
+      configured: true, reachable: true, version: "2.86.01", queue: [], error: null, nodes: [node(paused)],
+      globalPause: { paused: false, reason: null, checkedAt: new Date().toISOString(), stale: false, error: null },
+      qualityReporting: { ready: true, configuredFlows: 1, requiredFlows: 1, missingLibraries: [], error: null },
+    });
+    type Sources = { quality: boolean; tdarr: boolean; paused: boolean };
+    /** Every source answers until its flag says it fails; the counts of reads per endpoint are kept. */
+    function serve(sources: Sources) {
+      return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const url = new URL(String(input), "http://localhost");
+        const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+        const fail = { ok: false, status: 502, json: async () => ({}) } as Response;
+        if (url.pathname === "/api/platform/quality-control") return sources.quality ? ok(createQualityControlPayload()) : fail;
+        if (url.pathname === "/api/platform/activity") return ok(activityPayload);
+        if (url.pathname === "/api/operations/tdarr") return sources.tdarr ? ok(tdarrPayload(sources.paused)) : fail;
+        if (url.pathname === "/api/operations/tdarr/source-problems") return ok({ items: [] });
+        if (url.pathname === "/api/operations/tdarr/nodes/node" && init?.method === "PATCH") {
+          sources.paused = JSON.parse(String(init.body)).paused;
+          return ok({ node: node(sources.paused), changed: true });
+        }
+        if (url.pathname === "/api/platform/films") return ok(createMediaWorkspacePayload(createDashboardPayload(), "films"));
+        if (url.pathname.startsWith("/api/operations/")) return fail;
+        return ok(createShellSnapshot());
+      });
+    }
+    const reads = (spy: ReturnType<typeof serve>, path: string) => spy.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === path).length;
+    const blocker = () => screen.getByRole("region", { name: "Blokkade" });
+    const STALE_LINE = /Laatst bijgewerkt om \d{2}:\d{2}\. Wat van Tdarr komt, is onbekend\./;
+
+    it("marks the signal unconfirmed when the Tdarr read fails after a success", async () => {
+      window.history.replaceState({}, "", "/processing?tab=nu");
+      const sources = { quality: true, tdarr: true, paused: false };
+      serve(sources);
+      render(<App />);
+      expect(await screen.findByText(/^Live · Tdarr/)).toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Blokkade" })).toBeNull();
+
+      sources.tdarr = false;
+      fireEvent.click(await screen.findByRole("button", { name: "Vernieuwen" }));
+      // De plank: the strip with its dashes is gone; the blocker line says what is unknown, on every route.
+      await waitFor(() => expect(blocker()).toHaveTextContent(STALE_LINE));
+      expect(document.querySelector(".rk-live__time")).toHaveTextContent(/^verouderd · /);
+      expect(document.querySelector(".rk-live__dot")).toHaveAttribute("data-breathing", "false");
+      // The last snapshot may stay readable on Verwerking, but it is not called live any more.
+      expect(screen.queryByText(/^Live · Tdarr/)).not.toBeInTheDocument();
+    });
+
+    it("shows stale quality counts as unknown on every route", async () => {
+      window.history.replaceState({}, "", "/films");
+      const sources = { quality: true, tdarr: true, paused: false };
+      const spy = serve(sources);
+      render(<App />);
+      await waitFor(() => expect(reads(spy, "/api/platform/quality-control")).toBeGreaterThan(0));
+      await waitFor(() => expect(document.querySelector(".rk-live__time")).not.toHaveTextContent(/—/));
+      expect(screen.queryByRole("region", { name: "Blokkade" })).toBeNull();
+
+      sources.quality = false;
+      fireEvent.click(await screen.findByRole("button", { name: "Vernieuwen" }));
+      // Bibliotheek: the failed quality read is no longer shown as fresh. De plank: the strip with its dashes is gone;
+      // the blocker line names the age of the data.
+      await waitFor(() => expect(blocker()).toHaveTextContent(STALE_LINE));
+      expect(document.querySelector(".rk-live__time")).toHaveTextContent(/^verouderd · /);
+      // Instellingen: the same.
+      fireEvent.click(screen.getAllByRole("link", { name: "Instellingen" })[0]!);
+      await waitFor(() => expect(window.location.pathname).toBe("/settings"));
+      expect(blocker()).toHaveTextContent(STALE_LINE);
+      expect(document.querySelector(".rk-live__time")).toHaveTextContent(/^verouderd · /);
+    });
+
+    it("Vernieuwen also refreshes live operations and source problems", async () => {
+      const spy = serve({ quality: true, tdarr: true, paused: false });
+      render(<App />);
+      await screen.findByRole("heading", { name: "Voor jou" });
+      await waitFor(() => expect(reads(spy, "/api/operations/tdarr/source-problems")).toBeGreaterThan(0));
+      const before = ["/api/platform/activity", "/api/operations/tdarr", "/api/operations/tdarr/source-problems", "/api/platform/quality-control"].map((path) => reads(spy, path));
+      fireEvent.click(await screen.findByRole("button", { name: "Vernieuwen" }));
+      await waitFor(() => {
+        const after = ["/api/platform/activity", "/api/operations/tdarr", "/api/operations/tdarr/source-problems", "/api/platform/quality-control"].map((path) => reads(spy, path));
+        after.forEach((count, index) => expect(count).toBeGreaterThan(before[index]!));
+      });
+    });
+
+    it("refreshes the signal and the sentence right after pausing the node", async () => {
+      window.history.replaceState({}, "", "/processing?tab=beheer");
+      const sources = { quality: true, tdarr: true, paused: false };
+      const spy = serve(sources);
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Pauzeer node" }));
+      const before = ["/api/operations/tdarr", "/api/platform/quality-control", "/api/operations/tdarr/source-problems"].map((path) => reads(spy, path));
+      fireEvent.click(screen.getByRole("button", { name: "Bevestig pauzeren" }));
+      // No poll interval passes: the action itself reads the signal again, and the block follows it.
+      // De plank: the strip that showed "Bezig 0" is gone; the reads below prove the signal was read again.
+      expect(await screen.findByRole("button", { name: "Hervat node" })).toBeInTheDocument();
+      const after = ["/api/operations/tdarr", "/api/platform/quality-control", "/api/operations/tdarr/source-problems"].map((path) => reads(spy, path));
+      after.forEach((count, index) => expect(count).toBeGreaterThan(before[index]!));
+    });
+
+    it("a dashboard read error is not called Bronwaarschuwing and is announced once", async () => {
+      const sources = { quality: true, tdarr: true, paused: false };
+      serve(sources);
+      render(<App />);
+      await screen.findByRole("heading", { name: "Voor jou" });
+      sources.quality = false;
+      fireEvent.click(await screen.findByRole("button", { name: "Vernieuwen" }));
+      await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(1));
+      // The sources (Sonarr, Radarr) are fine: the dashboard backend failed. No source warning, no sync banner.
+      expect(screen.queryByText("Bronwaarschuwing")).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Synchronisatiestatus" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Bronnen vragen aandacht/)).not.toBeInTheDocument();
+      expect(screen.getByRole("alert")).toHaveTextContent("De laatst geladen gegevens blijven zichtbaar");
+    });
+  });
+
+  describe("De wand on /bibliotheek", () => {
+    const GB = 1e9;
+    const TB = 1e12;
+    /** Films fill three shelves (2,43 TB); Andor alone fills three shelves of series (2,3 TB). */
+    function createWallPayload(): LibraryWallPayload {
+      const filler = (index: number): WallFilm => ({ id: 1000 + index, title: `Vulfilm ${index + 1}`, year: "2020", bytes: 100 * GB, status: "av1", codec: "av1", posterUrl: null, resolution: "1080p" });
+      const films: WallFilm[] = [
+        { id: 101, title: "Dune: Part Two", year: "2024", bytes: 30 * GB, status: "non-av1", codec: "h265", posterUrl: null, resolution: "2160p" },
+        ...Array.from({ length: 24 }, (_, index) => filler(index)),
+      ];
+      const series = [{ id: "series:andor::mnt/series/andor", title: "Andor", episodes: 2, bytes: 2.3 * TB, av1Bytes: 1.1 * TB, hevcBytes: 1.2 * TB, h264Bytes: 0, otherBytes: 0, unknownBytes: 0, posterUrl: null }];
+      return {
+        generatedAt: "2026-12-17T10:00:00.000Z",
+        totals: { bytes: 4.73 * TB, av1Bytes: 0, hevcBytes: 0, h264Bytes: 0, otherBytes: 0, unknownBytes: 0, films: { count: films.length, bytes: 2.43 * TB }, series: { count: 1, bytes: 2.3 * TB } },
+        films,
+        series,
+        unsized: { films: 0, episodes: 0 },
+      };
+    }
+    const downedArray = {
+      configured: true, reachable: true, version: "2.86.01", queue: [], error: null, nodes: [],
+      globalPause: { paused: false, reason: null, checkedAt: new Date().toISOString(), stale: false, error: null },
+      qualityReporting: { ready: true, configuredFlows: 1, requiredFlows: 1, missingLibraries: [], error: null },
+      arrayState: { known: true, dataHealthy: false, problems: [{ slot: 7, disk: "disk7", status: "DISK_DSBL" }] },
+    };
+    function serveWall(options: { arrayDown?: boolean } = {}) {
+      const base = createDashboardPayload();
+      return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = new URL(String(input), "http://localhost");
+        const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+        if (url.pathname === "/api/platform/library/wall") return ok(createWallPayload());
+        if (url.pathname === "/api/platform/films") return ok(createMediaWorkspacePayload(base, "films", { selectedId: Number(url.searchParams.get("selectedId")) }));
+        if (url.pathname === "/api/platform/series") return ok(createSeriesWorkspacePayload());
+        if (url.pathname === "/api/platform/series/detail") return ok(createSeriesDetailPayload());
+        if (url.pathname === "/api/platform/quality-control") return ok(createQualityControlPayload());
+        if (url.pathname === "/api/operations/tdarr" && options.arrayDown) return ok(downedArray);
+        if (url.pathname === "/api/platform/activity" && options.arrayDown) return ok({ generatedAt: "2026-07-09T10:00:00.000Z", audit: { available: true, status: "idle", phase: "idle", phaseLabel: "Idle", completed: 0, total: 0, percent: 0, currentFile: null, startedAt: null, updatedAt: null, elapsedSeconds: null, etaSeconds: null, throughputPerHour: null, freshnessSeconds: null } });
+        if (url.pathname === "/api/operations/tdarr/source-problems") return ok({ items: [] });
+        if (url.pathname.startsWith("/api/operations/") || url.pathname === "/api/platform/activity") return { ok: false, status: 503, json: async () => ({}) } as Response;
+        return ok(createShellSnapshot());
+      });
+    }
+    const params = () => new URLSearchParams(window.location.search);
+    const shelfButton = (number: number) => screen.getByRole("button", { name: new RegExp(`^Plank ${number}, `) });
+
+    it("kind, filters and zoom live in the URL", async () => {
+      window.history.replaceState({}, "", "/bibliotheek");
+      serveWall();
+      const push = vi.spyOn(window.history, "pushState");
+      const replace = vi.spyOn(window.history, "replaceState");
+      render(<App />);
+      await screen.findByRole("button", { name: /^Plank 3, films/ });
+      expect(document.title).toBe("Bibliotheek · Media Codec");
+      expect(within(screen.getByRole("navigation", { name: "Hoofdnavigatie" })).getByRole("link", { name: "Bibliotheek" })).toHaveAttribute("aria-current", "page");
+
+      // Choosing Series is a step of its own in the history.
+      fireEvent.click(screen.getByRole("tab", { name: /^Series/ }));
+      expect(window.location.pathname).toBe("/bibliotheek");
+      expect(window.location.search).toBe("?soort=series");
+      expect(push).toHaveBeenLastCalledWith(expect.anything(), "", "/bibliotheek?soort=series");
+      expect(await screen.findByRole("button", { name: /^Plank 1, series/ })).toBeInTheDocument();
+
+      // A filter replaces the entry, so Back is not flooded with every click.
+      const pushes = push.mock.calls.length;
+      fireEvent.click(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Nog om te zetten" }));
+      expect(params().get("status")).toBe("niet");
+      expect(params().get("soort")).toBe("series");
+      expect(push.mock.calls.length).toBe(pushes);
+      expect(replace).toHaveBeenLastCalledWith(expect.anything(), "", "/bibliotheek?soort=series&status=niet");
+
+      // Back to the films: the status exists there too and stays.
+      fireEvent.click(screen.getByRole("tab", { name: /^Films/ }));
+      expect(window.location.search).toBe("?status=niet");
+
+      // Shelf 3 zooms in; choosing a title is one more step.
+      fireEvent.click(await screen.findByRole("button", { name: /^Plank 3, films/ }));
+      expect(params().get("plank")).toBe("3");
+      expect(await screen.findByRole("region", { name: "Plank 3 van dichtbij" })).toBeInTheDocument();
+      const spines = within(screen.getByRole("group", { name: "Ruggen van plank 3" })).getAllByRole("button");
+      fireEvent.click(spines[spines.length - 1]!);
+      expect(params().get("titel")).toMatch(/^film:\d+$/);
+      expect(params().get("plank")).toBe("3");
+      expect(push).toHaveBeenLastCalledWith(expect.anything(), "", expect.stringMatching(/^\/bibliotheek\?plank=3&titel=film%3A\d+&status=niet$/));
+
+      // Browser back: first the choice goes, then the zoom; the wall comes back with focus on shelf 3.
+      await act(async () => { window.history.back(); await new Promise((resolve) => window.setTimeout(resolve, 30)); });
+      await waitFor(() => expect(params().get("titel")).toBeNull());
+      expect(screen.getByRole("region", { name: "Plank 3 van dichtbij" })).toBeInTheDocument();
+      await act(async () => { window.history.back(); await new Promise((resolve) => window.setTimeout(resolve, 30)); });
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Plank 3 van dichtbij" })).toBeNull());
+      expect(window.location.search).toBe("?status=niet");
+      await waitFor(() => expect(shelfButton(3)).toHaveFocus());
+      expect(shelfButton(3)).toHaveAttribute("tabindex", "0");
+    });
+
+    it("opens a zoom with its filter straight from the address", async () => {
+      window.history.replaceState({}, "", "/bibliotheek?soort=series&plank=3&status=niet&codec=h264");
+      serveWall();
+      render(<App />);
+      const zoom = await screen.findByRole("region", { name: "Plank 3 van dichtbij" });
+      expect(zoom).toHaveTextContent("Series");
+      expect(within(zoom).getByRole("group", { name: "Ruggen van plank 3" })).toBeInTheDocument();
+      expect(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Nog om te zetten" })).toHaveAttribute("aria-pressed", "true");
+      // Opening it did not rewrite the address.
+      expect(window.location.search).toBe("?soort=series&plank=3&status=niet&codec=h264");
+      // The wall's codec is not a filter of the lists: the links of the bar stay clean.
+      expect(screen.getAllByRole("link", { name: /^Overzicht( \(|$)/ })[0]).toHaveAttribute("href", "/");
+
+      // "← Hele wand" is a step back to the wall that keeps kind and filter, with focus on the shelf it left.
+      fireEvent.click(within(zoom).getByRole("button", { name: "← Hele wand" }));
+      expect(window.location.search).toBe("?soort=series&status=niet&codec=h264");
+      await waitFor(() => expect(shelfButton(3)).toHaveFocus());
+    });
+
+    it("the list links carry filters", async () => {
+      window.history.replaceState({}, "", "/bibliotheek?q=dune&status=niet&codec=hevc&res=4k");
+      const spy = serveWall();
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Alle films als lijst" }));
+      expect(window.location.pathname).toBe("/films");
+      // Mapped where the list has the filter; the wall's own bands (resolution, size) are not invented into it.
+      expect(params().get("search")).toBe("dune");
+      expect(params().get("status")).toBe("non-av1");
+      expect(params().get("codec")).toBe("h265");
+      expect(params().get("resolution")).toBeNull();
+      expect(await screen.findByRole("heading", { level: 1, name: "Films" })).toBeInTheDocument();
+      await waitFor(() => expect(spy.mock.calls.some(([input]) => { const url = new URL(String(input), "http://localhost"); return url.pathname === "/api/platform/films" && url.searchParams.get("status") === "non-av1" && url.searchParams.get("codec") === "h265"; })).toBe(true));
+      // The Bibliotheek destination stays current on the list.
+      expect(within(screen.getByRole("navigation", { name: "Hoofdnavigatie" })).getByRole("link", { name: "Bibliotheek" })).toHaveAttribute("aria-current", "page");
+      expect(within(screen.getByRole("navigation", { name: "Hoofdnavigatie" })).getByRole("link", { name: "Bibliotheek" })).toHaveAttribute("href", "/films?search=dune&status=non-av1&codec=h265");
+
+      // Back on the wall; Deels omgezet has no counterpart in the series list and is left out.
+      cleanup();
+      window.history.replaceState({}, "", "/bibliotheek?soort=series&status=deels&codec=h264");
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Alle series als lijst" }));
+      expect(window.location.pathname).toBe("/series");
+      expect(params().get("status")).toBeNull();
+      expect(params().get("codec")).toBe("h264");
+
+      // The series list's status av1 means "has an AV1 episode", not "Helemaal AV1": it is not passed along.
+      cleanup();
+      window.history.replaceState({}, "", "/bibliotheek?soort=series&status=av1");
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Alle series als lijst" }));
+      expect(window.location.pathname).toBe("/series");
+      expect(params().get("status")).toBeNull();
+
+      // For films "Al in AV1" means the same in the list.
+      cleanup();
+      window.history.replaceState({}, "", "/bibliotheek?status=av1");
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Alle films als lijst" }));
+      expect(params().get("status")).toBe("av1");
+    });
+
+    it("Escape that lets a chosen title go replaces the history entry", async () => {
+      window.history.replaceState({}, "", "/bibliotheek?plank=3&titel=film%3A101");
+      serveWall();
+      render(<App />);
+      const zoom = await screen.findByRole("region", { name: "Plank 3 van dichtbij" });
+      const push = vi.spyOn(window.history, "pushState");
+      const replace = vi.spyOn(window.history, "replaceState");
+      const chosen = within(within(zoom).getByRole("group", { name: "Ruggen van plank 3" })).getByRole("button", { pressed: true });
+      fireEvent.keyDown(chosen, { key: "Escape" });
+      expect(window.location.search).toBe("?plank=3");
+      expect(push).not.toHaveBeenCalled();
+      expect(replace).toHaveBeenLastCalledWith(expect.anything(), "", "/bibliotheek?plank=3");
+    });
+
+    it("a status Onbekend the kind cannot offer falls back to Alles, also in the address", async () => {
+      window.history.replaceState({}, "", "/bibliotheek?status=onbekend&q=dune");
+      serveWall();
+      const push = vi.spyOn(window.history, "pushState");
+      const replace = vi.spyOn(window.history, "replaceState");
+      render(<App />);
+      await screen.findByRole("button", { name: /^Plank 3, films/ });
+      const status = screen.getByRole("group", { name: "Status" });
+      expect(within(status).queryByRole("button", { name: "Onbekend" })).toBeNull();
+      expect(within(status).getByRole("button", { name: "Alles" })).toHaveAttribute("aria-pressed", "true");
+      await waitFor(() => expect(window.location.search).toBe("?q=dune"));
+      expect(replace).toHaveBeenLastCalledWith(expect.anything(), "", "/bibliotheek?q=dune");
+      expect(push).not.toHaveBeenCalled();
+
+      // The same in a zoom.
+      cleanup();
+      window.history.replaceState({}, "", "/bibliotheek?soort=series&plank=1&status=onbekend");
+      render(<App />);
+      await screen.findByRole("region", { name: "Plank 1 van dichtbij" });
+      expect(within(screen.getByRole("group", { name: "Status" })).getByRole("button", { name: "Alles" })).toHaveAttribute("aria-pressed", "true");
+      await waitFor(() => expect(window.location.search).toBe("?soort=series&plank=1"));
+    });
+
+    it("Dossier openen goes to the existing detail", async () => {
+      window.history.replaceState({}, "", "/bibliotheek?plank=1&titel=film%3A101");
+      const spy = serveWall();
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Dossier openen" }));
+      expect(window.location.pathname).toBe("/films");
+      await waitFor(() => expect(spy.mock.calls.some(([input]) => { const url = new URL(String(input), "http://localhost"); return url.pathname === "/api/platform/films" && url.searchParams.get("selectedId") === "101"; })).toBe(true));
+      expect(await within(await screen.findByLabelText("Mediadetails")).findByRole("heading", { name: "Dune: Part Two" })).toBeInTheDocument();
+      expect(screen.queryByText(/Geen titel gekozen/)).not.toBeInTheDocument();
+
+      cleanup();
+      window.history.replaceState({}, "", "/bibliotheek?soort=series&plank=1&titel=serie%3Aseries%3Aandor%3A%3Amnt%2Fseries%2Fandor");
+      render(<App />);
+      fireEvent.click(await screen.findByRole("button", { name: "Dossier openen" }));
+      expect(window.location.pathname).toBe("/series");
+      expect(await screen.findByRole("button", { name: /^Andor,/ })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("the blocker line stays above the wall", async () => {
+      window.history.replaceState({}, "", "/bibliotheek");
+      serveWall({ arrayDown: true });
+      render(<App />);
+      const wall = await screen.findByRole("region", { name: "De wand" });
+      const blocker = () => screen.getByRole("region", { name: "Blokkade" });
+      await waitFor(() => expect(blocker()).toHaveTextContent("Array niet volledig"));
+      expect(blocker()).toHaveAttribute("data-blocked", "true");
+      expect(blocker().compareDocumentPosition(wall) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
   });
 });

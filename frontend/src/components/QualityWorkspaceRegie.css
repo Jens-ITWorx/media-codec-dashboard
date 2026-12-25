@@ -1,15 +1,13 @@
 /* Kwaliteit (Regiekamer spec 6.3). Tokens only: no literal colours, no !important,
    only the three system breakpoints (designSystemBudget.test.ts). The blocks that
-   keep their own component (playback, AV1 verification, evidence facets, pilot,
-   exact status, follow-ups, audit status, poster cards and the evidence panels
-   inside the dossier) keep their legacy classes for now.
+   keep their own component (playback, AV1 check, facets, pilot, exact status,
+   follow-ups, audit status, posters, dossier evidence) keep legacy classes.
    Selectors carry two classes where a legacy `.dashboard button|input|select|small|dt`
    rule (one class and one element, loaded later) would otherwise win. The dossier
-   and the file picker also render in the drawer, outside `.kw` and `.dashboard`:
-   their selectors start at `.kw-dossier` or `.kw-pick`. */
+   and the file picker render in the block under the list (De plank); their
+   selectors still start at `.kw-dossier` or `.kw-pick`. */
 
-/* One column that never grows past the page: a legacy block with a wide min-content (the exact-status drawer) stretched
-   it to 562 px on a phone. */
+/* One column, never wider than the page: the exact-status drawer once stretched it to 562 px on a phone. */
 .kw { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-4); min-width: 0; color: var(--ds-text); font-family: var(--ds-font); }
 .kw--loading { gap: var(--ds-space-5); }
 .kw .ds-button, .kw-dossier .ds-button, .kw-pick .ds-button, .kw-side__error .ds-button { font-size: var(--ds-text-sm); }
@@ -20,7 +18,8 @@
 .kw-error {
   display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0;
   padding: var(--ds-space-3) var(--ds-space-4);
-  border: 1px solid var(--ds-danger); border-radius: var(--ds-radius-sm);
+  border-left: 2px solid var(--ds-danger);
+  background: var(--ds-raised);
   overflow-wrap: anywhere;
 }
 .kw-error strong { color: var(--ds-danger); font-weight: var(--ds-weight-strong); }
@@ -32,37 +31,29 @@
   overflow-wrap: anywhere;
 }
 
-/* Filter row (Afwerking slice 3): segments, decision tabs, search, sorting and Meer filters on one row with one
-   control height, bottoms aligned under the field labels; the active filters below it. */
-.kw-filters { display: grid; gap: var(--ds-space-3); min-width: 0; padding-bottom: var(--ds-space-3); border-bottom: 1px solid var(--ds-line); }
-.kw-filters__row { display: flex; flex-wrap: wrap; align-items: end; gap: var(--ds-space-2) var(--ds-space-4); min-width: 0; }
-/* The Filters button exists on a phone only (rule after `.kw .kw-chip`); wider, the wrappers give their controls to
-   the row unchanged. */
-.kw-filters__views, .kw-filters__more { display: contents; }
+/* Search and one control for the advanced views, quick filters and sorting. */
+.kw-filters { display: grid; gap: var(--ds-space-3); min-width: 0; }
+.kw-filters__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2) var(--ds-space-4); min-width: 0; }
 .kw-filters__count {
   min-width: var(--ds-space-4); padding: 0 var(--ds-space-1); border-radius: var(--ds-radius-sm);
   background: var(--ds-accent); color: var(--ds-on-accent); font-size: var(--ds-text-xs); font-variant-numeric: tabular-nums; text-align: center;
 }
-.kw-seg { display: inline-flex; flex: none; max-width: 100%; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); overflow-x: auto; }
+.kw-seg { display: inline-flex; flex: none; gap: var(--ds-space-1); max-width: 100%; overflow-x: auto; }
 .kw .kw-seg button {
   min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
-  border: 0; border-radius: 0; background: none; color: var(--ds-text-subtle);
-  font: 600 var(--ds-text-sm) / 1 var(--ds-font); white-space: nowrap; cursor: pointer;
+  border: 0; border-radius: var(--ds-radius-sm); background: none; color: var(--ds-text-muted);
+  font: var(--ds-weight-regular) var(--ds-text-sm) / 1 var(--ds-font); white-space: nowrap; cursor: pointer;
 }
-/* The segment draws a 1px border around its buttons: the whole segment is as tall as a chip or a field. */
-.kw .kw-filters .kw-seg button { min-height: calc(var(--ds-control-height) - 2px); }
-.kw .kw-seg button + button { border-left: 1px solid var(--ds-line); }
 .kw .kw-seg button:hover { color: var(--ds-text); }
-.kw .kw-seg button:focus-visible, .kw .kw-chip:focus-visible { outline: none; box-shadow: var(--ds-focus); }
-/* The chosen segment is raised and underlined, so it does not depend on colour alone. */
-.kw .kw-seg button[aria-pressed="true"], .kw .kw-seg button[aria-current="page"] {
-  background: var(--ds-raised); color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent);
-}
+.kw .kw-chip:focus-visible { outline: none; box-shadow: var(--ds-focus); }
+/* The chosen word stands in an ink frame, as in every filter row, so it does not depend on colour alone. */
+.kw .kw-seg button:is([aria-pressed="true"], [aria-current="page"]) { color: var(--ds-text); box-shadow: inset 0 0 0 1px var(--ds-text); }
+.kw .kw-seg button:focus-visible, .kw .kw-seg button:is([aria-pressed="true"], [aria-current="page"]):focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--ds-accent); }
 .kw-chips { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); min-width: 0; }
 .kw .kw-chip {
   display: inline-flex; align-items: center; gap: var(--ds-space-1);
   min-height: var(--ds-control-height); padding: var(--ds-space-1) var(--ds-space-3);
-  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-sm);
   background: none; color: var(--ds-text-muted);
   font: var(--ds-weight-regular) var(--ds-text-sm) / var(--ds-leading-tight) var(--ds-font);
   font-variant-numeric: tabular-nums; text-align: left; cursor: pointer;
@@ -70,16 +61,58 @@
 .kw .kw-chip:hover { border-color: var(--ds-accent); color: var(--ds-text); }
 .kw .kw-chip[aria-pressed="true"], .kw .kw-chip[aria-expanded="true"] { border-color: var(--ds-accent); background: var(--ds-accent-soft); color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
 /* After the chosen states: a focused chosen segment or chip shows the ring, not only its underline. */
-.kw .kw-seg button[aria-pressed="true"]:focus-visible, .kw .kw-seg button[aria-current="page"]:focus-visible, .kw .kw-chip[aria-pressed="true"]:focus-visible, .kw .kw-chip[aria-expanded="true"]:focus-visible { box-shadow: var(--ds-focus); }
+.kw .kw-chip[aria-pressed="true"]:focus-visible, .kw .kw-chip[aria-expanded="true"]:focus-visible { box-shadow: var(--ds-focus); }
 .kw .kw-chip--reset { border-color: transparent; color: var(--ds-accent); }
-.kw .kw-filters__toggle { display: none; }
+.kw .kw-filters__toggle { display: inline-flex; }
+.kw-filters:not(.kw-filters--open) :is(.kw-filters__views, .kw-filters__more, .kw-filters__row > .kw-chips) { display: none; }
+.kw-filters__row > :is(.kw-filters__views, .kw-filters__more, .kw-chips) { order: 1; }
+.kw-filters__views, .kw-filters__more { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: var(--ds-space-2); }
+.kw-filters__views { flex: 1 1 100%; }
+.kw-field--search { max-width: 34em; }
+.kw-decisions { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ds-space-3); min-width: 0; }
+.kw-decisions p { margin: 0; font-variant-numeric: tabular-nums; }
+.kw-decisions span { color: var(--ds-text-muted); font-weight: var(--ds-weight-regular); font-size: var(--ds-text-sm); }
+.kw-decisions p:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: var(--ds-space-1); }
+.kw-list .ds-section-header { align-items: center; }
+.kw-list .ds-section-header__copy { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ds-space-2); }
+.kw-list .ds-section-header__copy h2 { position: absolute; }
+.kw-list .ds-section-header__copy p { margin: 0; }
+.kw .kw-field input { background: none; }
+.kw-group__head button {
+  background: none; font: inherit; color: inherit; padding: 0; border: 0;
+  cursor: pointer; min-height: var(--ds-control-height);
+}
+.kw-group__head button:is(:hover, :focus-visible, [aria-pressed="true"]) { color: var(--ds-accent); text-decoration: underline; text-underline-offset: var(--ds-space-1); }
+.kw-group__head .kw-group__reset { color: var(--ds-accent); font-size: var(--ds-text-sm); }
+.kw .kw-list .ds-rows__row:is(:hover, :focus-within) .ds-reveal-row { opacity: 1; }
+/* The names of the columns; on a phone the cells name themselves. */
+.kw-list .ds-rows thead th { padding-bottom: var(--ds-space-2); color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); }
+.kw-list .ds-rows__group th { padding-top: var(--ds-space-2); }
+.kw-list .ds-rows__row .kw-cell__name { font-weight: var(--ds-weight-regular); }
+.kw-list .kw-list__legend { max-width: 100%; }
+.kw-list .ds-rows__row .kw-cell--end .ds-tag { background: none; padding: 0; color: var(--ds-text-muted); }
+.kw-block .kw-dossier { overflow-wrap: anywhere; }
+.kw-block .kw-dossier :is(.quality-passport, .quality-playback-evidence, .quality-secondary-analysis) { min-width: 0; }
+.kw :is(.quality-followups-drawer, .quality-advice-drawer, .quality-audit-status, .quality-filter-drawer, .quality-pilot-builder) {
+  border: 0; border-radius: 0; border-top: 1px solid var(--ds-line); background: none; box-shadow: none;
+}
+.kw :is(.quality-followups-drawer, .quality-advice-drawer, .quality-audit-status, .quality-filter-drawer) > summary {
+  padding-inline: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-regular);
+}
+.kw .quality-collection-card { border: 0; border-top: 1px solid var(--ds-line); border-radius: 0; background: none; }
+.kw .quality-collection-card:focus-within, .kw .quality-collection-card:hover { border-top-color: var(--ds-accent); }
+@media (pointer: coarse) {
+  .kw-list .kw-group .ds-reveal-sec { opacity: 1; }
+  .kw-group__head button { min-height: var(--ds-tap-target); }
+}
+
 
 .kw-field { display: grid; gap: var(--ds-space-1); min-width: 0; }
 .kw-field > span, .kw-more__body > label > span { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
 .kw-field--search { flex: 1 1 240px; }
 .kw .kw-field :is(input, select), .kw .kw-more__body select, .kw-pick .kw-field select {
   width: 100%; min-width: 0; min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
-  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-sm);
   background: var(--ds-canvas); color: var(--ds-text);
   font: var(--ds-weight-regular) var(--ds-text-sm) / 1 var(--ds-font);
 }
@@ -88,7 +121,7 @@
 .kw-more[open] { flex: 1 0 100%; }
 .kw-more > summary, .kw-disc > summary {
   display: inline-flex; align-items: center; gap: var(--ds-space-2); min-height: var(--ds-control-height);
-  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: 600; cursor: pointer;
+  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); cursor: pointer;
 }
 .kw-more > summary:focus-visible, .kw-disc > summary:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
 .kw-more__body { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ds-space-3); padding-top: var(--ds-space-2); }
@@ -102,8 +135,48 @@
 .kw-active p { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .kw-active p > span, .kw .kw-active small { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
 
-/* List on the left, dossier on the right (1 : 1.15); below 1181 px the list only. */
-.kw-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; gap: var(--ds-space-6); min-width: 0; }
+/* De plank: the titles of one reason on a shelf, with the reason and what it means under it. */
+.kw-shelf { display: grid; gap: var(--ds-space-2); min-width: 0; }
+.kw-shelf__caption {
+  display: flex; flex-wrap: wrap; gap: var(--ds-space-1) var(--ds-space-2); margin: 0;
+  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums;
+}
+.kw-shelf__caption strong { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
+.kw-shelf__caption > span { flex: 1 0 100%; font-family: var(--ds-font-text); }
+/* Under the shelf: the dossier, with the reasons to its right when there is room and under it otherwise. */
+.kw-onder { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--ds-space-5); min-width: 0; }
+.kw-reasons { display: grid; gap: var(--ds-space-2); min-width: 0; }
+.kw .kw-reasons h3 { margin: 0; color: var(--ds-text); font-size: var(--ds-text-base); font-weight: var(--ds-weight-strong); }
+.kw-reasons ul { margin: 0; padding: 0; list-style: none; }
+.kw-reasons li { border-top: 1px solid var(--ds-line); }
+.kw .kw-reasons button {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--ds-space-4);
+  width: 100%; min-height: var(--ds-control-height); padding: var(--ds-space-2) 0; border: 0; background: none;
+  color: var(--ds-text); font: var(--ds-weight-regular) var(--ds-text-base) / var(--ds-leading-tight) var(--ds-font);
+  text-align: left; cursor: pointer;
+}
+.kw .kw-reasons button:hover span { text-decoration: underline; text-underline-offset: var(--ds-space-1); }
+/* The chosen reason: bold with an ink bar in front, so it does not depend on colour. */
+.kw .kw-reasons button[aria-pressed="true"] { font-weight: var(--ds-weight-strong); }
+.kw .kw-reasons button[aria-pressed="true"] span::before {
+  content: ""; display: inline-block; width: 8px; height: 1em; margin-right: var(--ds-space-2); background: currentColor; vertical-align: -0.15em;
+}
+.kw-reasons b { font-weight: var(--ds-weight-strong); font-variant-numeric: tabular-nums; }
+.kw .kw-reasons .kw-reasons__stop { color: var(--ds-danger); font-weight: var(--ds-weight-strong); }
+/* The block under the list or the shelf. Empty it is part of the flow and never covers anything. With a title or a
+   file chosen it stays at the bottom of the view with the dossier: at most 40% of the height, scrolling on its own. */
+.kw-block {
+  display: grid; gap: var(--ds-space-3); min-width: 0;
+  padding: var(--ds-space-3) 0; border-top: 2px solid var(--ds-text); background: var(--ds-canvas);
+}
+.kw-block--open { position: sticky; bottom: 0; z-index: 2; max-height: 40vh; overflow: auto; overscroll-behavior: contain; }
+/* Under the shelf the block already stands right below what was chosen: wider than a phone it keeps its full height
+   in the flow. */
+.kw-onder > .kw-block--open { position: static; max-height: none; overflow: visible; }
+.kw-block__empty { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.kw-block__top { display: flex; justify-content: flex-end; }
+
+.kw-cols { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--ds-space-6); min-width: 0; }
 .kw-cols--single { grid-template-columns: minmax(0, 1fr); }
 .kw-list { display: grid; gap: var(--ds-space-3); min-width: 0; }
 .kw-list__count { font-variant-numeric: tabular-nums; }
@@ -116,15 +189,14 @@
 .kw-pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2) var(--ds-space-3); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
 
 .kw-group { display: grid; gap: 2px; min-width: 0; }
-.kw-group__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ds-space-1) var(--ds-space-3); }
-.kw .kw-group h3 { margin: 0; color: var(--ds-text); font-size: var(--ds-text-base); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.kw-group__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-1) var(--ds-space-3); }
+.kw .kw-group h3 { margin: 0; color: var(--ds-text); font-size: var(--ds-text-base); font-weight: var(--ds-weight-regular); line-height: var(--ds-leading-tight); }
 .kw-group__head > span { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-regular); font-variant-numeric: tabular-nums; }
-.kw-group p { max-width: var(--ds-measure); margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-regular); line-height: var(--ds-leading-body); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
+.kw-group p { max-width: 100%; margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-regular); line-height: var(--ds-leading-body); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
 
 .kw-cell { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .kw-cell--end { justify-items: end; }
 .kw .kw-cell--end .ds-tag { white-space: nowrap; }
-.kw-dossier-note { margin: 0 0 var(--ds-space-3); padding: var(--ds-space-2) var(--ds-space-3); border-left: 2px solid var(--ds-line); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
 .kw-cell__name { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
 .kw-cell__text { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
 
@@ -132,11 +204,10 @@
 .kw-posters__group { display: grid; gap: var(--ds-space-3); min-width: 0; }
 /* The chosen title in the poster view, marked like the chosen row: edge and underline, not colour alone. */
 .kw .quality-collection-card footer button[aria-pressed="true"] { border-color: var(--ds-accent); color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
-.kw .quality-collection-card footer button[aria-pressed="true"]:focus-visible { outline: 2px solid var(--ds-accent); outline-offset: 2px; }
+.kw .quality-collection-card footer button[aria-pressed="true"]:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: 3px; }
 
-.kw-side { display: grid; gap: var(--ds-space-3); min-width: 0; }
 .kw-side__status { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
-/* A failed load of the chosen dossier, in the column or in the drawer (outside `.kw`). */
+/* A failed load of the chosen dossier, in the block under the list. */
 .kw-side__error {
   display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0; padding: var(--ds-space-3) var(--ds-space-4);
   border: 1px solid var(--ds-danger); border-radius: var(--ds-radius-sm); font-family: var(--ds-font); overflow-wrap: anywhere;
@@ -148,8 +219,8 @@
 .kw-dossier { display: grid; gap: var(--ds-space-4); min-width: 0; color: var(--ds-text); font-family: var(--ds-font); }
 .kw-dossier__head { display: flex; align-items: flex-start; gap: var(--ds-space-4); min-width: 0; }
 .kw-dossier__identity { display: grid; gap: var(--ds-space-1); min-width: 0; }
-.kw-dossier__kind { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: 600; }
-.kw-dossier .kw-dossier__identity h2 { margin: 0; font-size: var(--ds-text-lg); font-weight: 600; line-height: var(--ds-leading-tight); overflow-wrap: anywhere; }
+.kw-dossier__kind { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); }
+.kw-dossier .kw-dossier__identity h2 { margin: 0; font-size: var(--ds-text-lg); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); overflow-wrap: anywhere; }
 .kw-dossier__facts { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-base); }
 .kw-dossier__file { margin: 0; color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font-mono); overflow-wrap: anywhere; }
 
@@ -158,7 +229,7 @@
   border-left: 3px solid var(--ds-line); background: var(--ds-raised);
 }
 .kw-verdict p { margin: 0; line-height: var(--ds-leading-body); overflow-wrap: anywhere; }
-.kw-verdict .kw-verdict__label { display: flex; align-items: center; gap: var(--ds-space-2); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: 600; }
+.kw-verdict .kw-verdict__label { display: flex; align-items: center; gap: var(--ds-space-2); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); }
 .kw-dossier .kw-verdict strong { font-weight: var(--ds-weight-strong); }
 .kw-verdict .kw-verdict__next { color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
 /* Safeguards as short tags (kort dossier); a long tag wraps instead of widening the drawer on a phone. */
@@ -167,7 +238,7 @@
 .kw-verdict__safeguards .ds-tag { height: auto; min-height: 22px; padding-block: 2px; line-height: var(--ds-leading-tight); white-space: normal; }
 .kw-verdict__more > summary {
   display: inline-flex; align-items: center; min-height: var(--ds-space-5); color: var(--ds-text-subtle);
-  font-size: var(--ds-text-xs); font-weight: 600; cursor: pointer;
+  font-size: var(--ds-text-xs); font-weight: var(--ds-weight-strong); cursor: pointer;
 }
 .kw-verdict__more > summary:hover { color: var(--ds-text); }
 .kw-verdict__more > div { display: grid; gap: var(--ds-space-2); max-width: var(--ds-measure); padding-top: var(--ds-space-1); color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
@@ -194,29 +265,37 @@
 .kw-disc__body p { margin: 0; }
 .kw-disc > .kw-chips { padding-bottom: var(--ds-space-3); }
 
-@media (min-width: 1181px) {
-  /* The dossier stays beside the row that was chosen, however far down the list that row is. */
-  .kw-side {
-    position: sticky; top: calc(var(--mf-topbar-height) + var(--ds-space-3));
-    max-height: calc(100vh - var(--mf-topbar-height) - var(--ds-space-5));
-    padding-right: var(--ds-space-2); overflow-y: auto; overscroll-behavior: contain;
-  }
-}
-
 @media (max-width: 1180px) {
   .kw-more__body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+@media (min-width: 1181px) {
+  .kw-onder { grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr); gap: var(--ds-space-6); }
+  .kw-cols:not(.kw-cols--single) { grid-template-columns: minmax(0, 1.38fr) minmax(360px, 1fr); gap: var(--ds-space-6); }
+  .kw-cols:not(.kw-cols--single) > .kw-block {
+    position: sticky; top: calc(var(--mf-topbar-height) + var(--ds-space-4)); bottom: auto;
+    max-height: calc(100vh - var(--mf-topbar-height) - var(--ds-space-6)); overflow: auto;
+    padding: 0 0 0 var(--ds-space-6); border-top: 0; border-left: 1px solid var(--ds-line);
+  }
+}
+
 @media (max-width: 780px) {
-  /* The decision tabs stay in view and scroll inside their own container; the Filters button and the search share
-     the next line; the rest opens under the button (as in Bibliotheek). The page never scrolls sideways. */
+  /* Expanded quick filters scroll within their strip. The page never scrolls sideways. */
   .kw .kw-filters__toggle { display: inline-flex; }
   .kw-filters:not(.kw-filters--open) .kw-filters__more,
   .kw-filters:not(.kw-filters--open) .kw-chips--active { display: none; }
   .kw-filters__row > .kw-chips { flex: 1 1 100%; flex-wrap: nowrap; padding-bottom: var(--ds-space-1); overflow-x: auto; }
   .kw-filters__row .kw-chip { white-space: nowrap; }
+  .kw-filters__row .kw-seg { max-width: 100%; }
+  .kw-filters__row .kw-filters__more { flex: 1 1 100%; }
   .kw-filters__views { display: flex; flex: 1 1 100%; flex-wrap: nowrap; gap: var(--ds-space-2); padding-bottom: var(--ds-space-1); overflow-x: auto; }
-  .kw .kw-seg button, .kw .kw-chip, .kw .ds-button, .kw-dossier .ds-button, .kw-pick .ds-button, .kw-side__error .ds-button, .kw .ds-rows__select,
+  /* On a phone the shelf alone fills the view: the chosen block stays in view at the bottom, as under a long list.
+     The pair under the shelf gives its parts to the column (one column here anyway), so the block can stick anywhere
+     from the shelf down. Above the bottom bar of the navigation (58 px, shell.css), never under it. */
+  .kw-onder { display: contents; }
+  .kw-onder > .kw-block--open { position: sticky; max-height: 40vh; overflow: auto; }
+  .kw-block--open { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+  .kw .kw-seg button, .kw .kw-chip, .kw .ds-button, .kw .kw-reasons button, .kw-dossier .ds-button, .kw-pick .ds-button, .kw-side__error .ds-button, .kw .ds-rows__select,
   .kw-more > summary, .kw-disc > summary, .kw-verdict__more > summary { min-height: var(--ds-tap-target); }
   .kw .kw-field :is(input, select), .kw .kw-more__body select, .kw-pick .kw-field select { min-height: var(--ds-tap-target); font-size: var(--ds-text-md); }
   .kw-field { flex: 1 1 100%; }
@@ -229,4 +308,84 @@
      alternative text): the table heading already names the column for assistive technology. */
   .kw-num[data-label]::before { content: attr(data-label) " " / ""; color: var(--ds-text-subtle); }
   .kw-dossier .kw-dossier__identity h2 { font-size: var(--ds-text-md); }
+}
+
+/* The search comes first as a quiet field, Filters is a word at the end of the
+   row; a hairline closes the row. Each title row carries a real poster and a plain file count. */
+.kw-filters__row > .kw-field--search { order: 0; flex: 0 1 260px; }
+.kw-filters__row > .kw-filters__toggle { order: 9; margin-left: auto; }
+.kw .kw-filters__toggle:not([aria-expanded="true"]) { border-color: transparent; background: none; color: var(--ds-text-muted); }
+.kw .kw-filters__toggle:not([aria-expanded="true"]):hover { border-color: var(--ds-line-strong); color: var(--ds-text); }
+.kw-list .ds-rows__row .ds-poster--thumb { width: 34px; border-radius: 2px; box-shadow: 0 4px 10px -4px var(--ds-black), 0 0 0 1px var(--ds-sheen); }
+.kw-list .ds-rows__row .kw-cell--end .ds-tag { border: 0; font-size: var(--ds-text-sm); }
+.kw-list .ds-rows__row:hover .kw-cell__name { color: var(--ds-accent); }
+.kw-decisions p { font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); }
+
+/* Vergelijkingen: one row per labelled download, the advice in words beside the title, both versions below. */
+.remux-advice { display: grid; gap: var(--ds-space-3); padding-block: var(--ds-space-3); }
+.remux-advice__intro, .remux-advice__state, .remux-row__detail { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.remux-advice__intro { max-inline-size: 72ch; }
+.remux-advice__intro code { padding: 1px 6px; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); color: var(--ds-text); font-family: var(--ds-font-mono); }
+.remux-advice__list { display: grid; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--ds-line-soft); }
+.remux-row { display: grid; gap: var(--ds-space-1); padding-block: var(--ds-space-3); border-bottom: 1px solid var(--ds-line-soft); }
+.remux-row__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--ds-space-2); }
+.remux-row__status { color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.remux-row--act .remux-row__status { color: var(--ds-text); }
+.remux-row--replace .remux-row__status { color: var(--ds-accent); }
+.remux-row__figures { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); align-items: baseline; gap: var(--ds-space-1) var(--ds-space-3); margin: 0; font-size: var(--ds-text-sm); }
+.remux-row__figures > div { display: contents; }
+.remux-row__figures dt { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.remux-row__figures dd { margin: 0; }
+.remux-row__file, .remux-advice__stamp { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); overflow-wrap: anywhere; }
+.remux-advice__count { margin-left: var(--ds-space-2); color: var(--ds-accent); font-size: var(--ds-text-sm); }
+.release-estimate { display: grid; gap: var(--ds-space-3); padding-block: var(--ds-space-3); border-bottom: 1px solid var(--ds-line-soft); }
+.release-estimate h4, .release-estimate h5 { margin: 0; }
+.release-estimate__intro, .release-estimate__state, .release-estimate__hint, .release-estimate__basis { margin: 0; max-inline-size: 72ch; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.release-estimate__hint code { padding: 1px 6px; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); color: var(--ds-text); font-family: var(--ds-font-mono); }
+.release-estimate__form { display: grid; gap: var(--ds-space-2); max-inline-size: 72ch; }
+.release-estimate__form label { display: grid; gap: var(--ds-space-1); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.release-estimate__form textarea { font-family: var(--ds-font-mono); font-size: var(--ds-text-xs); resize: vertical; }
+.release-estimate__form button { justify-self: start; }
+.release-estimate__result { display: grid; gap: var(--ds-space-2); }
+.release-estimate__verdict { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.release-estimate__verdict strong { font-size: var(--ds-text-base); }
+.release-estimate__verdict--promising strong { color: var(--ds-ok); }
+.release-estimate__verdict--doubtful strong { color: var(--ds-warning); }
+.release-estimate__verdict--not-better strong { color: var(--ds-danger); }
+.release-estimate__reasons { display: grid; gap: var(--ds-space-1); margin: 0; padding-inline-start: var(--ds-space-4); font-size: var(--ds-text-sm); }
+.release-estimate__choices { display: grid; gap: var(--ds-space-1); margin: 0; padding: var(--ds-space-2) var(--ds-space-3); border: 1px solid var(--ds-line-soft); border-radius: var(--ds-radius-sm); font-size: var(--ds-text-sm); }
+.release-estimate__choices label { display: flex; gap: var(--ds-space-2); align-items: baseline; }
+.release-estimate__facts { inline-size: 100%; max-inline-size: 72ch; border-collapse: collapse; font-size: var(--ds-text-sm); }
+.release-estimate__facts th, .release-estimate__facts td { padding: var(--ds-space-1) var(--ds-space-2); border-bottom: 1px solid var(--ds-line-soft); text-align: start; vertical-align: baseline; }
+.release-estimate__facts tbody th { color: var(--ds-text-subtle); font-weight: inherit; }
+.release-estimate__facts thead small { display: block; color: var(--ds-text-subtle); font-weight: normal; }
+.release-estimate__note { margin: 0; color: var(--ds-warning); font-size: var(--ds-text-sm); }
+.release-estimate__history { display: grid; gap: var(--ds-space-2); padding-block-start: var(--ds-space-2); border-top: 1px solid var(--ds-line-soft); }
+.release-estimate__history-head { display: flex; gap: var(--ds-space-3); align-items: baseline; max-inline-size: 72ch; }
+.release-estimate__compare { overflow-x: auto; }
+.release-estimate__compare .release-estimate__facts { max-inline-size: none; inline-size: max-content; }
+.release-estimate__compare caption { padding-block-end: var(--ds-space-1); color: var(--ds-text-muted); font-size: var(--ds-text-sm); text-align: start; }
+.release-estimate__name { font-family: var(--ds-font-mono); font-size: var(--ds-text-xs); overflow-wrap: anywhere; }
+.release-estimate__compare .release-estimate__name { display: inline-block; max-inline-size: 28ch; }
+.release-estimate__remove { margin-inline-start: var(--ds-space-1); padding: 0 var(--ds-space-1); border: 0; background: none; color: var(--ds-text-subtle); cursor: pointer; line-height: 1; }
+.release-estimate__remove:hover, .release-estimate__remove:focus-visible { color: var(--ds-danger); }
+.release-estimate__earlier { display: grid; gap: var(--ds-space-1); margin: 0; padding: 0; list-style: none; max-inline-size: 72ch; font-size: var(--ds-text-sm); }
+.release-estimate__earlier li { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); align-items: baseline; color: var(--ds-text-muted); }
+@media (max-width: 780px) {
+  .remux-row__figures { grid-template-columns: minmax(0, 1fr); row-gap: 0; }
+  .remux-row__figures dt { padding-top: var(--ds-space-1); }
+}
+.kw-next{display:flex;flex-wrap:wrap;gap:var(--ds-space-1)}
+.kw-next .ds-tag--warning{color:color-mix(in srgb,var(--ds-amber) 60%,var(--ds-text))}
+.kw :is(.kw-next, .kw-split) button{all:unset;min-width:0;cursor:pointer;border-radius:var(--ds-radius-sm)}
+.kw-next .ds-tag{white-space:normal;height:auto}
+.kw :is(.kw-next, .kw-split) button:focus-visible{box-shadow:var(--ds-focus)}
+.kw .kw-split button:hover,.kw .kw-next button:hover .ds-tag{text-decoration:underline}
+/* What the score means, what a group means and the size of a title are always readable, not only under the pointer. */
+.kw .kw-list :is(.ds-reveal-sec, .ds-reveal-row) { opacity: 1; }
+.kw .kw-list .ds-section-header { margin-bottom: 0; }
+/* A phone: the search and Filters share one row, and the lines of a title stand clear of its poster and of each other. */
+@media (max-width: 780px) {
+  .kw .kw-filters__row > .kw-field--search { flex: 1 1 0; min-width: 0; }
+  .kw .kw-list .ds-rows__row { row-gap: var(--ds-space-2); }
 }

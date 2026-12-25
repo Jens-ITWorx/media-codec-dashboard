@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isNewSource, sourcePathKey as pathKey } from "../domain/sourceUpgrades";
 import type { MediaRecord, createMediaRepository } from "../repositories/mediaRepository";
 import type { createOperationsRepository, SourceUpgradeWithBaseline } from "../repositories/operationsRepository";
 import type { QualityReportStore } from "./qualityReportStore";
@@ -13,22 +14,21 @@ export type SourceUpgradeFollowup = {
   reportItemId: string | null;
 };
 type Request = SourceUpgradeRequest & { baselinePath: string; baselineSizeBytes: number | null; baselineImportedAt: string | null };
-const pathKey = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
 
 /** A projection over durable requests and scanner evidence; never advances stored workflow state. */
 export function projectSourceUpgradeFollowup(input: {
   request: Request; media: MediaRecord | null; audit: QualityAuditItem | null;
   assessment: SourceUpgradeAssessment | null; currentFingerprint: string | null;
+  /** The current file is the platform's own transcode of the file the search was started for. */
+  ownTranscode?: boolean;
 }): SourceUpgradeFollowup {
   const { request, media, audit, assessment } = input;
   const result = (state: SourceUpgradeFollowup["state"], label: string, reason: string, checked = false): SourceUpgradeFollowup => ({ state, label, reason, checkedAt: checked ? assessment?.completedAt ?? null : null, reportItemId: checked ? audit?.id ?? null : null });
-  if (request.status === "failed" || request.status === "cancelled") return result("blocked", request.status === "failed" ? "Zoekopdracht mislukt" : "Zoekopdracht geannuleerd", "De opgeslagen zoekopdracht vraagt opvolging; er is geen geslaagde vervanging vastgesteld.");
+  if (request.status === "failed") return result("blocked", "Zoekopdracht mislukt", "De opgeslagen zoekopdracht vraagt opvolging; er is geen geslaagde vervanging vastgesteld.");
+  if (request.status === "cancelled") return result("blocked", "Geen nieuwe bron gevonden", request.detail ?? "De zoekopdracht is beëindigd zonder nieuwe bron; opnieuw zoeken kan.");
   if (!media || request.source !== media.source || request.instanceId !== media.instanceId || request.externalMediaId !== media.externalMediaId) return result("unknown", "Bronidentiteit onbekend", "De oorspronkelijke aanvraag kan niet eenduidig aan de huidige bibliotheekidentiteit worden gekoppeld.");
-  const changed = pathKey(media.path) !== pathKey(request.baselinePath)
-    || (media.sizeBytes != null && request.baselineSizeBytes != null && media.sizeBytes !== request.baselineSizeBytes)
-    || (media.lastImportedAt != null && request.baselineImportedAt != null && media.lastImportedAt !== request.baselineImportedAt);
-  if (!changed) return request.status === "detected"
-    ? result("unknown", "Bronwijziging niet meer bevestigd", "De bibliotheek toont opnieuw de oorspronkelijke bronidentiteit. Een eerdere importmelding is geen bewijs voor de huidige versie.")
+  if (!isNewSource(request, media, input.ownTranscode ?? false)) return request.status === "detected"
+    ? result("unknown", "Bronwijziging niet meer bevestigd", "De bibliotheek toont geen andere bron dan die van de aanvraag. Een eerdere importmelding is geen bewijs voor de huidige versie.")
     : result("following", "In opvolging", "De zoekopdracht bestaat; er is nog geen nieuwe bronidentiteit aangetoond.");
   const generationMatches = audit && assessment && assessment.completedAt
     && assessment.reportItemId === audit.id && pathKey(assessment.path) === pathKey(media.path)
@@ -53,7 +53,7 @@ export type SourceUpgradeFollowupPage = {
 };
 
 export function createSourceUpgradeFollowupService(deps: {
-  operationsRepository: Pick<ReturnType<typeof createOperationsRepository>, "listSourceUpgradeFollowupPage" | "getSourceUpgradeAssessment">;
+  operationsRepository: Pick<ReturnType<typeof createOperationsRepository>, "listSourceUpgradeFollowupPage" | "getSourceUpgradeAssessment" | "isOwnTranscode">;
   mediaRepository: Pick<ReturnType<typeof createMediaRepository>, "getById" | "listByCanonicalPaths">;
   reportStore: Pick<QualityReportStore, "readSnapshot">;
   mapAuditPath?: (path: string) => string;
@@ -86,7 +86,11 @@ export function createSourceUpgradeFollowupService(deps: {
         const candidates = uniqueMedia ? audits.get(pathKey(uniqueMedia.path)) ?? [] : [];
         const audit = candidates.length === 1 ? candidates[0]! : null;
         const assessment = uniqueMedia ? deps.operationsRepository.getSourceUpgradeAssessment(uniqueMedia.id) : null;
-        const initial = projectSourceUpgradeFollowup({ request, media: uniqueMedia, audit, assessment, currentFingerprint: null });
+        const project = (current: MediaRecord | null, currentFingerprint: string | null) => projectSourceUpgradeFollowup({
+          request, media: current, audit, assessment, currentFingerprint,
+          ownTranscode: current !== null && deps.operationsRepository.isOwnTranscode(request, current),
+        });
+        const initial = project(uniqueMedia, null);
         let followup = initial;
         if (initial.state === "checked" && uniqueMedia) {
           let currentFingerprint: string | null = null;
@@ -96,7 +100,7 @@ export function createSourceUpgradeFollowupService(deps: {
           // read is pending. Revalidate uniqueness along with the generation.
           const latestMatches = latestMedia ? deps.mediaRepository.listByCanonicalPaths([latestMedia.path]) : [];
           const latestUniqueMedia = latestMatches.length === 1 && latestMatches[0]?.id === latestMedia?.id ? latestMedia : null;
-          followup = projectSourceUpgradeFollowup({ request, media: latestUniqueMedia, audit, assessment, currentFingerprint });
+          followup = project(latestUniqueMedia, currentFingerprint);
         }
         items.push({ ...request, followup });
       }

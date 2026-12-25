@@ -66,7 +66,8 @@ it("previews all 396 files before confirmation and schedules only eligible items
     expect(body.items.length).toBeLessThanOrEqual(100);
     return response({ requests: body.items }, 202);
   });
-  render(<ProcessingRecovery />);
+  const onMutated = vi.fn();
+  render(<ProcessingRecovery onMutated={onMutated} />);
   await screen.findByText(/1 wachten op toelating/);
   fireEvent.click(screen.getByRole("button", { name: "Fouten opnieuw beoordelen" }));
   await screen.findByText("396 bestanden", { selector: "strong" });
@@ -77,6 +78,8 @@ it("previews all 396 files before confirmation and schedules only eligible items
   const posts = vi.mocked(apiFetch).mock.calls.filter(([, opts]) => opts?.method === "POST");
   expect(posts.map(([, opts]) => JSON.parse(String(opts?.body)).items.length)).toEqual([100, 100, 50]);
   expect(posts.flatMap(([, opts]) => JSON.parse(String(opts?.body)).items).map(x => x.mediaId)).toEqual(Array.from({ length: 250 }, (_, i) => i + 1));
+  // The strip, the sentence and Te doen are read again right away, once for the whole schedule.
+  await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1));
 });
 
 it("stops after a failed batch, keeps confirmed progress and requires a fresh review before another attempt", async () => {
@@ -87,13 +90,16 @@ it("stops after a failed batch, keeps confirmed progress and requires a fresh re
     if (String(url).endsWith("recovery-review/last")) return response({ review: null });
     return ++posts === 1 ? response({ requests: Array.from({ length: 100 }) }, 202) : response({ error: "Bron gewijzigd" }, 409);
   });
-  render(<ProcessingRecovery />);
+  const onMutated = vi.fn();
+  render(<ProcessingRecovery onMutated={onMutated} />);
   fireEvent.click(screen.getByRole("button", { name: "Fouten opnieuw beoordelen" }));
   await screen.findByRole("button", { name: "250 bestanden opnieuw inplannen" });
   fireEvent.click(screen.getByRole("button", { name: "250 bestanden opnieuw inplannen" }));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/100.*Bron gewijzigd/));
   expect(posts).toBe(2);
   expect(screen.queryByRole("button", { name: "250 bestanden opnieuw inplannen" })).not.toBeInTheDocument();
+  // 100 requests were confirmed before the failure: that changed the system, so the signal is read again.
+  expect(onMutated).toHaveBeenCalledTimes(1);
 });
 
 it("shows unavailable and empty states without claiming unknown queues are empty", async () => {
@@ -136,7 +142,8 @@ it("closes only entries with a final verdict in Tdarr and sends paths, never act
     posts.push({ url: String(url), body: JSON.parse(String(options?.body)) });
     return response({ settled: 3, results: [] });
   });
-  render(<ProcessingRecovery />);
+  const onMutated = vi.fn();
+  render(<ProcessingRecovery onMutated={onMutated} />);
   await screen.findByText(/1 wachten op toelating/);
   fireEvent.click(screen.getByRole("button", { name: "Fouten opnieuw beoordelen" }));
   fireEvent.click(await screen.findByRole("button", { name: "3 meldingen in Tdarr afsluiten" }));
@@ -145,6 +152,7 @@ it("closes only entries with a final verdict in Tdarr and sends paths, never act
   expect(posts[0]!.url).toMatch(/\/tdarr\/settle-errors$/);
   expect(posts[0]!.body).toEqual({ confirm: "SETTLE", items: [{ tdarrPath: "/mnt/Film 0.mkv" }, { tdarrPath: "/mnt/Film 1.mkv" }, { tdarrPath: "/mnt/Film 2.mkv" }] });
   expect(screen.queryByRole("button", { name: "3 meldingen in Tdarr afsluiten" })).not.toBeInTheDocument();
+  expect(onMutated).toHaveBeenCalledTimes(1);
 });
 
 it("shows the previous review with its age while the fresh review runs, and offers actions only on the fresh one", async () => {

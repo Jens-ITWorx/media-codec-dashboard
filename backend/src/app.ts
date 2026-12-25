@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { createJsonCompressionMiddleware } from "./jsonCompression";
+import { createPrecompressedAssetsMiddleware } from "./precompressedAssets";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
@@ -20,12 +22,17 @@ import { createQualityControlRouter } from "./routes/qualityControl";
 import { createQualityIntelligenceMutationRouter, createQualityIntelligenceReadRouter } from "./routes/qualityIntelligence";
 import { createActivityRouter } from "./routes/activity";
 import { createStatisticsRouter } from "./routes/statistics";
+import { createLibraryWallRouter } from "./routes/libraryWall";
 import { createCodecLabRouter } from "./routes/codecLab";
 import { createLibraryIntegrityRouter } from "./routes/libraryIntegrity";
 import type { CodecLabStore } from "./services/codecLabStore";
 import type { StatisticsSnapshotService } from "./services/statisticsSnapshotService";
+import type { createLibraryWallService } from "./services/libraryWallService";
 import type { QualityControlRepository } from "./repositories/qualityControlRepository";
 import type { QualityReportStore } from "./services/qualityReportStore";
+import { createRemuxAdviceRouter, type RemuxAdviceStore } from "./services/remuxAdviceStore";
+import { createReleaseEstimateRouter } from "./routes/releaseEstimate";
+import type { ReleaseEstimateService } from "./services/releaseEstimateService";
 import type { QualityIntelligenceService } from "./services/qualityIntelligenceService";
 import type { QualityActivityService } from "./services/qualityActivityService";
 import type { ConversionLedgerRepository } from "./repositories/conversionLedgerRepository";
@@ -60,6 +67,8 @@ export type AppDeps = {
   libraryIntegrity?: Parameters<typeof createLibraryIntegrityRouter>[0];
   integrityStartBlocker?: () => string | null;
   qualityReportStore?: QualityReportStore;
+  remuxAdviceStore?: RemuxAdviceStore;
+  releaseEstimateService?: ReleaseEstimateService;
   qualityControlRepository?: QualityControlRepository;
   qualityWorkspaceService?: QualityWorkspaceService;
   conversionLedgerRepository?: ConversionLedgerRepository;
@@ -67,6 +76,7 @@ export type AppDeps = {
   qualityIntelligenceService?: QualityIntelligenceService;
   qualityActivityService?: QualityActivityService;
   statisticsService?: Pick<StatisticsSnapshotService, "get">;
+  libraryWallService?: Pick<ReturnType<typeof createLibraryWallService>, "get">;
   handleTdarrQualityResult?: WebhookHandler;
   handleTdarrRetryPlan?: WebhookHandler;
   handleTdarrPreservationHistory?: WebhookHandler;
@@ -100,6 +110,7 @@ function classifyClientRequestError(error: unknown): { status: 400 | 413; messag
 
 export function createApp(deps: AppDeps): Express {
   const app = express();
+  app.disable("x-powered-by");
   const logger = createStructuredLogger();
   const runtimeRevision = (process.env.APP_REVISION ?? "").trim() || null;
   if ((deps.security?.trustedProxyHops ?? 0) > 0) app.set("trust proxy", deps.security?.trustedProxyHops);
@@ -119,6 +130,8 @@ export function createApp(deps: AppDeps): Express {
       if ((req.url ?? "").startsWith("/api/webhooks")) attachWebhookRawBody(req, body);
     },
   }));
+
+  app.use("/api", createJsonCompressionMiddleware());
 
   app.get("/api/health", (_req, res) => {
     res.status(deps.health.status === "error" ? 503 : 200).json({ status: deps.health.status });
@@ -151,6 +164,15 @@ export function createApp(deps: AppDeps): Express {
   }
   if (deps.statisticsService) {
     app.use("/api/platform/statistics", createStatisticsRouter(deps.statisticsService));
+  }
+  if (deps.libraryWallService) {
+    app.use("/api/platform/library/wall", createLibraryWallRouter(deps.libraryWallService));
+  }
+  if (deps.remuxAdviceStore) {
+    app.use("/api/platform/remux-advice", createRemuxAdviceRouter(deps.remuxAdviceStore));
+  }
+  if (deps.releaseEstimateService) {
+    app.use("/api/platform/release-estimate", sessionSecurity.csrfMiddleware, createReleaseEstimateRouter(deps.releaseEstimateService));
   }
   if (deps.qualityReportStore) {
     app.use("/api/platform/quality", createQualityRouter(deps.qualityReportStore));
@@ -204,6 +226,7 @@ export function createApp(deps: AppDeps): Express {
     const indexFilePath = join(frontendDistPath, "index.html");
 
     if (existsSync(indexFilePath)) {
+      app.use(createPrecompressedAssetsMiddleware(frontendDistPath));
       app.use(express.static(frontendDistPath, {
         setHeaders: (res, path) => {
           if (path === indexFilePath) {

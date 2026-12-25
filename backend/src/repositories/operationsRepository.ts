@@ -1,9 +1,12 @@
 import type { DatabaseConnection } from "../db/connection";
+import { createStatementCache } from "../db/statementCache";
 import { z } from "zod";
 import { normalizeMediaPath } from "../domain/pathMappings";
+import { countWords } from "../domain/dutchCount";
 import { preservationMessage, type PreservationReasonCode } from "../domain/preservation";
+import { DEFAULT_SEARCH_COOLDOWN_DAYS, isNewSource, type LibrarySource, type SourceBaseline } from "../domain/sourceUpgrades";
 import { sharedConversionLedgerRepository } from "./conversionLedgerRepository";
-import { processingActivity } from "./processingActivity";
+import { processingActivity, processingTotals } from "./processingActivity";
 
 export type SyncTrigger = "startup" | "scheduled" | "manual" | "webhook";
 export type QueueDisposition = "planned" | "deferred" | "ignored";
@@ -44,6 +47,9 @@ export const REPLACED_SINCE_HANDOFF_SQL = `COALESCE(m.id IS NOT NULL AND (m.path
   OR COALESCE(julianday(m.last_imported_at) > julianday(q.submitted_at), 0)), 0)`;
 
 export type TdarrQueueItemStatus ="submitted" | "scanning" | "queued" | "processing" | "completed" | "failed" | "unknown";
+/** Every status the tdarr_queue_items CHECK constraint allows except the terminal 'completed' and 'failed'. */
+export const ACTIVE_TDARR_QUEUE_STATUSES = ["submitted", "scanning", "queued", "processing", "unknown"] as const satisfies readonly Exclude<TdarrQueueItemStatus, "completed" | "failed">[];
+const ACTIVE_TDARR_QUEUE_STATUS_SQL = ACTIVE_TDARR_QUEUE_STATUSES.map(status => `'${status}'`).join(", ");
 export type SourceProblem = {
   queueItemId: number; mediaId: number; title: string; sourcePath: string; tdarrPath: string;
   reasonCode: "source-damaged" | "source-irregular"; summary: string; detail: string | null; action: string | null; failedAt: string;
@@ -67,12 +73,6 @@ export type SourceAutopilotSettings = {
   maxSearchesPerDay: number;
   cooldownDays: number;
   updatedAt: string | null;
-};
-
-export type SourceUpgradeActivity = {
-  mediaId: number;
-  latestRequestedAt: string;
-  active: boolean;
 };
 
 export type TdarrQueueItem = {
@@ -186,39 +186,56 @@ const NOTIFICATION_SUPERSEDES: Record<string, string> = {
 };
 
 export function createOperationsRepository(database: DatabaseConnection, hooks: OperationsRepositoryHooks = {}) {
+  // Prepared once per SQL text: the queue refresh, recovery observer and automation call these every 30-60 s.
+  const prepared = createStatementCache(database);
+
+  /**
+   * Whether the file in the library is what a completed run of this platform made of the baseline file. The exact size is
+   * the proof, not the path: a later rename does not make it another file.
+   */
+  function isOwnTranscode(baseline: SourceBaseline, current: LibrarySource): boolean {
+    if (current.sizeBytes === null) return false;
+    return prepared(`
+      SELECT 1 FROM transcode_runs
+      WHERE source_path COLLATE NOCASE IN (?, ?) AND state = 'completed' AND terminal_outcome IS NOT 'retained' AND output_size_bytes = ?
+        AND (source_size_bytes IS NULL OR ? IS NULL OR source_size_bytes = ?)
+      LIMIT 1
+    `).get(baseline.baselinePath, current.path, current.sizeBytes, baseline.baselineSizeBytes, baseline.baselineSizeBytes) !== undefined;
+  }
+
   return {
     createSourceUpgradeRequest(input: {
       mediaId: number; source: "sonarr" | "radarr"; instanceId: string; externalMediaId: string; title: string;
       baselinePath: string; baselineSizeBytes: number | null; baselineImportedAt: string | null; requestedAt: string; detail?: string | null;
     }): SourceUpgradeRequest {
-      const result = database.prepare(`
+      const result = prepared(`
         INSERT INTO source_upgrade_requests (media_id, source, instance_id, external_media_id, title, status,
           baseline_path, baseline_size_bytes, baseline_imported_at, requested_at, updated_at, detail)
         VALUES (@mediaId, @source, @instanceId, @externalMediaId, @title, 'searching',
           @baselinePath, @baselineSizeBytes, @baselineImportedAt, @requestedAt, @requestedAt, @detail)
       `).run({ ...input, detail: input.detail ?? null });
-      return database.prepare(`SELECT id, media_id AS mediaId, source, instance_id AS instanceId, external_media_id AS externalMediaId,
+      return prepared(`SELECT id, media_id AS mediaId, source, instance_id AS instanceId, external_media_id AS externalMediaId,
         title, status, requested_at AS requestedAt, detected_at AS detectedAt, detail FROM source_upgrade_requests WHERE id = ?`).get(result.lastInsertRowid) as SourceUpgradeRequest;
     },
 
     updateSourceUpgradeRequest(id: number, status: SourceUpgradeRequest["status"], detail: string | null, detectedAt: string | null = null): void {
-      database.prepare("UPDATE source_upgrade_requests SET status = ?, detail = ?, detected_at = COALESCE(?, detected_at) WHERE id = ?").run(status, detail, detectedAt, id);
+      prepared("UPDATE source_upgrade_requests SET status = ?, detail = ?, detected_at = COALESCE(?, detected_at) WHERE id = ?").run(status, detail, detectedAt, id);
     },
 
     listSourceUpgradeRequests(limit = 100): SourceUpgradeRequest[] {
-      return database.prepare(`SELECT id, media_id AS mediaId, source, instance_id AS instanceId, external_media_id AS externalMediaId,
+      return prepared(`SELECT id, media_id AS mediaId, source, instance_id AS instanceId, external_media_id AS externalMediaId,
         title, status, requested_at AS requestedAt, detected_at AS detectedAt, detail FROM source_upgrade_requests ORDER BY requested_at DESC, id DESC LIMIT ?`).all(limit) as SourceUpgradeRequest[];
     },
 
     getLatestSourceUpgradeForMedia(mediaId: number): (SourceUpgradeRequest & { baselinePath: string; baselineSizeBytes: number | null; baselineImportedAt: string | null }) | null {
-      return database.prepare(`SELECT id, media_id AS mediaId, source, instance_id AS instanceId, external_media_id AS externalMediaId,
+      return prepared(`SELECT id, media_id AS mediaId, source, instance_id AS instanceId, external_media_id AS externalMediaId,
         title, status, requested_at AS requestedAt, detected_at AS detectedAt, detail,
         baseline_path AS baselinePath, baseline_size_bytes AS baselineSizeBytes, baseline_imported_at AS baselineImportedAt
         FROM source_upgrade_requests WHERE media_id = ? ORDER BY requested_at DESC, id DESC LIMIT 1`).get(mediaId) as (SourceUpgradeRequest & { baselinePath: string; baselineSizeBytes: number | null; baselineImportedAt: string | null }) | undefined ?? null;
     },
 
     getSourceUpgradeAssessment(mediaId: number): SourceUpgradeAssessment | null {
-      return database.prepare(`SELECT qa.report_item_id AS reportItemId, qa.path,
+      return prepared(`SELECT qa.report_item_id AS reportItemId, qa.path,
         qa.source_size_bytes AS sizeBytes, qa.source_imported_at AS importedAt,
         qa.source_fingerprint AS fingerprint, qa.source_mtime_ns AS mtimeNs, scan.completed_at AS completedAt
         FROM quality_assessments qa JOIN quality_scan_runs scan ON scan.id = qa.scan_run_id
@@ -229,44 +246,55 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     listSourceUpgradeFollowupPage(limit: number, offset: number): { requests: SourceUpgradeWithBaseline[]; total: number } {
-      const total = (database.prepare("SELECT COUNT(*) AS total FROM source_upgrade_requests").get() as { total: number }).total;
-      const requests = database.prepare(`SELECT id, media_id AS mediaId, source, instance_id AS instanceId, external_media_id AS externalMediaId,
+      const total = (prepared("SELECT COUNT(*) AS total FROM source_upgrade_requests").get() as { total: number }).total;
+      const requests = prepared(`SELECT id, media_id AS mediaId, source, instance_id AS instanceId, external_media_id AS externalMediaId,
         title, status, requested_at AS requestedAt, detected_at AS detectedAt, detail,
         baseline_path AS baselinePath, baseline_size_bytes AS baselineSizeBytes, baseline_imported_at AS baselineImportedAt
         FROM source_upgrade_requests ORDER BY requested_at DESC, id DESC LIMIT ? OFFSET ?`).all(limit, offset) as SourceUpgradeWithBaseline[];
       return { requests, total };
     },
 
-    reconcileSourceUpgradeRequests(detectedAt: string): number {
-      const result = database.prepare(`
-        UPDATE source_upgrade_requests AS r SET status = 'detected', detected_at = ?, detail = 'Nieuwe bronimport automatisch gedetecteerd'
-        WHERE r.status IN ('requested','searching') AND EXISTS (
-          SELECT 1 FROM media_items m WHERE m.id = r.media_id AND (
-            m.path <> r.baseline_path OR COALESCE(m.size_bytes,-1) <> COALESCE(r.baseline_size_bytes,-1)
-            OR (m.last_imported_at IS NOT NULL AND (r.baseline_imported_at IS NULL OR m.last_imported_at > r.baseline_imported_at))
-          )
-        )
-      `).run(detectedAt);
-      return result.changes;
+    isOwnTranscode,
+
+    /**
+     * Brings open searches up to date: a new source in the library ends a search as detected; a search older than the
+     * cooldown without one ends as cancelled, which makes its title searchable again. Returns the detected number.
+     */
+    reconcileSourceUpgradeRequests(at: string): number {
+      const open = prepared(`
+        SELECT r.id, r.baseline_path AS baselinePath, r.baseline_size_bytes AS baselineSizeBytes, r.baseline_imported_at AS baselineImportedAt,
+          m.path, m.size_bytes AS sizeBytes, m.last_imported_at AS lastImportedAt
+        FROM source_upgrade_requests r JOIN media_items m ON m.id = r.media_id
+        WHERE r.status IN ('requested', 'searching')
+      `).all() as Array<SourceBaseline & LibrarySource & { id: number }>;
+      const detected = open.filter((row) => isNewSource(row, row, isOwnTranscode(row, row)));
+      for (const { id } of detected) {
+        prepared("UPDATE source_upgrade_requests SET status = 'detected', detected_at = ?, detail = 'Nieuwe bronimport automatisch gedetecteerd' WHERE id = ?").run(at, id);
+      }
+      const settings = prepared("SELECT cooldown_days AS days FROM source_autopilot_settings WHERE id = 1").get() as { days: number } | undefined;
+      const cooldownDays = settings?.days ?? DEFAULT_SEARCH_COOLDOWN_DAYS;
+      const from = new Date(at);
+      from.setUTCDate(from.getUTCDate() - cooldownDays);
+      prepared("UPDATE source_upgrade_requests SET status = 'cancelled', updated_at = ?, detail = ? WHERE status IN ('requested', 'searching') AND requested_at < ?")
+        .run(at, `Binnen ${countWords(cooldownDays, "dag", "dagen")} is geen nieuwe bron gevonden; opnieuw zoeken kan.`, from.toISOString());
+      return detected.length;
     },
 
-    listSourceUpgradeActivity(since: string): SourceUpgradeActivity[] {
-      const rows = database.prepare(`
-        SELECT media_id AS mediaId, MAX(requested_at) AS latestRequestedAt,
-          MAX(CASE WHEN status IN ('requested', 'searching') THEN 1 ELSE 0 END) AS active
-        FROM source_upgrade_requests
-        WHERE requested_at >= ? OR status IN ('requested', 'searching')
-        GROUP BY media_id
-      `).all(since) as Array<Omit<SourceUpgradeActivity, "active"> & { active: number }>;
-      return rows.map((row) => ({ ...row, active: row.active === 1 }));
+    /** Titles that may not be searched again yet: a search is open, was started since `since`, or failed to start since `failedSince`. */
+    listSourceSearchBlocks({ since, failedSince }: { since: string; failedSince: string }): Set<number> {
+      const rows = prepared(`
+        SELECT DISTINCT media_id AS mediaId FROM source_upgrade_requests
+        WHERE status IN ('requested', 'searching') OR requested_at >= CASE status WHEN 'failed' THEN ? ELSE ? END
+      `).all(failedSince, since) as Array<{ mediaId: number }>;
+      return new Set(rows.map((row) => row.mediaId));
     },
 
     countSourceUpgradeRequestsSince(since: string): number {
-      return (database.prepare("SELECT COUNT(*) AS count FROM source_upgrade_requests WHERE requested_at >= ?").get(since) as { count: number }).count;
+      return (prepared("SELECT COUNT(*) AS count FROM source_upgrade_requests WHERE requested_at >= ?").get(since) as { count: number }).count;
     },
 
     getSourceAutopilotSettings(defaults: Omit<SourceAutopilotSettings, "updatedAt">): SourceAutopilotSettings {
-      const row = database.prepare(`
+      const row = prepared(`
         SELECT enabled, minimum_priority AS minimumPriority, max_searches_per_run AS maxSearchesPerRun,
           max_searches_per_day AS maxSearchesPerDay, cooldown_days AS cooldownDays, updated_at AS updatedAt
         FROM source_autopilot_settings WHERE id = 1
@@ -275,7 +303,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     saveSourceAutopilotSettings(settings: Omit<SourceAutopilotSettings, "updatedAt">, updatedAt: string): SourceAutopilotSettings {
-      database.prepare(`
+      prepared(`
         INSERT INTO source_autopilot_settings (
           id, enabled, minimum_priority, max_searches_per_run, max_searches_per_day, cooldown_days, updated_at
         ) VALUES (1, @enabled, @minimumPriority, @maxSearchesPerRun, @maxSearchesPerDay, @cooldownDays, @updatedAt)
@@ -287,7 +315,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
       return { ...settings, updatedAt };
     },
     getTdarrAutomationSettings(defaults: Omit<TdarrAutomationSettings, "updatedAt">): TdarrAutomationSettings {
-      const row = database.prepare(`
+      const row = prepared(`
         SELECT enabled, batch_size AS batchSize, max_active AS maxActive,
           per_collection_limit AS perCollectionLimit, maintenance_start AS maintenanceStart,
           maintenance_end AS maintenanceEnd, updated_at AS updatedAt
@@ -297,7 +325,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     saveTdarrAutomationSettings(settings: Omit<TdarrAutomationSettings, "updatedAt">, updatedAt: string): TdarrAutomationSettings {
-      database.prepare(`
+      prepared(`
         INSERT INTO tdarr_automation_settings (
           id, enabled, batch_size, max_active, per_collection_limit,
           maintenance_start, maintenance_end, updated_at
@@ -312,25 +340,14 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     getTdarrAutomationMetrics() {
-      const row = database.prepare(`
-        SELECT
-          AVG(CASE WHEN state = 'completed' AND started_at IS NOT NULL AND completed_at IS NOT NULL
-            THEN (julianday(completed_at) - julianday(started_at)) * 86400 END) AS averageEncodeSeconds,
-          SUM(CASE WHEN state = 'completed' AND completed_at >= datetime('now', '-24 hours') THEN 1 ELSE 0 END) AS completed24h,
-          SUM(CASE WHEN state = 'failed' AND (preservation_reason IS NOT NULL OR error LIKE 'Bewust behouden:%') THEN 1 ELSE 0 END) AS retained,
-          SUM(CASE WHEN state = 'completed' THEN 1 ELSE 0 END) AS completed
-        FROM transcode_runs
-      `).get() as { averageEncodeSeconds: number | null; completed24h: number; retained: number; completed: number };
-      const verifiedSavings = sharedConversionLedgerRepository(database).summary();
       return {
         ...processingActivity(database),
-        retained: row.retained ?? 0,
-        completed: row.completed ?? 0,
-        ...verifiedSavings,
+        ...processingTotals(database),
+        ...sharedConversionLedgerRepository(database).summary(),
       };
     },
     startSyncRun(trigger: SyncTrigger, startedAt: string): number {
-      const result = database.prepare(`
+      const result = prepared(`
         INSERT INTO sync_runs (trigger, status, started_at) VALUES (?, 'running', ?)
       `).run(trigger, startedAt);
       return Number(result.lastInsertRowid);
@@ -339,7 +356,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     finishSyncRun(id: number, input: { completedAt: string; importedCount?: number; warnings?: string[]; error?: string }): void {
       const warnings = input.warnings ?? [];
       const status = input.error ? "failed" : warnings.length > 0 ? "degraded" : "succeeded";
-      database.prepare(`
+      prepared(`
         UPDATE sync_runs
         SET status = ?, completed_at = ?, imported_count = ?, warning_count = ?, error = ?
         WHERE id = ?
@@ -347,7 +364,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     listSyncRuns(limit = 20) {
-      return database.prepare(`
+      return prepared(`
         SELECT id, trigger, status, started_at AS startedAt, completed_at AS completedAt,
           imported_count AS importedCount, warning_count AS warningCount, error
         FROM sync_runs ORDER BY started_at DESC, id DESC LIMIT ?
@@ -355,7 +372,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     saveSnapshot(input: SnapshotInput): void {
-      database.prepare(`
+      prepared(`
         INSERT INTO library_snapshots (
           snapshot_date, captured_at, total, av1, non_av1, unknown_count, total_size_bytes, backlog_size_bytes
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -367,7 +384,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     listSnapshots(limit = 90) {
-      return database.prepare(`
+      return prepared(`
         SELECT snapshot_date AS date, captured_at AS capturedAt, total, av1, non_av1 AS nonAv1,
           unknown_count AS unknown, total_size_bytes AS totalSizeBytes, backlog_size_bytes AS backlogSizeBytes
         FROM library_snapshots ORDER BY snapshot_date DESC LIMIT ?
@@ -375,7 +392,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     saveDecision(mediaId: number, disposition: QueueDisposition, note: string | null, updatedAt: string): void {
-      database.prepare(`
+      prepared(`
         INSERT INTO media_decisions (media_id, disposition, note, updated_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(media_id) DO UPDATE SET disposition = excluded.disposition, note = excluded.note,
           updated_at = excluded.updated_at
@@ -383,18 +400,18 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     removeDecision(mediaId: number): void {
-      database.prepare("DELETE FROM media_decisions WHERE media_id = ?").run(mediaId);
+      prepared("DELETE FROM media_decisions WHERE media_id = ?").run(mediaId);
     },
 
     getDecision(mediaId: number): QueueDecision | undefined {
-      return database.prepare(`
+      return prepared(`
         SELECT media_id AS mediaId, disposition, note, updated_at AS updatedAt
         FROM media_decisions WHERE media_id = ?
       `).get(mediaId) as QueueDecision | undefined;
     },
 
     listDecisions() {
-      return database.prepare(`
+      return prepared(`
         SELECT media_id AS mediaId, disposition, note, updated_at AS updatedAt
         FROM media_decisions ORDER BY updated_at DESC
       `).all();
@@ -402,7 +419,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
 
     addNotification(input: { kind: string; severity: "info" | "warning" | "critical"; title: string; message: string; createdAt: string }): boolean {
       const added = database.transaction(() => {
-        const result = database.prepare(`
+        const result = prepared(`
           INSERT INTO notification_events (kind, severity, title, message, created_at)
           SELECT @kind, @severity, @title, @message, @createdAt
           WHERE NOT EXISTS (SELECT 1 FROM notification_events
@@ -412,7 +429,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
         // A newly stored notice can make older open ones obsolete (`NOTIFICATION_SUPERSEDES`); they stay as history.
         const superseded = NOTIFICATION_SUPERSEDES[input.kind];
         if (superseded) {
-          database.prepare(`
+          prepared(`
             UPDATE notification_events SET resolved_at = @createdAt
             WHERE kind = @kind AND id <> @id AND resolved_at IS NULL AND acknowledged_at IS NULL AND created_at <= @createdAt
           `).run({ kind: superseded, id: result.lastInsertRowid, createdAt: input.createdAt });
@@ -424,7 +441,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     listNotifications(limit = 20) {
-      return database.prepare(`
+      return prepared(`
         SELECT id, kind, severity, title, message, created_at AS createdAt, acknowledged_at AS acknowledgedAt, resolved_at AS resolvedAt
         FROM notification_events ORDER BY created_at DESC, id DESC LIMIT ?
       `).all(limit);
@@ -436,7 +453,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
      * dashboard evidently became ready). The rows stay as history with `resolved_at`.
      */
     resolveSyncNotifications(input: { startedAt: string; resolvedAt: string; currentDegradedMessage: string | null }): number {
-      return database.prepare(`
+      return prepared(`
         UPDATE notification_events SET resolved_at = @resolvedAt
         WHERE resolved_at IS NULL AND acknowledged_at IS NULL AND created_at <= @startedAt
           AND (kind IN ('sync-failed', 'startup-not-ready') OR (kind = 'sync-degraded' AND (@current IS NULL OR message <> @current)))
@@ -444,7 +461,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     getNotificationRules() {
-      const row = database.prepare(`
+      const row = prepared(`
         SELECT backlog_count_threshold AS backlogCountThreshold, sync_failure_enabled AS syncFailureEnabled,
           updated_at AS updatedAt FROM notification_rules WHERE id = 1
       `).get() as { backlogCountThreshold: number | null; syncFailureEnabled: number; updatedAt: string } | undefined;
@@ -454,7 +471,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     saveNotificationRules(input: { backlogCountThreshold: number | null; syncFailureEnabled: boolean; updatedAt: string }): void {
-      database.prepare(`
+      prepared(`
         INSERT INTO notification_rules (id, backlog_count_threshold, sync_failure_enabled, updated_at)
         VALUES (1, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET backlog_count_threshold = excluded.backlog_count_threshold,
@@ -463,7 +480,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     acknowledgeNotification(id: number, acknowledgedAt: string): void {
-      database.prepare("UPDATE notification_events SET acknowledged_at = ? WHERE id = ?").run(acknowledgedAt, id);
+      prepared("UPDATE notification_events SET acknowledged_at = ? WHERE id = ?").run(acknowledgedAt, id);
     },
 
     // Latest failed handoff per source whose cause lies in the source itself,
@@ -471,7 +488,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     // replaced it (another path, another size, or imported after the failure),
     // the next library sync clears the problem without any action.
     listSourceProblems(limit = 200): SourceProblem[] {
-      const rows = database.prepare(`SELECT q.id, q.media_id, q.source_path, q.tdarr_path, q.failure_reason_code, q.failure_summary,
+      const rows = prepared(`SELECT q.id, q.media_id, q.source_path, q.tdarr_path, q.failure_reason_code, q.failure_summary,
           q.failure_detail, q.failure_action, q.submitted_at, m.title
         FROM tdarr_queue_items q LEFT JOIN media_items m ON m.id = q.media_id
         WHERE q.status = 'failed' AND q.terminal_outcome = 'failed' AND q.failure_reason_code IN ('source-damaged', 'source-irregular')
@@ -487,14 +504,14 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
         detail: row.failure_detail, action: row.failure_action, failedAt: row.submitted_at }));
     },
     addIntegrationAudit(input: { integration: string; action: string; itemCount: number; status: "previewed" | "submitted" | "failed"; createdAt: string; detail?: string }): void {
-      database.prepare(`
+      prepared(`
         INSERT INTO integration_audit (integration, action, item_count, status, created_at, detail)
         VALUES (?, ?, ?, ?, ?, ?)
       `).run(input.integration, input.action, input.itemCount, input.status, input.createdAt, input.detail ?? null);
     },
 
     listIntegrationAudit(limit = 20) {
-      return database.prepare(`
+      return prepared(`
         SELECT id, integration, action, item_count AS itemCount, status, created_at AS createdAt, detail
         FROM integration_audit ORDER BY created_at DESC, id DESC LIMIT ?
       `).all(limit);
@@ -512,7 +529,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
       sourceCodec?: string | null;
       submittedAt: string;
     }>): void {
-      const insert = database.prepare(`
+      const insert = prepared(`
         INSERT INTO tdarr_queue_items (
           batch_id, media_id, external_run_id, source_path, tdarr_path,
           tdarr_library_id, tdarr_library_name, source_size_bytes, source_codec,
@@ -542,7 +559,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     // fields needed to hide Tdarr problems that a later handoff resolved. Same window
     // and order as listTdarrQueueItems, without its per-row artwork/outcome subqueries.
     listRecentResolvedHandoffs(limit = 500): Array<Pick<TdarrQueueItem, "sourcePath" | "tdarrPath" | "submittedAt" | "lastCheckedAt">> {
-      return database.prepare(`
+      return prepared(`
         SELECT source_path AS sourcePath, tdarr_path AS tdarrPath, submitted_at AS submittedAt, last_checked_at AS lastCheckedAt
         FROM (SELECT * FROM tdarr_queue_items ORDER BY submitted_at DESC, id DESC LIMIT ?)
         WHERE terminal_outcome IN ('retained', 'completed')
@@ -550,7 +567,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     listTdarrQueueItems(limit = 100): TdarrQueueItem[] {
-      const rows = database.prepare(`
+      const rows = prepared(`
         SELECT q.id, q.batch_id AS batchId, q.media_id AS mediaId,
           q.external_run_id AS externalRunId, COALESCE(m.title, q.source_path) AS title,
           q.source_path AS sourcePath, q.tdarr_path AS tdarrPath,
@@ -569,7 +586,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     findTdarrQueueItem(id: number): TdarrQueueItem | null {
-      const row = database.prepare(`
+      const row = prepared(`
         SELECT q.id, q.batch_id AS batchId, q.media_id AS mediaId,
           q.external_run_id AS externalRunId, COALESCE(m.title, q.source_path) AS title,
           q.source_path AS sourcePath, q.tdarr_path AS tdarrPath,
@@ -589,7 +606,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     // Cheap pre-filter for the operator overview: terminal failed handoffs whose
     // library item is AV1 now. Every row still needs the full exact proof.
     listTerminalFailedTdarrQueueWithAv1Media(limit = 1000): Array<{ id: number; secondaryTitle: string | null }> {
-      return database.prepare(`
+      return prepared(`
         SELECT q.id, m.secondary_title AS secondaryTitle FROM tdarr_queue_items q
         JOIN media_items m ON m.id = q.media_id
         WHERE q.status = 'failed' AND q.terminal_outcome = 'failed' AND m.codec_normalized = 'av1'
@@ -601,7 +618,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     // Failed handoffs whose Tdarr cause was never looked up, or was classified by an
     // older classifier version. Never-checked rows go first, newest first.
     listFailureCausePending(limit = 5, classifierVersion = 0): Array<Pick<TdarrQueueItem, "id" | "tdarrPath" | "submittedAt">> {
-      return database.prepare(`
+      return prepared(`
         SELECT id, tdarr_path AS tdarrPath, submitted_at AS submittedAt FROM tdarr_queue_items
         WHERE status = 'failed' AND terminal_outcome = 'failed'
           AND (failure_checked_at IS NULL OR COALESCE(failure_classifier_version, 0) < ?)
@@ -612,21 +629,39 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     recordFailureCause(id: number, cause: { reasonCode: string; summary: string; detail: string | null; action: string | null; jobId: string | null } | null, checkedAt: string, classifierVersion: number | null = null): void {
       // No report found (it may have aged out of Tdarr): keep a cause found earlier and only record the check.
       if (cause === null) {
-        database.prepare(`
+        prepared(`
           UPDATE tdarr_queue_items SET failure_checked_at = ?, failure_classifier_version = ?
           WHERE id = ? AND status = 'failed' AND terminal_outcome = 'failed'
         `).run(checkedAt, classifierVersion, id);
         return;
       }
-      database.prepare(`
+      prepared(`
         UPDATE tdarr_queue_items SET failure_reason_code = ?, failure_summary = ?, failure_detail = ?, failure_action = ?,
           failure_job_id = ?, failure_checked_at = ?, failure_classifier_version = ?
         WHERE id = ? AND status = 'failed' AND terminal_outcome = 'failed'
       `).run(cause?.reasonCode ?? null, cause?.summary ?? null, cause?.detail ?? null, cause?.action ?? null, cause?.jobId ?? null, checkedAt, classifierVersion, id);
     },
 
+    /** A job that failed after `since` whose reason was never looked up. */
+    hasUnexplainedFailure(since: string): boolean {
+      return prepared(`
+        SELECT 1 FROM tdarr_queue_items
+        WHERE status = 'failed' AND terminal_outcome = 'failed' AND failure_checked_at IS NULL AND last_checked_at > ? LIMIT 1
+      `).get(since) !== undefined;
+    },
+
+    /** The last job that ran out of disk space after `since`, unless a later job completed: that proves there is room again. */
+    latestStorageFullFailure(since: string): { title: string; failedAt: string } | null {
+      return (prepared(`
+        SELECT m.title AS title, q.last_checked_at AS failedAt FROM tdarr_queue_items q JOIN media_items m ON m.id = q.media_id
+        WHERE q.status = 'failed' AND q.terminal_outcome = 'failed' AND q.failure_reason_code = 'storage-full' AND q.last_checked_at > ?
+          AND NOT EXISTS (SELECT 1 FROM tdarr_queue_items later WHERE later.status = 'completed' AND later.last_checked_at > q.last_checked_at)
+        ORDER BY q.last_checked_at DESC LIMIT 1
+      `).get(since) as { title: string; failedAt: string } | undefined) ?? null;
+    },
+
     countOtherTdarrSubmissions(input: { id: number; mediaId: number; after: string; until: string }): number {
-      const row = database.prepare(`
+      const row = prepared(`
         SELECT COUNT(*) AS count FROM tdarr_queue_items
         WHERE media_id = ? AND id <> ? AND julianday(submitted_at) > julianday(?) AND julianday(submitted_at) <= julianday(?)
       `).get(input.mediaId, input.id, input.after, input.until) as { count: number };
@@ -634,7 +669,14 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     listActiveTdarrQueueItems(limit = 100): TdarrQueueItem[] {
-      const rows = database.prepare(`
+      // Polled several times a minute. The CHECK constraint on status allows exactly these non-terminal values, so
+      // the list equals NOT IN ('completed', 'failed'). Unlike NOT IN it can use idx_tdarr_queue_items_active, and
+      // the CROSS JOIN keeps those few rows as the outer loop: otherwise the planner walks every queue item in
+      // submitted order to skip the terminal ones.
+      const rows = prepared(`
+        WITH active AS MATERIALIZED (
+          SELECT id FROM tdarr_queue_items WHERE status IN (${ACTIVE_TDARR_QUEUE_STATUS_SQL})
+        )
         SELECT q.id, q.batch_id AS batchId, q.media_id AS mediaId,
           q.external_run_id AS externalRunId, COALESCE(m.title, q.source_path) AS title,
           q.source_path AS sourcePath, q.tdarr_path AS tdarrPath,
@@ -644,9 +686,9 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
           q.last_checked_at AS lastCheckedAt, q.error, ${queueArtworkSql}, ${queueLaterOutcomeSql},
           q.failure_reason_code AS failureReasonCode, q.failure_summary AS failureSummary, q.failure_detail AS failureDetail,
           q.failure_action AS failureAction, q.failure_job_id AS failureJobId
-        FROM tdarr_queue_items q
+        FROM active a
+        CROSS JOIN tdarr_queue_items q ON q.id = a.id
         LEFT JOIN media_items m ON m.id = q.media_id
-        WHERE q.status NOT IN ('completed', 'failed')
         ORDER BY q.submitted_at ASC, q.id ASC
         LIMIT ?
       `).all(limit) as Array<TdarrQueueItem & QueueFailureColumns & { artworkPosterUrl: string | null; laterOutcomeKey: string | null }>;
@@ -661,7 +703,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
       error?: string | null;
       terminalOutcome?: TdarrTerminalOutcome | null;
     }): void {
-      database.prepare(`
+      prepared(`
         UPDATE tdarr_queue_items
         SET status = ?, tdarr_status = ?, last_checked_at = ?, error = ?,
           terminal_outcome = COALESCE(?, terminal_outcome)
@@ -681,15 +723,15 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
       // for the path. Two indexed lookups instead of one OR that scanned the
       // whole queue (external_run_id is unique; source_path uses migration 046).
       return database.transaction(() => {
-        const target = (database.prepare("SELECT id FROM tdarr_queue_items WHERE external_run_id = ?").get(externalRunId) as { id: number } | undefined)
-          ?? (database.prepare(`
+        const target = (prepared("SELECT id FROM tdarr_queue_items WHERE external_run_id = ?").get(externalRunId) as { id: number } | undefined)
+          ?? (prepared(`
             SELECT id FROM tdarr_queue_items INDEXED BY idx_tdarr_queue_items_source_path_submitted
             WHERE source_path = ? COLLATE NOCASE AND status = 'failed'
             ORDER BY source_path COLLATE NOCASE, submitted_at DESC, id DESC
             LIMIT 1
           `).get(sourcePath) as { id: number } | undefined);
         if (!target) return 0;
-        return database.prepare(`
+        return prepared(`
           UPDATE tdarr_queue_items
           SET status = 'failed', terminal_outcome = 'retained', tdarr_status = ?,
             last_checked_at = ?, error = NULL
@@ -700,7 +742,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
 
     getOrCreateConversionBatch(input: { batchId: string; selectionHash: string; mediaIds: number[]; status: ConversionBatchStatus; createdAt: string; payloadJson: string; detail?: string }): ConversionBatch {
       return database.transaction(() => {
-        database.prepare(`
+        prepared(`
           INSERT INTO conversion_batches (
             batch_id, selection_hash, media_ids_json, status, created_at, updated_at, detail,
             idempotency_key, payload_json
@@ -719,7 +761,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
           input.payloadJson,
         );
 
-        const persisted = database.prepare(`
+        const persisted = prepared(`
           SELECT batch_id AS batchId, selection_hash AS selectionHash, media_ids_json AS mediaIdsJson,
             status, created_at AS createdAt, updated_at AS updatedAt, detail,
             idempotency_key AS idempotencyKey, payload_json AS payloadJson,
@@ -734,7 +776,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     findConversionBatchByHash(selectionHash: string): ConversionBatch | undefined {
-      return database.prepare(`
+      return prepared(`
         SELECT batch_id AS batchId, selection_hash AS selectionHash, media_ids_json AS mediaIdsJson,
           status, created_at AS createdAt, updated_at AS updatedAt, detail,
           idempotency_key AS idempotencyKey, payload_json AS payloadJson,
@@ -744,12 +786,28 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
       `).get(selectionHash) as ConversionBatch | undefined;
     },
 
+    /** Uncertain handoffs old enough to look up again, oldest first, with the targets they named. */
+    listStaleIndeterminateConversionBatches(updatedBefore: string, limit: number): { batchId: string; items: { id: number; path: string; tdarrPath: string | null }[] }[] {
+      const rows = prepared(`
+        SELECT batch_id AS batchId, payload_json AS payloadJson FROM conversion_batches
+        WHERE status = 'indeterminate' AND updated_at < ? ORDER BY updated_at ASC LIMIT ?
+      `).all(updatedBefore, limit) as { batchId: string; payloadJson: string | null }[];
+      return rows.flatMap((row) => {
+        const payload = z.object({ items: z.array(z.object({
+          id: z.number().int().positive(), path: z.string().trim().min(1), tdarrPath: z.string().trim().min(1).optional(),
+        })).nonempty() }).safeParse((() => { try { return JSON.parse(row.payloadJson ?? "null"); } catch { return null; } })());
+        // Without a complete target record the batch stays for an operator.
+        if (!payload.success) return [];
+        return [{ batchId: row.batchId, items: payload.data.items.map((item) => ({ id: item.id, path: item.path, tdarrPath: item.tdarrPath ?? null })) }];
+      });
+    },
+
     getUnresolvedConversionTargets(): { mediaIds: Set<number>; sourcePaths: Set<string>; tdarrPaths: Set<string> } {
       const mediaIds = new Set<number>();
       const sourcePaths = new Set<string>();
       const tdarrPaths = new Set<string>();
       const normalize = (path: string) => normalizeMediaPath(path).toLowerCase();
-      const rows = database.prepare(`
+      const rows = prepared(`
         SELECT media_ids_json, payload_json FROM conversion_batches
         WHERE status IN ('submitting', 'indeterminate')
       `).all() as { media_ids_json: string; payload_json: string | null }[];
@@ -775,7 +833,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     findConversionBatch(batchId: string): ConversionBatch | undefined {
-      return database.prepare(`
+      return prepared(`
         SELECT batch_id AS batchId, selection_hash AS selectionHash, media_ids_json AS mediaIdsJson,
           status, created_at AS createdAt, updated_at AS updatedAt, detail,
           idempotency_key AS idempotencyKey, payload_json AS payloadJson,
@@ -787,7 +845,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
 
     claimConversionBatch(batchId: string, claimedAt: string, payloadJson: string): ConversionBatch | undefined {
       return database.transaction(() => {
-        const result = database.prepare(`
+        const result = prepared(`
           UPDATE conversion_batches
           SET status = 'submitting', updated_at = ?, detail = NULL,
             payload_json = COALESCE(payload_json, ?),
@@ -797,7 +855,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
 
         if (result.changes !== 1) return undefined;
 
-        return database.prepare(`
+        return prepared(`
           SELECT batch_id AS batchId, selection_hash AS selectionHash, media_ids_json AS mediaIdsJson,
             status, created_at AS createdAt, updated_at AS updatedAt, detail,
             idempotency_key AS idempotencyKey, payload_json AS payloadJson,
@@ -814,7 +872,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
       updatedAt: string,
       detail?: string,
     ): void {
-      const result = database.prepare(`
+      const result = prepared(`
         UPDATE conversion_batches
         SET status = ?, updated_at = ?, detail = ?
         WHERE batch_id = ? AND status = 'submitting'
@@ -826,7 +884,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     },
 
     recoverInterruptedConversionBatches(recoveredAt: string): number {
-      return database.transaction(() => database.prepare(`
+      return database.transaction(() => prepared(`
         UPDATE conversion_batches
         SET status = 'indeterminate', updated_at = ?, detail = ?
         WHERE status = 'submitting'
@@ -840,7 +898,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
       detail: string,
     ): ConversionBatch | undefined {
       return database.transaction(() => {
-        const result = database.prepare(`
+        const result = prepared(`
           UPDATE conversion_batches
           SET status = ?, updated_at = ?, detail = ?
           WHERE batch_id = ? AND status = 'indeterminate'
@@ -848,7 +906,7 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
 
         if (result.changes !== 1) return undefined;
 
-        return database.prepare(`
+        return prepared(`
           SELECT batch_id AS batchId, selection_hash AS selectionHash, media_ids_json AS mediaIdsJson,
             status, created_at AS createdAt, updated_at AS updatedAt, detail,
             idempotency_key AS idempotencyKey, payload_json AS payloadJson,
@@ -862,10 +920,10 @@ export function createOperationsRepository(database: DatabaseConnection, hooks: 
     pruneHistory(input: { syncRuns: number; snapshots: number; notifications: number; integrationAudit: number }): number {
       const prune = database.transaction(() => {
         let changes = 0;
-        changes += database.prepare("DELETE FROM sync_runs WHERE id NOT IN (SELECT id FROM sync_runs ORDER BY id DESC LIMIT ?)").run(input.syncRuns).changes;
-        changes += database.prepare("DELETE FROM library_snapshots WHERE snapshot_date NOT IN (SELECT snapshot_date FROM library_snapshots ORDER BY snapshot_date DESC LIMIT ?)").run(input.snapshots).changes;
-        changes += database.prepare("DELETE FROM notification_events WHERE id NOT IN (SELECT id FROM notification_events ORDER BY id DESC LIMIT ?)").run(input.notifications).changes;
-        changes += database.prepare("DELETE FROM integration_audit WHERE id NOT IN (SELECT id FROM integration_audit ORDER BY id DESC LIMIT ?)").run(input.integrationAudit).changes;
+        changes += prepared("DELETE FROM sync_runs WHERE id NOT IN (SELECT id FROM sync_runs ORDER BY id DESC LIMIT ?)").run(input.syncRuns).changes;
+        changes += prepared("DELETE FROM library_snapshots WHERE snapshot_date NOT IN (SELECT snapshot_date FROM library_snapshots ORDER BY snapshot_date DESC LIMIT ?)").run(input.snapshots).changes;
+        changes += prepared("DELETE FROM notification_events WHERE id NOT IN (SELECT id FROM notification_events ORDER BY id DESC LIMIT ?)").run(input.notifications).changes;
+        changes += prepared("DELETE FROM integration_audit WHERE id NOT IN (SELECT id FROM integration_audit ORDER BY id DESC LIMIT ?)").run(input.integrationAudit).changes;
         return changes;
       });
       return prune();

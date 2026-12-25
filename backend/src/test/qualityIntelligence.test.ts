@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createDatabaseConnection } from "../db/connection";
 import { runMigrations } from "../db/migrate";
-import type { OllamaClient } from "../integrations/ollamaClient";
+import { createOllamaClient, type OllamaClient } from "../integrations/ollamaClient";
 import { createQualityIntelligenceRepository } from "../repositories/qualityIntelligenceRepository";
 import { createQualityIntelligenceService } from "../services/qualityIntelligenceService";
 import { createQualityReportStore } from "../services/qualityReportStore";
@@ -119,5 +119,82 @@ describe("quality intelligence", () => {
 
     expect(repository.getCorpusData().counts).toMatchObject({ assessed: 1, nonAv1: 1, reacquireReview: 0 });
     database.close();
+  });
+});
+
+describe("gateway restart recovery", () => {
+  it.each(["item", "corpus", "stale", "review"])("commits %s once before retrying lost receipt", async kind => {
+    const { database, item, repository, store } = fixture({ source_confidence: "low", redownload_priority: 80 });
+    const file = database.name;
+    const id = "a".repeat(32);
+    let attempts = 0;
+    let key = "";
+    let receipts = 0;
+    const analysis = kind === "corpus" ? { summary: "Meet meer.", suggestions: [] } : {
+      verdict: "transcode", worthTranscoding: true, confidence: "high",
+      summary: "Transcodeer meteen.", rationale: "Guess", evidence: ["metadata"], risks: [],
+      expectedSavingsLow: 20, expectedSavingsHigh: 40, settingsNotes: "CQ 30",
+    };
+    vi.stubEnv("ITWORX_AI_URL", "http://itworx-ai-gateway:8080");
+    vi.stubEnv("ITWORX_AI_TOKEN", "test-token");
+    const client = createOllamaClient({
+      model: "test", baseUrl: "http://localhost", timeoutMs: 30,
+      fetchImpl: async (url, init) => {
+        if (String(url).endsWith("/models")) return Response.json({data:[{id:"local.text@1"}]});
+        if (String(url).endsWith("/completions")) {
+          const sent = new Headers(init?.headers).get("idempotency-key")!;
+          if (++attempts === 1) {
+            key = sent;
+            expect(database.prepare("SELECT request_id FROM quality_delivery").get()).toEqual({request_id:key});
+            throw new Error("restart after sending");
+          }
+          expect(sent).toBe(key);
+          if (kind === "review") return Response.json({id,status:"review"}, {status:409});
+          return Response.json({id,status:"done",result:{choices:[{message:{content:JSON.stringify(analysis)}}]}});
+        }
+        expect(String(url)).toContain("/inbox/" + id);
+        if (++receipts === 1) throw new Error("receipt lost");
+        return Response.json({received:true});
+      },
+    });
+    vi.unstubAllEnvs();
+    const first = createQualityIntelligenceService({repository,reportStore:store,ollama:client});
+    await expect(kind === "corpus" ? first.analyzeCorpus() : first.analyzeItem(item.id)).rejects.toThrow("behandeling");
+    database.close();
+    const db = createDatabaseConnection(file);
+    const repo = createQualityIntelligenceRepository(db);
+    const resumed = createQualityIntelligenceService({repository:repo,reportStore:store,ollama:client});
+    const save = vi.spyOn(repo, kind === "item" ? "saveReport" : "saveCorpusAnalysis");
+    if (kind === "stale") vi.spyOn(store,"findById").mockReturnValue({...item,path:"/Films/Changed.mkv",sizeBytes:500});
+    await resumed.recover();
+    if (kind === "stale" || kind === "review") {
+      expect(db.prepare("SELECT job_id,state,payload FROM quality_delivery").get()).toEqual({job_id:id,state:kind,payload:null});
+      await resumed.recover();
+      expect(receipts).toBe(0);
+      expect(attempts).toBe(2);
+      expect(repo.getReport(item.id)).toBeNull();
+      db.close();
+      return;
+    }
+    expect(db.prepare("SELECT job_id,state,payload FROM quality_delivery").get()).toEqual({job_id:id,state:"receipt",payload:null});
+    if (kind === "stale") vi.spyOn(store,"findById").mockReturnValue({...item,path:"/Films/Changed.mkv",sizeBytes:500});
+    await resumed.recover();
+    if (kind === "stale" || kind === "review") {
+      expect(db.prepare("SELECT job_id,state,payload FROM quality_delivery").get()).toEqual({job_id:id,state:kind,payload:null});
+      await resumed.recover();
+      expect(receipts).toBe(0);
+      expect(attempts).toBe(2);
+      expect(repo.getReport(item.id)).toBeNull();
+      db.close();
+      return;
+    }
+    expect(db.prepare("SELECT action FROM integration_audit WHERE integration='quality-ai'").all())
+      .toEqual([{ action: "quality-analysis:" + id }]);
+    expect(receipts).toBe(2);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(attempts).toBe(2);
+    if (kind === "item") expect(repo.getReport(item.id)?.analysis.worthTranscoding).toBe(false);
+    else expect((await resumed.getCorpusReport()).analysis?.summary).toBe("Meet meer.");
+    db.close();
   });
 });

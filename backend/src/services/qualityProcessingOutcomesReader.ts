@@ -1,10 +1,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Worker } from "node:worker_threads";
+import { IsolatedTask } from "./isolatedTask";
 import type { QualityProcessingOutcome } from "../repositories/qualityControlRepository";
 
 const WORKER_SOURCE = String.raw`
-  const { parentPort, workerData } = require('node:worker_threads');
   let database;
   try {
     const Database = require(workerData.databaseModule);
@@ -35,10 +34,10 @@ export function createQualityProcessingOutcomesReader(options: {
     if (options.databaseFile === ":memory:" || (!existsSync(repositoryModule) && __filename.endsWith(".ts"))) return Promise.resolve().then(options.readSync);
     if (pending) return pending;
     pending = new Promise<QualityProcessingOutcome[]>((resolve, reject) => {
-      const worker = new Worker(WORKER_SOURCE, { eval: true, workerData: {
+      const worker = new IsolatedTask(WORKER_SOURCE, {
         databaseFile: options.databaseFile,
         databaseModule: require.resolve("better-sqlite3"), repositoryModule,
-      } });
+      });
       let settled = false;
       const finish = (error: Error | null, items?: QualityProcessingOutcome[]) => {
         if (settled) return;

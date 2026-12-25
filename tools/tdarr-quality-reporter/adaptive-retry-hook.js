@@ -64,7 +64,7 @@ module.exports = async (args) => {
       };
       request = transport.request(endpoint, { method: 'POST', timeout: 30000, headers: {
         'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
-        'x-media-codec-webhook-secret': secret, 'x-media-codec-webhook-timestamp': timestamp,
+        'x-media-codec-webhook-timestamp': timestamp,
         'x-media-codec-webhook-nonce': nonce, 'x-media-codec-webhook-signature': signature,
       } }, incomingResponse => {
         response = incomingResponse;

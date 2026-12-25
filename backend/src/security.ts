@@ -5,11 +5,13 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 // Durable sessions store only a hash of the cookie value and the access-token
 // fingerprint the session was issued under; the CSRF token is derived, never stored.
 // expiresAt slides with activity; absoluteExpiresAt is the hard cap set at login.
-export type StoredSession = { expiresAt: number; tokenFingerprint: string; absoluteExpiresAt?: number };
+// idleTtlMs is set for a remembered device; without it the default idle TTL applies.
+export type StoredSession = { expiresAt: number; tokenFingerprint: string; absoluteExpiresAt?: number; idleTtlMs?: number };
 export type SessionStore = {
   get: (idHash: string) => StoredSession | null;
   set: (idHash: string, session: StoredSession) => void;
   delete: (idHash: string) => void;
+  deleteAll: () => void;
   deleteExpired: (now: number) => void;
   count: () => number;
 };
@@ -20,6 +22,7 @@ export function createMemorySessionStore(): SessionStore {
     get: (idHash) => sessions.get(idHash) ?? null,
     set: (idHash, session) => { sessions.set(idHash, session); },
     delete: (idHash) => { sessions.delete(idHash); },
+    deleteAll: () => { sessions.clear(); },
     deleteExpired: (now) => { for (const [id, session] of sessions) if (session.expiresAt <= now) sessions.delete(id); },
     count: () => sessions.size,
   };
@@ -32,6 +35,9 @@ export type SecurityOptions = {
   sessionStore?: SessionStore;
   sessionTtlMs?: number;
   sessionMaxLifetimeMs?: number;
+  /** Idle TTL and hard cap of a sign-in with "dit apparaat onthouden"; a TTL of 0 turns remembering off. */
+  rememberedSessionTtlMs?: number;
+  rememberedSessionMaxLifetimeMs?: number;
   trustedProxyHops?: number;
   webhookRateLimitPerMinute?: number;
   webhookSharedSecret?: string | null;
@@ -98,7 +104,9 @@ function getCookie(request: Request, name: string): string | null {
   const cookieHeader = request.header("cookie") ?? "";
   for (const part of cookieHeader.split(";")) {
     const [key, ...valueParts] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(valueParts.join("="));
+    if (key !== name) continue;
+    // A value that cannot be decoded is not one of ours: absent, not a failed request.
+    try { return decodeURIComponent(valueParts.join("=")); } catch { return null; }
   }
   return null;
 }
@@ -111,8 +119,10 @@ export function createSessionSecurity(options: SecurityOptions = {}) {
   const accessToken = options.appAccessToken?.trim() ?? "";
   const ttlMs = options.sessionTtlMs ?? 8 * 60 * 60 * 1000;
   const maxLifetimeMs = Math.max(ttlMs, options.sessionMaxLifetimeMs ?? 7 * 24 * 60 * 60 * 1000);
+  const rememberedTtlMs = options.rememberedSessionTtlMs ?? 30 * 24 * 60 * 60 * 1000;
+  const rememberedMaxLifetimeMs = Math.max(rememberedTtlMs, options.rememberedSessionMaxLifetimeMs ?? 90 * 24 * 60 * 60 * 1000);
   // Renew at most once a minute per session so activity does not write on every request.
-  const renewAfterMs = Math.min(60_000, Math.floor(ttlMs / 2));
+  const renewAfter = (idleMs: number) => Math.min(60_000, Math.floor(idleMs / 2));
   const loginLimit = options.loginRateLimitPerMinute ?? 10;
   const loginBuckets = new Map<string, WebhookBucket>();
   const sessions = options.sessionStore ?? createMemorySessionStore();
@@ -134,16 +144,17 @@ ${id}`).digest("base64url");
     sessions.deleteExpired(now);
   }
 
-  function loginBucket(req: Request): WebhookBucket | null {
+  const addressOf = (req: Request) => req.ip ?? req.socket.remoteAddress ?? "unknown";
+
+  function loginBucket(req: Request, now: number): WebhookBucket | null {
     if (loginLimit <= 0) return null;
-    const now = Date.now();
     if (now - lastLoginCleanupAt >= loginWindowMs) {
       for (const [key, bucket] of loginBuckets) {
         if (now - bucket.windowStartedAt >= loginWindowMs) loginBuckets.delete(key);
       }
       lastLoginCleanupAt = now;
     }
-    const key = req.ip ?? req.socket.remoteAddress ?? "unknown";
+    const key = addressOf(req);
     const current = loginBuckets.get(key);
     if (!current || now - current.windowStartedAt >= loginWindowMs) {
       if (!current && loginBuckets.size >= 10_000) return { count: loginLimit, windowStartedAt: now };
@@ -152,6 +163,23 @@ ${id}`).digest("base64url");
       return fresh;
     }
     return current;
+  }
+
+  /**
+   * Compares a token, at most loginLimit wrong ones per address and window. After that it is no longer compared: a right
+   * token gets the same 429 as a wrong one, so guessing on tells nothing. Null when the request has been answered.
+   */
+  function compareToken(req: Request, res: Response, provided: string, blockedMessage: string): boolean | null {
+    const now = Date.now();
+    const bucket = loginBucket(req, now);
+    if (bucket && bucket.count >= loginLimit) {
+      res.setHeader("Retry-After", String(Math.max(1, Math.ceil((bucket.windowStartedAt + loginWindowMs - now) / 1000))));
+      res.status(429).json({ error: blockedMessage });
+      return null;
+    }
+    if (provided && safeCompare(provided, accessToken)) return true;
+    if (bucket) bucket.count += 1;
+    return false;
   }
 
   // A valid session slides its idle expiry forward, capped by its absolute expiry.
@@ -168,15 +196,17 @@ ${id}`).digest("base64url");
       sessions.delete(idHash);
       return null;
     }
-    const expiresAt = Math.min(now + ttlMs, absoluteExpiresAt);
+    const idleMs = session.idleTtlMs ?? ttlMs;
+    const expiresAt = Math.min(now + idleMs, absoluteExpiresAt);
     let renewedCookie: string | null = null;
-    if (expiresAt - session.expiresAt >= renewAfterMs) {
-      sessions.set(idHash, { expiresAt, tokenFingerprint: session.tokenFingerprint, absoluteExpiresAt });
+    if (expiresAt - session.expiresAt >= renewAfter(idleMs)) {
+      sessions.set(idHash, { expiresAt, tokenFingerprint: session.tokenFingerprint, absoluteExpiresAt, ...(session.idleTtlMs ? { idleTtlMs: session.idleTtlMs } : {}) });
       renewedCookie = cookieHeader(id, expiresAt - now);
     }
     return { idHash, csrfToken: csrfTokenFor(id), renewedCookie };
   }
 
+  /** A session first: it works on while its address is blocked. Answers the request itself when it is refused. */
   function authorize(req: Request, res: Response): boolean {
     if (!accessToken) return true;
     const active = lookup(req);
@@ -185,14 +215,23 @@ ${id}`).digest("base64url");
       return true;
     }
     const providedToken = getBearerToken(req) ?? req.header("x-media-codec-access-token") ?? "";
-    return Boolean(providedToken && safeCompare(providedToken, accessToken));
+    // Without a token nothing is guessed: an expired session that keeps polling must not lock its owner out.
+    const accepted = providedToken ? compareToken(req, res, providedToken, "Too many authentication attempts") : false;
+    if (accepted === false) res.status(401).json({ error: "Unauthorized" });
+    return accepted === true;
   }
 
+  // Durations only, no secret: the sign-in screen and Instellingen say what the server really applies.
+  const sessionPolicy = {
+    idleMs: ttlMs,
+    rememberedIdleMs: rememberedTtlMs > 0 ? rememberedTtlMs : 0,
+    rememberedMaxMs: rememberedTtlMs > 0 ? rememberedMaxLifetimeMs : 0,
+  };
   const authRouter = Router();
   authRouter.get("/session", (req, res) => {
     const active = lookup(req);
     if (active?.renewedCookie) res.setHeader("Set-Cookie", active.renewedCookie);
-    res.json({ authenticated: !accessToken || Boolean(active), csrfToken: active?.csrfToken ?? null });
+    res.json({ authenticated: !accessToken || Boolean(active), csrfToken: active?.csrfToken ?? null, sessionPolicy });
   });
   authRouter.post("/login", (req, res) => {
     if (!accessToken) {
@@ -200,18 +239,13 @@ ${id}`).digest("base64url");
       return;
     }
     const provided = typeof req.body?.token === "string" ? req.body.token.trim() : "";
-    if (!provided || !safeCompare(provided, accessToken)) {
-      const bucket = loginBucket(req);
-      if (bucket && bucket.count >= loginLimit) {
-        res.setHeader("Retry-After", String(Math.ceil(loginWindowMs / 1000)));
-        res.status(429).json({ error: "Too many login attempts" });
-        return;
-      }
-      if (bucket) bucket.count += 1;
+    const accepted = compareToken(req, res, provided, "Too many login attempts");
+    if (accepted === null) return;
+    if (!accepted) {
       res.status(401).json({ error: "Unauthorized" });
       return;
     }
-    loginBuckets.delete(req.ip ?? req.socket.remoteAddress ?? "unknown");
+    loginBuckets.delete(addressOf(req));
     cleanupSessions();
     if (sessions.count() >= MAX_ACTIVE_SESSIONS) {
       res.status(503).json({ error: "Session capacity reached" });
@@ -219,9 +253,27 @@ ${id}`).digest("base64url");
     }
     const id = createOpaqueToken();
     const now = Date.now();
-    sessions.set(hashSessionId(id), { expiresAt: now + ttlMs, tokenFingerprint, absoluteExpiresAt: now + maxLifetimeMs });
-    res.setHeader("Set-Cookie", cookieHeader(id, ttlMs));
+    // "Dit apparaat onthouden": a longer idle TTL and cap; otherwise the default short session.
+    const remember = req.body?.remember === true && rememberedTtlMs > 0;
+    const idleMs = remember ? rememberedTtlMs : ttlMs;
+    sessions.set(hashSessionId(id), {
+      expiresAt: now + idleMs, tokenFingerprint, absoluteExpiresAt: now + (remember ? rememberedMaxLifetimeMs : maxLifetimeMs),
+      ...(remember ? { idleTtlMs: rememberedTtlMs } : {}),
+    });
+    res.setHeader("Set-Cookie", cookieHeader(id, idleMs));
     res.json({ authenticated: true, csrfToken: csrfTokenFor(id) });
+  });
+  // Ends every session, this one included: for a lost or shared device. The auth router sits before the CSRF
+  // middleware, so this handler checks the CSRF token itself.
+  authRouter.post("/logout-all", (req, res) => {
+    if (!accessToken) { res.status(204).send(); return; }
+    const active = lookup(req);
+    if (!active) { res.status(401).json({ error: "Unauthorized" }); return; }
+    const provided = req.header("x-csrf-token") ?? "";
+    if (!provided || !safeCompare(provided, active.csrfToken)) { res.status(403).json({ error: "Invalid CSRF token" }); return; }
+    sessions.deleteAll();
+    res.setHeader("Set-Cookie", `${SESSION_COOKIE}=; HttpOnly; Path=/; SameSite=Strict; Max-Age=0${options.secureCookies ? "; Secure" : ""}`);
+    res.status(204).send();
   });
   authRouter.post("/logout", (req, res) => {
     const active = lookup(req);
@@ -242,19 +294,8 @@ ${id}`).digest("base64url");
       next();
       return;
     }
-    if (authorize(req, res)) {
-      loginBuckets.delete(req.ip ?? req.socket.remoteAddress ?? "unknown");
-      next();
-      return;
-    }
-    const bucket = loginBucket(req);
-    if (bucket && bucket.count >= loginLimit) {
-      res.setHeader("Retry-After", String(Math.ceil(loginWindowMs / 1000)));
-      res.status(429).json({ error: "Too many authentication attempts" });
-      return;
-    }
-    if (bucket) bucket.count += 1;
-    res.status(401).json({ error: "Unauthorized" });
+    // Neither a session nor a right token resets the count here: another client on the same address may be guessing.
+    if (authorize(req, res)) next();
   };
 
   const csrfMiddleware: RequestHandler = (req, res, next) => {
@@ -265,8 +306,7 @@ ${id}`).digest("base64url");
     const active = lookup(req);
     if (!active) {
       // Bearer-authenticated API clients are not vulnerable to ambient-cookie CSRF.
-      if (authorize(req, res)) { next(); return; }
-      res.status(401).json({ error: "Unauthorized" });
+      if (authorize(req, res)) next();
       return;
     }
     const provided = req.header("x-csrf-token") ?? "";
@@ -289,28 +329,6 @@ export function createSecurityHeadersMiddleware(options: { hsts?: boolean } = {}
     res.setHeader("Content-Security-Policy", "default-src 'self'; base-uri 'self'; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'");
     if (options.hsts) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
     next();
-  };
-}
-
-export function createAppAccessMiddleware(options: SecurityOptions = {}): RequestHandler {
-  const token = options.appAccessToken?.trim() ?? "";
-
-  return (req, res, next) => {
-    if (!token || req.path === "/api/health" || req.path.startsWith("/api/webhooks")) {
-      next();
-      return;
-    }
-
-    const providedToken = getBearerToken(req) ?? req.header("x-media-codec-access-token") ?? "";
-
-    if (providedToken && safeCompare(providedToken, token)) {
-      next();
-      return;
-    }
-
-    res.status(401).json({
-      error: "Unauthorized",
-    });
   };
 }
 
@@ -409,9 +427,8 @@ export function createWebhookSecurityMiddleware(options: SecurityOptions = {}): 
         return;
       }
 
-      // Backwards-compatible rollout: existing Arr integrations and older
-      // Tdarr Flow reporters continue to work while new reporters send both the
-      // legacy secret and a signed, replay-protected request.
+      // The Sonarr and Radarr webhooks: they can send a fixed header but not
+      // sign a request. The Tdarr Flow reporters send only the signature above.
       const providedSecret = req.header("x-media-codec-webhook-secret") ?? "";
 
       if (!providedSecret || !safeCompare(providedSecret, sharedSecret)) {

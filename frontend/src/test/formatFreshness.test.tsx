@@ -49,7 +49,6 @@ describe("RouteHeader freshness", () => {
         displaySummary={undefined}
         displaySyncState={syncState}
         displayWarnings={[]}
-        error={null}
         isHydrating={false}
         isRefreshing={false}
         mediaExportUrl={null}

@@ -1,3 +1,5 @@
+import { explainRefusedRedirect } from "../integrations/redirectRefusal";
+
 // One card per external integration: a human state (connected / attention / off /
 // untested), the last successful activity, a plain explanation and an explicit,
 // read-only connection test. Probes never write to the integration and never
@@ -102,7 +104,8 @@ export type IntegrationStatusService = ReturnType<typeof createIntegrationStatus
 
 // Read-only Sonarr/Radarr reachability check (v3 API system status).
 export async function probeArr(baseUrl: string, apiKey: string, fetchImpl: typeof fetch = fetch): Promise<IntegrationProbeResult> {
-  const response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/api/v3/system/status`, { headers: { "x-api-key": apiKey, accept: "application/json" }, redirect: "error" });
+  const response = await fetchImpl(`${baseUrl.replace(/\/$/, "")}/api/v3/system/status`, { headers: { "x-api-key": apiKey, accept: "application/json" }, redirect: "error" })
+    .catch((error: unknown) => { throw explainRefusedRedirect(error, "Deze verbinding"); });
   if (response.status === 401 || response.status === 403) return { ok: false, detail: "Bereikbaar, maar de API-sleutel wordt geweigerd." };
   if (!response.ok) return { ok: false, detail: `Antwoord HTTP ${response.status}.` };
   const body = await response.json().catch(() => null) as { version?: unknown; appName?: unknown } | null;

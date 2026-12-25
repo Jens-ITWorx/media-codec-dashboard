@@ -15,6 +15,8 @@ const hasClass = (selector: string, className: string): boolean => new RegExp(`$
 const withoutComments = (css: string): string => css.replace(/\/\*[\s\S]*?\*\//g, "");
 /** Every stylesheet that lives next to a component. Since slice 9 all of them are written on the design system. */
 const componentSheets: string[] = readdirSync(resolve(process.cwd(), "src/components"), { recursive: true }).map(String).filter((name: string) => name.endsWith(".css")).map((name: string) => `src/components/${name.split("\\").join("/")}`).sort();
+/** New view De wand, budgeted separately from the 420,299-byte ratchet against Nachtvenster leftovers. */
+const WALL_SHEETS = ["src/components/LibraryWall.css", "src/components/ShelfZoom.css"];
 /** The stylesheets that took over the rules of the former legacy layers, in the order main.tsx loads them. */
 const PART_SHEETS = ["GenericPartsRegie", "SharedPartsRegie", "MediaDetailRegie", "ProcessingPartsRegie", "QualityPartsRegie", "OverviewPartsRegie", "StatisticsPartsRegie", "CrossPartsRegie"].map((name) => `src/components/${name}.css`);
 /** The selectors of every rule in a stylesheet text (comments removed first). */
@@ -24,9 +26,68 @@ const selectorsOf = (css: string): string[] => [...css.matchAll(/(^|[{};])\s*([^
 // these numbers in the PR that removes the rules; never raise them.
 // Slice 9 reached the target of the Regiekamer spec (global.css under 2,500 lines, fewer than 50 !important).
 // Afwerking slice 1 removed the two dead page widths (overridden by `max-width: none !important`): the frame is --ds-page-max.
-const LEGACY_BUDGET = { globalLines: 244, important: 25, hexColours: 0 };
+const LEGACY_BUDGET = { globalLines: 243, important: 25, hexColours: 0 };
 
 const SYSTEM_BREAKPOINTS = new Set(["(max-width: 780px)", "(max-width: 1180px)", "(min-width: 1181px)"]);
+/** The compact bar and shelf from 1360 px wide or 760 px high down, so 1280×720 is compact.
+    The only window query besides the three widths; it may size the bar and the shelf, nothing else. */
+const COMPACT_QUERY = "(max-width: 1360px), (max-height: 760px)";
+
+/** A selector list split at its top-level commas. */
+function selectorParts(selector: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const char of selector) {
+    if (char === "(" || char === "[") depth += 1;
+    if (char === ")" || char === "]") depth -= 1;
+    if (char === "," && depth === 0) { out.push(current.trim()); current = ""; } else current += char;
+  }
+  out.push(current.trim());
+  return out;
+}
+/** The last compound of a selector: the element the rule styles. `:is()`, `:not()` and `:has()` count as part of it. */
+function subjectOf(selector: string): string {
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < selector.length; index += 1) {
+    const char = selector[index]!;
+    if (char === "(" || char === "[") depth += 1;
+    if (char === ")" || char === "]") depth -= 1;
+    if (depth === 0 && /[\s>+~]/.test(char)) start = index + 1;
+  }
+  // Only what the element itself is: what sits inside :has() is something it contains.
+  return selector.slice(start).replace(/:has\((?:[^()]|\([^()]*\))*\)/g, "");
+}
+/** Every source file of the app, for the markup checks. */
+const sourceFiles: string[] = readdirSync(resolve(process.cwd(), "src"), { recursive: true }).map(String).filter((name: string) => name.endsWith(".tsx") && !/^test[\\/]/.test(name)).map((name: string) => `src/${name.split("\\").join("/")}`);
+/** The static class names of an attribute value: a plain string, or every string literal inside `{...}`. */
+function classNames(value: string): string[] {
+  const literals = value.startsWith('"') ? [value.slice(1, -1)] : [...value.matchAll(/"([^"]*)"|'([^']*)'|`([^`]*)`/g)].map((match) => (match[1] ?? match[2] ?? match[3]!).replace(/\$\{[^}]*\}/g, " "));
+  return literals.flatMap((text) => text.split(/\s+/)).filter((name) => /^[a-z][\w-]*$/.test(name));
+}
+/** The classes the markup puts on a control: a form element, a tab or a tab list. Read from the source, so no list has to be kept. */
+const CONTROL_CLASSES: Set<string> = new Set(sourceFiles.flatMap((path) => {
+  const source = read(path);
+  const found: string[] = [];
+  for (const match of source.matchAll(/className=("[^"]*"|\{)/g)) {
+    let value = match[1]!;
+    if (value === "{") {
+      // The attribute value up to its matching brace.
+      let depth = 0;
+      let end = match.index! + "className=".length;
+      for (; end < source.length; end += 1) { if (source[end] === "{") depth += 1; if (source[end] === "}") { depth -= 1; if (depth === 0) break; } }
+      value = source.slice(match.index! + "className=".length, end + 1);
+    }
+    // The element that carries the attribute: the last tag opened before it, and its attributes until the next tag.
+    const tagStart = source.lastIndexOf("<", match.index!);
+    const tag = source.slice(tagStart).match(/^<([\w.]+)/)?.[1] ?? "";
+    const nextTag = source.indexOf("<", match.index! + match[0].length);
+    const attributes = source.slice(tagStart, nextTag === -1 ? undefined : nextTag);
+    if (/^(?:button|input|select|textarea)$/.test(tag) || /role="tab(?:list)?"/.test(attributes)) found.push(...classNames(value));
+  }
+  return found;
+}));
 
 describe("design system budget", () => {
   const legacy = read("src/global.css") + read("src/clarity.css");
@@ -53,20 +114,59 @@ describe("design system budget", () => {
   it("keeps the system stylesheets on tokens and the three breakpoints", () => {
     const tokens = withoutComments(read("src/design/tokens.css"));
     // Slice 9: every stylesheet next to a component is on the design system; there is no list to add to any more.
-    for (const known of ["src/components/ui/ui.css", "src/components/ui/regiekamer.css", "src/components/shell.css", "src/components/AuthGate.css", "src/components/IntegrationCards.css", "src/components/SourceProblemsPanel.css", ...PART_SHEETS]) expect(componentSheets).toContain(known);
+    for (const known of ["src/components/ui/ui.css", "src/components/shell.css", "src/components/AuthGate.css", "src/components/IntegrationCards.css", "src/components/SourceProblemsPanel.css", ...PART_SHEETS]) expect(componentSheets).toContain(known);
     for (const path of componentSheets) {
       const css = withoutComments(read(path));
       expect(css, path).not.toContain("!important");
       // Colours are defined once, in the tokens; components only reference them.
       expect(css, path).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
-      const widths = [...css.matchAll(/@media\s*(\([^)]*width[^)]*\))/g)].map((match) => match[1]!.replace(/\s+/g, " "));
+      const widths = [...css.replaceAll(`@media ${COMPACT_QUERY}`, "@media compact").matchAll(/@media\s*(\([^)]*width[^)]*\))/g)].map((match) => match[1]!.replace(/\s+/g, " "));
       for (const width of widths) expect(SYSTEM_BREAKPOINTS, path).toContain(width);
       // No media query on the height of the window either: only the three widths, the motion preference and a
       // coarse pointer. `(pointer: coarse)` is allowed only to leave out hints that make no sense on a touch screen
       // (such as "Navigeer met de pijltjestoetsen"); it is never a layout breakpoint and never changes sizes or order.
-      for (const query of css.matchAll(/@media\s*([^{]+)\{/g)) expect(query[1]!.trim(), path).toMatch(/^\((?:max-width: 780px|max-width: 1180px|min-width: 1181px|prefers-reduced-motion: (?:reduce|no-preference)|pointer: coarse)\)$/);
+      for (const query of css.matchAll(/@media\s*([^{]+)\{/g)) {
+        if (query[1]!.trim() === COMPACT_QUERY) continue;
+        expect(query[1]!.trim(), path).toMatch(/^\((?:max-width: 780px|max-width: 1180px|min-width: 1181px|prefers-reduced-motion: (?:reduce|no-preference)|pointer: coarse)\)$/);
+      }
     }
     expect(tokens).not.toContain("!important");
+  });
+
+  it("reveals details on hover or focus without moving anything (Rust, spec 8b)", () => {
+    const css = withoutComments(read("src/components/ui/ui.css"));
+    const rule = (selector: string): string => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*");
+      return css.match(new RegExp(`(?:^|\\})\\s*${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+    };
+    const hidden = rule(".ds-reveal-row, .ds-reveal-sec");
+    expect(hidden).toMatch(/opacity:\s*0;/);
+    expect(hidden).toMatch(/transition:\s*opacity var\(--ds-duration\)/);
+    const shown = rule('.ds-reveal-host:is(:hover, :focus-within) .ds-reveal-row, [aria-selected="true"] .ds-reveal-row, .ds-section:is(:hover, :focus-within) .ds-reveal-sec');
+    expect(shown).toMatch(/opacity:\s*1;/);
+    // Space stays reserved: no rule for the reveal classes toggles display or visibility, also not in high contrast.
+    for (const match of css.matchAll(/([^{}]*ds-reveal[^{}]*)\{([^}]*)\}/g)) expect(match[2]!, match[1]!).not.toMatch(/display|visibility/);
+    expect(css).not.toMatch(/data-contrast[^{]*ds-reveal/);
+    // Motion off: no fade.
+    expect(css).toMatch(/html\[data-motion="reduced"\] :is\(\.ds-reveal-row, \.ds-reveal-sec\)\s*\{\s*transition:\s*none;/);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*html:not\(\[data-motion="full"\]\) :is\(\.ds-reveal-row, \.ds-reveal-sec\)\s*\{\s*transition:\s*none;/);
+    // Only tokens: no raw colour in the primitive.
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+  });
+
+  it("makes 1280×720 compact with one query, used only for the bar and the blocker line", () => {
+    // Nachtvenster ruling: the tokens and the shell share the query; no stylesheet uses another height query.
+    // De plank: the strip is gone; in the shell the query may only size the bar and the blocker line.
+    const tokens = withoutComments(read("src/design/tokens.css"));
+    expect(tokens).toContain(`@media ${COMPACT_QUERY} {`);
+    const shell = withoutComments(read("src/components/shell.css"));
+    for (const block of shell.split(`@media ${COMPACT_QUERY} {`).slice(1).map((rest) => rest.split(/\n\}/)[0]!)) {
+      for (const selector of selectorsOf(block)) expect(selector.trim()).toMatch(/^\.(?:rk-top|rk-nav|rk-live|rk-toggles|rk-blocker|rk-body)/);
+    }
+    for (const path of componentSheets) {
+      const css = withoutComments(read(path));
+      for (const query of css.matchAll(/@media\s*([^{]+)\{/g)) if (/height/.test(query[1]!)) expect(query[1]!.trim(), path).toBe(COMPACT_QUERY);
+    }
   });
 
   it("has no legacy alias left: the two layout variables are the only custom properties outside the tokens", () => {
@@ -74,8 +174,6 @@ describe("design system budget", () => {
     const everything = [...componentSheets, "src/global.css", "src/clarity.css"].map((path) => withoutComments(read(path))).join("\n");
     expect([...new Set([...everything.matchAll(/var\((--mf-[\w-]+)/g)].map((match) => match[1]!))].sort()).toEqual(["--mf-sidebar-width", "--mf-topbar-height"]);
     expect([...new Set([...withoutComments(legacy).matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]!))].sort()).toEqual(["--mf-sidebar-width", "--mf-topbar-height"]);
-    expect(read("src/design/tokens.css")).toMatch(/--ds-font:\s*"IBM Plex Sans Condensed"/);
-    expect(read("src/main.tsx")).toContain("@fontsource/ibm-plex-sans-condensed/latin-400.css");
   });
 
   it("loads the part stylesheets after the legacy base, in a fixed order", () => {
@@ -88,32 +186,98 @@ describe("design system budget", () => {
   });
 
   it("moves nothing in the parts except live indicators, progress and skeletons", () => {
-    // Spec section 10. The login illustration is the one exception: the visitor starts and pauses it.
-    const allowed = /^(?:none|(?:mf-pulse|mf-worker-progress|processing-queue-stream|quality-dossier-sweep|mf-skeleton-pulse|journey-(?:scan|stream|drift|progress))\b.*)$/;
-    for (const path of [...PART_SHEETS, ...componentSheets.filter((sheet) => /(?:AuthGate|IntegrationCards|LedgerPeriodFilter|LibraryWorkspace|MediaEvidenceHeader|MediaJourney|MediaTimeline|ProcessingActiveTasks|ProcessingCandidatePreview|ProcessingWorkspace|QualityAuditWorkspace|RecentImportPipeline|SourceProblemsPanel)\.css$/.test(sheet))]) {
+    // Spec section 10. The login illustration with its own animation is gone (De plank): the sign-in shelf stands still.
+    const allowed = /^(?:none|(?:mf-pulse|mf-worker-progress|processing-queue-stream|quality-dossier-sweep|mf-skeleton-pulse)\b.*)$/;
+    for (const path of [...PART_SHEETS, ...componentSheets.filter((sheet) => /(?:AuthGate|IntegrationCards|LedgerPeriodFilter|LibraryWorkspace|MediaEvidenceHeader|MediaTimeline|ProcessingActiveTasks|ProcessingCandidatePreview|ProcessingWorkspace|QualityAuditWorkspace|RecentImportPipeline|SourceProblemsPanel)\.css$/.test(sheet))]) {
       const css = withoutComments(read(path));
       expect(css, path).not.toMatch(/(?<![\w-])transition(?:-[\w-]+)?\s*:\s*(?!none)/);
       for (const match of css.matchAll(/(?<![\w-])animation\s*:\s*([^;}]+)/g)) expect(match[1]!.trim(), path).toMatch(allowed);
-      expect(css, path).not.toMatch(/text-transform:\s*uppercase|letter-spacing:\s*(?!0|normal)|text-shadow|backdrop-filter/);
+      expect(css, path).not.toMatch(/text-transform:\s*uppercase|letter-spacing:\s*(?![\s0]|normal)|text-shadow|backdrop-filter/);
     }
+  });
+
+  it("moves the shelf only by transform, width, opacity and light, and only when motion is allowed", () => {
+    // De plank: a spine lifts (transform) and a converted spine shrinks once (width). Hybride v3 (mockup pass 2): the
+    // dense cabinet lets its cases rise in on arrival, lights a case under the pointer (filter) and lets the light of
+    // the running case pulse (opacity). No colour fades.
+    const css = withoutComments(read("src/components/ui/shelf.css"));
+    for (const match of css.matchAll(/(?<![\w-])transition(?:-property)?\s*:\s*([^;}]+)/g)) expect(match[1]!.replace(/\([^()]*\)/g, "()").trim()).toMatch(/^(?:none|(?:transform|filter)\b[^,]*)$/);
+    for (const match of css.matchAll(/(?<![\w-])animation(?:-name)?\s*:\s*([^;}]+)/g)) expect(match[1]!.trim()).toMatch(/^(?:none|(?:ds-spine-shrink|ds-spine-in|ds-spine-glow)\b.*)$/);
+    for (const frames of css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g)) {
+      expect(["ds-spine-shrink", "ds-spine-in", "ds-spine-glow"]).toContain(frames[1]);
+      for (const declaration of frames[2]!.matchAll(/([\w-]+)\s*:/g)) expect(["transform", "width", "opacity"]).toContain(declaration[1]);
+    }
+    // Every moving rule waits for the shelf to say that motion is allowed (useMotionAllowed).
+    for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (/(?<![\w-])(?:transition|animation)\s*:\s*(?!none)/.test(rule[2]!)) expect(rule[1]!.trim()).toMatch(/^\.ds-shelf--moving[ .]/);
+    }
+  });
+
+  it("lets the lying spine of Verwerking glide only in width, 1s linear, and only when motion is allowed", () => {
+    // De plank: the running conversion lies on its side; its done part and the line follow the progress. Nothing else moves.
+    const css = withoutComments(read("src/components/LyingSpine.css"));
+    // Hybride v3 (mockup pass 2): the cover's glow breathes and the running step pulses, only while motion is allowed,
+    // and only in opacity and scale.
+    for (const rule of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (/(?<![\w-])animation(?:-[\w-]+)?\s*:\s*(?!none)/.test(rule[2]!)) expect(rule[1]!.trim()).toMatch(/^\.pw-lying--moving /);
+    }
+    for (const frames of css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g)) {
+      for (const declaration of frames[2]!.matchAll(/([\w-]+)\s*:/g)) expect(["transform", "opacity"]).toContain(declaration[1]);
+    }
+    const moving = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((rule) => /(?<![\w-])transition(?:-[\w-]+)?\s*:/.test(rule[2]!));
+    expect(moving.length).toBeGreaterThan(0);
+    for (const rule of moving) {
+      expect(rule[1]!.trim()).toMatch(/^\.pw-lying--moving /);
+      for (const match of rule[2]!.matchAll(/(?<![\w-])transition(?:-[\w-]+)?\s*:\s*([^;}]+)/g)) {
+        for (const part of match[1]!.split(",")) expect(part.trim()).toMatch(/^(?:width|left) 1s linear$/);
+      }
+    }
+  });
+
+  it("has no capitals for labels and no numbered headings", () => {
+    // De plank: one family, no capitals for labels, no "01 /" before a heading. Nachtvenster's exception is gone.
+    for (const path of ["src/global.css", "src/clarity.css", ...componentSheets]) {
+      const css = withoutComments(read(path));
+      expect(css, path).not.toMatch(/text-transform:\s*uppercase/);
+      expect(css, path).not.toMatch(/letter-spacing:\s*(?![\s0]|normal)/);
+    }
+    const components = sourceFiles.filter((path) => path.startsWith("src/components/"));
+    expect(components.length).toBeGreaterThan(0);
+    for (const path of components) expect(read(path), path).not.toMatch(/(?<![\w.])\d{2} \//);
+    expect(read("src/components/ui/index.tsx")).not.toContain("ds-section-header__index");
+  });
+
+  it("marks the current page in ink and keeps the phone navigation at the bottom", () => {
+    const css = withoutComments(read("src/components/shell.css"));
+    expect(css).toMatch(/\.rk-nav__link\[aria-current="page"\]\s*\{[^}]*font-weight:\s*var\(--ds-weight-strong\);[^}]*border-bottom:\s*2px solid var\(--ds-accent\)/);
+    const phone = css.split("@media (max-width: 780px) {").slice(1).join("\n");
+    expect(phone).toMatch(/\.rk-nav\s*\{[^}]*position:\s*fixed;[^}]*height:\s*58px/);
+    // Licht and Beweging move to Instellingen below 1181 px (a phone included): the bar has no room for them there.
+    const narrow = css.split("@media (max-width: 1180px) {").slice(1).map((rest) => rest.split(/\r?\n\}/)[0]!).join("\n");
+    expect(narrow).toMatch(/\.rk-toggles\s*\{\s*display:\s*none;\s*\}/);
+    // A blocker never folds away: on a phone its title and age take a full row each, and the page offset follows the
+    // measured height of the line.
+    expect(phone).toMatch(/\.rk-blocker > :is\(\.rk-blocker__title, \.rk-blocker__stale\)\s*\{\s*flex:\s*1 1 100%;/);
+    expect(css).toMatch(/\.app-shell:has\(> \.rk-blocker\)\s*\{\s*--mf-topbar-height:\s*calc\(var\(--ds-bar\) \+ var\(--rk-blocker-height, var\(--ds-tap-target\)\)\);/);
+    expect(css).not.toMatch(/\.rk-blocker\s*\{[^}]*(?<![\w-])height:/);
+    // At every width the title and the age wrap instead of ending in an ellipsis.
+    expect(css).toMatch(/\.rk-blocker > :is\(\.rk-blocker__title, \.rk-blocker__stale\)\s*\{[^}]*white-space:\s*normal/);
   });
 
   it("draws one system focus ring that no state can take away", () => {
     // The legacy ring was forced with !important. The system ring has the lowest weight, so a component may replace it
     // with its own ring, but nothing may simply remove it.
     const ui = withoutComments(read("src/components/ui/ui.css"));
-    expect(ui).toMatch(/:where\(a, button, input, select, textarea, summary, \[role="button"\], \[role="tab"\], \[tabindex\]:not\(\[tabindex="-1"\]\)\):focus-visible\s*\{\s*outline:\s*2px solid var\(--ds-accent\);\s*outline-offset:\s*2px;\s*\}/);
+    expect(ui).toMatch(/:where\(a, button, input, select, textarea, summary, \[role="button"\], \[role="tab"\], \[tabindex\]:not\(\[tabindex="-1"\]\)\):focus-visible\s*\{\s*outline:\s*3px solid var\(--ds-accent\);\s*outline-offset:\s*3px;\s*\}/);
     expect(withoutComments(legacy)).not.toContain("focus-visible");
     for (const path of componentSheets) {
       const css = withoutComments(read(path));
       const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match, index) => ({ body: match[2]!, index, selector: match[1]!.replace(/\s+/g, " ").trim() }));
       for (const rule of rules) {
         if (!/outline(?:-style)?:\s*(?:none|0)\b/.test(rule.body)) continue;
-        // Taking the outline away is only allowed in a focus rule that draws another ring, or on the two fields of
-        // the search form, whose frame lights up instead.
+        // Taking the outline away is only allowed in a focus rule that draws another ring.
         expect(rule.selector, path).toMatch(/:focus/);
-        if (/^\.rk-search select:focus-visible, \.rk-search input:focus-visible$/.test(rule.selector)) { expect(css).toMatch(/\.rk-search:focus-within\s*\{[^}]*border-color:\s*var\(--ds-accent\)/); continue; }
-        expect(rule.body, `${path} ${rule.selector}`).toMatch(/box-shadow:\s*(?:var\(--ds-focus\)|inset 0 0 0 2px var\(--ds-accent\))/);
+        expect(rule.body, `${path} ${rule.selector}`).toMatch(/box-shadow:\s*(?:var\(--ds-focus\)|inset 0 0 0 3px var\(--ds-accent\))/);
       }
       // A chosen or pressed state that draws a box-shadow (an underline, an edge) must not be the last word for a
       // focused control: a later focus rule, for the chosen control itself or for the control in general, follows it.
@@ -131,17 +295,73 @@ describe("design system budget", () => {
     }
   });
 
-  it("loads only the three system typefaces and has no Card primitive left", () => {
-    // Slice 9: Space Grotesk and Manrope are gone; IBM Plex Sans Condensed and JetBrains Mono remain.
-    // Readability round (20 Nov 2026): IBM Plex Sans (the same family, not condensed) joins them for running text.
-    const families = [...new Set([...read("src/main.tsx").matchAll(/@fontsource\/([\w-]+)\//g)].map((match) => match[1]!))];
-    expect(families).toEqual(["ibm-plex-sans-condensed", "ibm-plex-sans", "jetbrains-mono"]);
-    expect(read("package.json")).not.toMatch(/space-grotesk|manrope/);
+  it("finds the classes of controls in the markup", () => {
+    // The guard below depends on this list; a few known controls prove that it is read from the markup.
+    for (const name of ["ds-button", "detail-tabs", "detail-tab", "ollama-reports__analyze", "login-submit", "ins-choice"]) expect(CONTROL_CLASSES, name).toContain(name);
+    expect(CONTROL_CLASSES).not.toContain("ollama-reports__workspace");
+  });
+
+  it("bounds no control with the ordinary hairline alone, and draws every ring 3 px wide", () => {
+    // De plank: the ordinary line reaches only 1.56:1 on the wall. A control is framed by --ds-line-strong. A control
+    // is a form element or a tab, or any element that carries a class the markup puts on one (CONTROL_CLASSES).
+    const isControl = (subject: string): boolean => /^(?:button|input|select|textarea)(?![\w-])/.test(subject)
+      || /\[role="?tab(?:list)?"?\]/.test(subject)
+      || [...subject.matchAll(/\.([\w-]+)/g)].some((match) => CONTROL_CLASSES.has(match[1]!));
+    const plainLine = /(?<![\w-])border(?:-color)?:(?:[^;]*solid)?\s*var\(--ds-line(?:-soft)?\)/;
+    const framedByLine: string[] = [];
+    for (const path of componentSheets) {
+      const css = withoutComments(read(path));
+      for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const selector = match[1]!.replace(/\s+/g, " ").trim();
+        // Only a rule for the control itself (the last compound of the selector), not for something that holds one.
+        if (selectorParts(selector).some((part) => isControl(subjectOf(part))) && plainLine.test(match[2]!)) framedByLine.push(`${path}: ${selector}`);
+        if (/:focus/.test(selector) && !/:hover/.test(selector)) expect(match[2]!, `${path}: ${selector}`).not.toMatch(/outline:\s*[12]px|inset 0 0 0 [12]px/);
+      }
+    }
+    expect(framedByLine).toEqual([]);
+  });
+
+  it("switches the light without a transition: no colour fades", () => {
+    // A fading background under text that already changed is unreadable for a moment (design, "Beweging").
+    for (const path of componentSheets) {
+      for (const match of withoutComments(read(path)).matchAll(/(?<![\w-])transition(?:-property)?:\s*([^;}]+)/g)) expect(match[1]!, path).not.toMatch(/color|background|\ball\b|--ds-(?:ambient|strip)/);
+      expect(withoutComments(read(path)), path).not.toContain("color-scheme");
+    }
+  });
+
+  it("fills a primary button with the action colours, and with the accent when pointed at", () => {
+    const rule = (path: string, selector: string): string => [...withoutComments(read(path)).matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((match) => match[1]!.replace(/\s+/g, " ").trim() === selector).map((match) => match[2]!).join(";");
+    for (const [path, selector] of [
+      ["src/components/AuthGate.css", ".auth-gate .login-submit"],
+      ["src/components/ProcessingPartsRegie.css", ".tdarr-stage__action .tdarr-primary"],
+      ["src/components/ProcessingPartsRegie.css", ".processing-recovery-review .processing-recovery-primary"],
+    ] as const) {
+      expect(rule(path, selector), selector).toMatch(/background:\s*var\(--ds-action\);[^}]*(?<![\w-])color:\s*var\(--ds-on-action\)/);
+      expect(rule(path, `${selector}:hover:not(:disabled)`), selector).toMatch(/background:\s*var\(--ds-accent\);[^}]*(?<![\w-])color:\s*var\(--ds-on-accent\)/);
+    }
+  });
+
+  it("puts only the matching text colour on a filled surface", () => {
+    for (const path of componentSheets) {
+      for (const match of withoutComments(read(path)).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        const fill = match[2]!.match(/(?<![\w-])background(?:-color)?:\s*var\(--ds-(accent|action|danger|warning|ok|text)\)/)?.[1];
+        const colour = match[2]!.match(/(?<![\w-])color:\s*([^;}]+)/)?.[1]?.trim();
+        // A button that only gets a fill keeps the ink of the ordinary button on it.
+        if (fill && /(?:^|[\s>+~])button(?![\w-])/.test(match[1]!)) expect(colour, `${path}: ${match[1]!.trim()}`).toBeDefined();
+        // Text sits only on the two fills that have a text colour of their own; the others are marks, bars and dots.
+        if (fill && colour) expect(["accent", "action"], `${path}: ${match[1]!.trim()} has text on --ds-${fill}`).toContain(fill);
+        if (fill && colour) expect(colour, `${path}: ${match[1]!.trim()}`).toBe(`var(--ds-on-${fill})`);
+      }
+    }
+  });
+
+  it("names no typeface outside the tokens and has no Card primitive left", () => {
+    // De plank (14 Dec 2026): Archivo is the one family; leesbaarheid-contract.test.ts asserts what is loaded.
     // No stylesheet names a typeface itself: every family comes from the three font tokens.
     const sheets = ["src/global.css", "src/clarity.css", ...componentSheets];
     for (const path of sheets) {
       const css = withoutComments(read(path));
-      expect(css, path).not.toMatch(/Space Grotesk|Manrope|Aptos|Iowan|Palatino|Georgia|Segoe|ui-monospace/);
+      expect(css, path).not.toMatch(/Archivo|IBM Plex|JetBrains|Space Grotesk|Manrope|Aptos|Iowan|Palatino|Georgia|Segoe|ui-monospace/);
       for (const match of css.matchAll(/font-family:\s*([^;}]+)/g)) expect(match[1]!.trim(), path).toMatch(/^(?:var\(--(?:ds-font|ds-font-text|ds-font-mono)\)|inherit)(?: !important)?$/);
     }
     expect(read("src/components/ui/index.tsx")).not.toMatch(/export function Card\b/);
@@ -208,12 +428,13 @@ describe("design system budget", () => {
     const css = withoutComments(everywhere);
     const selectors = [...css.matchAll(/(^|[{};])\s*([^{};@]+)\{/g)].map((match) => match[2]!);
     // A listed block is caught with its `__element` and `--modifier` selectors. `ledger-evidence`, `ledger-period`,
-    // `ledger-detail__grid` (the evidence) and `ledger-detail__header` (the search drawer) are still classes in the markup.
-    const leftovers = selectors.filter((selector) => /\.(?:ledger|ledger-record|ledger-outcome|ledger-detail-drawer|ledger-detail(?!__(?:grid|header)(?![\w-]))|workflow-mode-switch|export-button|stats-hero|stats-orbit|stats-skeleton|stats-empty)(?![a-zA-Z0-9]|_(?!_)|-[\w])/.test(selector));
+    // and `ledger-detail__grid` (the evidence) are still classes in the markup. De plank removed the search drawer's
+    // `ledger-detail__header` (task 11).
+    const leftovers = selectors.filter((selector) => /\.(?:ledger|ledger-record|ledger-outcome|ledger-detail-drawer|ledger-detail(?!__grid(?![\w-]))|workflow-mode-switch|export-button|stats-hero|stats-orbit|stats-skeleton|stats-empty)(?![a-zA-Z0-9]|_(?!_)|-[\w])/.test(selector));
     expect(leftovers).toEqual([]);
     // The classes that stay keep their rules.
     // Slice 8 took `.refresh-button` off this list: Instellingen was its last user and now uses `ds-button`.
-    for (const kept of [".ledger-evidence", ".ledger-evidence__attempt", ".ledger-detail__grid", ".ledger-detail__header", ".stats-panel", ".stats-trend", ".processing-task-pager"]) {
+    for (const kept of [".ledger-evidence", ".ledger-evidence__attempt", ".ledger-detail__grid", ".stats-panel", ".stats-trend", ".processing-task-pager"]) {
       expect(selectors.some((selector) => selector.split(",").some((part) => hasClass(part, kept))), kept).toBe(true);
     }
     // The guard matches the exact class: a modifier or an element of the block does not stand in for the block.
@@ -247,7 +468,7 @@ describe("design system budget", () => {
     // No component of the screen still asks for a removed class.
     for (const file of ["SettingsWorkspace", "SettingsTaskNavigation", "AutomationAdministration", "AutomationSettings", "SourceAutopilotSettings", "QualityRetries", "EncoderPasses", "WorkspacePreferences", "ReleaseIdentity", "IntegrationDiagnostics", "OperationsConsole", "OperationalNotifications"]) {
       const classes = [...read(`src/components/${file}.tsx`).matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)].flatMap((match) => (match[1] ?? match[2]!).replace(/\$\{[^}]*\}/g, " ").split(/\s+/)).filter(Boolean);
-      expect(classes.filter((name) => !/^(?:ins(?:-[\w-]+)?|ds-button|sr-only)$/.test(name)), file).toEqual([]);
+      expect(classes.filter((name) => !/^(?:ins(?:-[\w-]+)?|ds-button(?:__label)?|sr-only)$/.test(name)), file).toEqual([]);
     }
     // The new stylesheet neither sticks nor moves, and hides the groups that are not chosen.
     const regie = withoutComments(read("src/components/SettingsWorkspaceRegie.css"));
@@ -298,5 +519,58 @@ describe("design system budget", () => {
     const processing = withoutComments(read("src/components/ProcessingPartsRegie.css"));
     expect(processing).toMatch(/\.processing-submission:not\(\[open\]\) > :not\(summary\),[^{]*\{\s*display:\s*none;\s*\}/);
     expect(processing).toMatch(/\.processing-detail-group:not\(\[open\]\) > :not\(summary\)[^{]*\{\s*display:\s*none;\s*\}/);
+  });
+});
+
+describe("cleanup after De plank (task 11)", () => {
+  /** Every source file of the app, tests left out: a test may still name what must be gone. */
+  const appSources: string[] = readdirSync(resolve(process.cwd(), "src"), { recursive: true }).map(String)
+    .filter((name: string) => /\.(?:tsx?|css)$/.test(name) && !/^test[\\/]/.test(name) && !/\.test\.tsx?$/.test(name))
+    .map((name: string) => `src/${name.split("\\").join("/")}`);
+  const scripts = appSources.filter((path) => /\.tsx?$/.test(path)).map((path) => read(path));
+
+  it("leaves nothing of the Nachtvenster shell in the source", () => {
+    expect(appSources.length).toBeGreaterThan(100);
+    const found = appSources.filter((path) => /Inspector|ds-micro|ambient|SignalStrip|data-lens|IBM Plex/.test(read(path)));
+    expect(found).toEqual([]);
+    for (const gone of ["src/components/ui/Inspector.tsx", "src/components/ui/nachtvenster.css", "src/components/ui/regiekamer.css"]) {
+      expect(appSources, gone).not.toContain(gone);
+    }
+    const tokens = withoutComments(read("src/design/tokens.css"));
+    expect(tokens).not.toMatch(/--ds-(?:strip|inspector|ambient-[\w-]+|strip-light|grain-fade|weight-light|text-micro)\s*:/);
+  });
+
+  // Raised from 428,000 for the Hybride v3 mockup pass (top bar icons, Bibliotheek tabs and side column, Verwerking hero),
+  // and to 472,000 for its second pass (hero meter, dense cabinet, detail panel, Pauzeren, queue and conditions),
+  // and to 478,000 for the details pass (lit cabinet spine, one-line caption, arrival motion, closed cover frame),
+  // and to 492,000 for the material pass (cases with cap and label, the board, the meter rod, the steps rail, prints),
+  // and to 500,000 for the finishing pass that makes the pages one whole (after removing every rule no code uses).
+  // Since 23 Dec 2026 (the owner's decision) the budget counts the rules without comments: the build drops comments, and
+  // counting them made every change shorten the reasons in the sheets. 452,912 bytes of rules then; the limit leaves
+  // about 12 kB for new rules. It stays a ratchet: lower it when rules go, raise it only with a reason in this list.
+  it("keeps all component CSS rules together under the 465,000 byte budget, comments not counted", () => {
+    const bytes = componentSheets.filter((path) => !WALL_SHEETS.includes(path)).reduce((total, path) => total + new TextEncoder().encode(withoutComments(read(path).replace(/\r\n/g, "\n"))).length, 0);
+    expect(bytes).toBeLessThan(465_000);
+  });
+
+  it("keeps De wand's sheets under 14,000 bytes", () => {
+    const bytes = componentSheets.filter((path) => WALL_SHEETS.includes(path)).reduce((total, path) => total + readFileSync(resolve(process.cwd(), path)).length, 0);
+    expect(bytes).toBeLessThan(14_000);
+  });
+
+  it("styles only classes that the markup uses in the part sheets", () => {
+    // A class is used when a source names it literally, or when a template literal builds it from its static
+    // prefix (`ds-spine--${size}` covers `ds-spine--main`).
+    const prefixes = [...new Set(scripts.flatMap((source) => [...source.matchAll(/`[^`]*`/g)].flatMap((literal) => [...literal[0].matchAll(/([a-z][\w-]*-)\$\{/g)].map((match) => match[1]!))))];
+    const named = (name: string): boolean => {
+      const pattern = new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`);
+      return scripts.some((source) => pattern.test(source)) || prefixes.some((prefix) => name.startsWith(prefix));
+    };
+    const unused: string[] = [];
+    for (const path of PART_SHEETS) {
+      const classes = new Set(selectorsOf(withoutComments(read(path))).flatMap((selector) => [...selector.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((match) => match[1]!)));
+      for (const name of classes) if (!named(name)) unused.push(`${path}: .${name}`);
+    }
+    expect(unused).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type CSSProperties } from "react";
 import type { CodecLabExperiment, CodecLabMetric } from "../lib/codecLab";
 import { formatBytes, formatDateTime } from "../lib/formatters";
 import { EmptyState, Skeleton } from "./ui";
@@ -31,7 +31,7 @@ function Experiment({ experiment }: { experiment: CodecLabExperiment }) {
   ].filter(Boolean);
   const metricSources = Object.entries({ VMAF: metrics.vmaf, XPSNR: metrics.xpsnr, PSNR: metrics.psnr, SSIM: metrics.ssim });
   const setting = encoder.arguments.find((argument) => /^--(?:qp|crf|cq-level)=[\d.]+$/.test(argument));
-  return <article aria-labelledby={headingId} className="codec-lab__experiment">
+  return <article aria-labelledby={headingId} className="codec-lab__experiment ds-section">
     <header className="codec-lab__identity">
       <span className="codec-lab__codec">{encoder.codec.toUpperCase()}</span>
       <div>
@@ -82,6 +82,42 @@ function Experiment({ experiment }: { experiment: CodecLabExperiment }) {
   </article>;
 }
 
+/** Trials of one source: the same sample.sha256, in the order they arrived. A name alone is not the same fragment. */
+function bySample(experiments: CodecLabExperiment[]): CodecLabExperiment[][] {
+  const groups = new Map<string, CodecLabExperiment[]>();
+  for (const experiment of experiments) groups.set(experiment.sample.sha256, [...groups.get(experiment.sample.sha256) ?? [], experiment]);
+  return [...groups.values()];
+}
+
+/**
+ * One shelf per fragment: every trial is a bar of the same height and its width is the output size, on the scale of
+ * the largest trial of this fragment. The text in each bar is its own alternative.
+ */
+function SampleShelf({ trials }: { trials: CodecLabExperiment[] }) {
+  const { sample } = trials[0]!;
+  const sizes = trials.map((trial) => trial.output.sizeBytes).filter((size) => Number.isFinite(size) && size > 0);
+  const largest = Math.max(0, ...sizes);
+  const hash = sample.sha256.slice(0, 12);
+  return <div className="codec-lab__sample">
+    <p>Fragment {sample.id} · {trials.length === 1 ? "1 proef" : `${trials.length} proeven`} · SHA-256 <code>{hash}</code></p>
+    <ul aria-label={`Fragment ${sample.id}, SHA-256 ${hash}: breedte is de bestandsgrootte`} className="codec-lab__shelf">
+      {trials.map((trial) => {
+        const known = Number.isFinite(trial.output.sizeBytes) && trial.output.sizeBytes > 0 && largest > 0;
+        // The label sits above its bar, so a small trial stays readable without leaving its own outline.
+        return <li className="codec-lab__trial" key={trial.experimentId}>
+          <span className="codec-lab__label">
+            <strong>{trial.encoder.codec.toUpperCase()}</strong>
+            <small>{known ? formatBytes(trial.output.sizeBytes) : "grootte onbekend"}</small>
+            {trial.metrics.vmaf ? <small>VMAF {measurement.format(trial.metrics.vmaf.value)}</small> : null}
+          </span>
+          <span aria-hidden="true" className={known ? "codec-lab__bar" : "codec-lab__bar codec-lab__bar--unknown"}
+            style={known ? { width: `${Math.round(trial.output.sizeBytes / largest * 1000) / 10}%` } as CSSProperties : undefined} />
+        </li>;
+      })}
+    </ul>
+  </div>;
+}
+
 export function CodecLabWorkspace({ data, error, loading, refreshing, onImported, onLoadMore, onRetry }: {
   data: CodecLabExperiment[] | null;
   error: string | null;
@@ -93,7 +129,7 @@ export function CodecLabWorkspace({ data, error, loading, refreshing, onImported
 }) {
   return <section aria-labelledby="codec-lab-title" className="codec-lab">
     <header className="codec-lab__heading">
-      <h2 id="codec-lab-title">Codec Lab</h2>
+      <h2 className="ds-label" id="codec-lab-title">Codec Lab</h2>
       <p>Alleen voor onderzoek. De metingen van bronfragmenten staan apart van je mediabibliotheek en de kwaliteitsbeslissingen.</p>
     </header>
     {data !== null ? <CodecLabImport onImported={onImported} /> : null}
@@ -103,6 +139,11 @@ export function CodecLabWorkspace({ data, error, loading, refreshing, onImported
     </div> : null}
     {loading ? <Skeleton label="Codec Lab laden…" lines={4} /> : null}
     {!error && data?.length === 0 ? <EmptyState title="Geen geïmporteerde experimenten">Importeer een experimentexport om de metingen en de gebruikte instellingen te bekijken.</EmptyState> : null}
+    {data?.length ? <section aria-labelledby="codec-lab-shelves" className="codec-lab__shelves">
+      <h3 className="ds-label" id="codec-lab-shelves">Per fragment</h3>
+      <p>Alleen proeven op hetzelfde bronfragment staan samen. De breedte is de bestandsgrootte.</p>
+      {bySample(data).map((trials) => <SampleShelf key={trials[0]!.sample.sha256} trials={trials} />)}
+    </section> : null}
     {data?.map((experiment) => <Experiment experiment={experiment} key={experiment.experimentId} />)}
     {!error && onLoadMore ? <div><button className="ds-button" disabled={refreshing} onClick={onLoadMore} type="button">{refreshing ? "Resultaten laden…" : "Meer resultaten"}</button></div> : null}
   </section>;

@@ -13,7 +13,12 @@ export function createQualityImportController(deps: {
   qualityControlRepository: ReturnType<typeof createQualityControlRepository>;
   retentionCount: number;
   startupTimings: { qualityImportMs?: number | null };
-  onImported: () => void;
+  /**
+   * After the stored report was brought up to date. "confirmed": the content was unchanged and only
+   * the report time (and the creation time of unlinked assessments) moved; "changed": rows were
+   * written (a patch, an import or a playback backfill).
+   */
+  onImported: (kind: "confirmed" | "changed") => void;
   isShuttingDown: () => boolean;
   /** Runs after an import actually wrote a generation (e.g. a passive WAL checkpoint). */
   afterImportWrite?: () => void;
@@ -67,7 +72,7 @@ export function createQualityImportController(deps: {
       qualityReportImported = true;
       startupTimings.qualityImportMs ??= Date.now() - startedAt;
       console.info(`Quality report unchanged; confirmed ${snapshot.items.length} stored assessments in ${confirmMs} ms instead of importing`);
-      deps.onImported();
+      deps.onImported("confirmed");
       return false;
     }
     // Between two scans usually only the few files Tdarr just converted
@@ -91,7 +96,7 @@ export function createQualityImportController(deps: {
       startupTimings.qualityImportMs ??= Date.now() - startedAt;
       deps.afterImportWrite?.();
       console.info(`Quality report patched in place: ${patch.changedRows} of ${snapshot.items.length} assessments changed, ${patchMs} ms`);
-      deps.onImported();
+      deps.onImported("changed");
       return true;
     }
     const writeStartedAt = Date.now();
@@ -124,7 +129,7 @@ export function createQualityImportController(deps: {
     } else if (importResult.playbackRefreshed) {
       console.info(`Quality playback metadata backfill took ${writeMs} ms for ${snapshot.items.length} existing assessments`);
     }
-    deps.onImported();
+    deps.onImported("changed");
     return signalsNewReport;
   };
 

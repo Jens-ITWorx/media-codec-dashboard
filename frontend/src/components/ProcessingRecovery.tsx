@@ -68,16 +68,17 @@ export function ProcessingRecoveryHistory({ recovery }: { recovery: RecoveryStat
  * Recovery of earlier attempts. Without a `recovery` handle it reads the queue itself; Verwerking passes its own
  * handle so the counts here and the history under Beheer come from one poll, and leaves the history out here.
  */
-export function ProcessingRecovery({ recovery, showHistory = true }: { recovery?: RecoveryStateHandle; showHistory?: boolean } = {}) {
-  return recovery ? <RecoveryPanel recovery={recovery} showHistory={showHistory} /> : <SelfPollingRecovery showHistory={showHistory} />;
+export function ProcessingRecovery({ onMutated, recovery, showHistory = true }: { onMutated?: () => void; recovery?: RecoveryStateHandle; showHistory?: boolean } = {}) {
+  return recovery ? <RecoveryPanel onMutated={onMutated} recovery={recovery} showHistory={showHistory} /> : <SelfPollingRecovery onMutated={onMutated} showHistory={showHistory} />;
 }
 
-function SelfPollingRecovery({ showHistory }: { showHistory: boolean }) {
+function SelfPollingRecovery({ onMutated, showHistory }: { onMutated?: () => void; showHistory: boolean }) {
   const recovery = useRecoveryState();
-  return <RecoveryPanel recovery={recovery} showHistory={showHistory} />;
+  return <RecoveryPanel onMutated={onMutated} recovery={recovery} showHistory={showHistory} />;
 }
 
-function RecoveryPanel({ recovery, showHistory }: { recovery: RecoveryStateHandle; showHistory: boolean }) {
+/** `onMutated` asks the signal to be read again once a schedule or a settle was confirmed for at least one file. */
+function RecoveryPanel({ onMutated, recovery, showHistory }: { onMutated?: () => void; recovery: RecoveryStateHandle; showHistory: boolean }) {
   const { state, stateError, reload: loadState } = recovery;
   const [open, setOpen] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
@@ -133,7 +134,10 @@ function RecoveryPanel({ recovery, showHistory }: { recovery: RecoveryStateHandl
       if (mounted.current) setNotice(`${countWords(confirmed, "bestand", "bestanden")} opnieuw ingepland. Ze worden geleidelijk opgepakt zodra de verwerkingsvoorwaarden voldaan zijn.`);
     } catch (cause) {
       if (mounted.current) setError(`${confirmed} aanvragen bevestigd. ${cause instanceof Error ? cause.message : "Inplannen is onderbroken"}. Beoordeel opnieuw om ook eventueel ontvangen aanvragen te herkennen.`);
-    } finally { if (mounted.current) { setSaving(false); void loadState(); } }
+    } finally {
+      if (mounted.current) { setSaving(false); void loadState(); }
+      if (confirmed > 0) onMutated?.();
+    }
   };
   const finished = review?.items.filter(item => settleable.has(item.status)) ?? [];
   const settle = async () => {
@@ -154,7 +158,10 @@ function RecoveryPanel({ recovery, showHistory }: { recovery: RecoveryStateHandl
       if (mounted.current) setNotice(`${done} van ${finished.length} meldingen in Tdarr afgesloten. Beoordeel opnieuw om de rest te zien.`);
     } catch (cause) {
       if (mounted.current) setError(`${done} meldingen afgesloten. ${cause instanceof Error ? cause.message : "Afsluiten is onderbroken"}. Beoordeel opnieuw.`);
-    } finally { if (mounted.current) setSaving(false); }
+    } finally {
+      if (mounted.current) setSaving(false);
+      if (done > 0) onMutated?.();
+    }
   };
   const close = useCallback(() => { if (!saving) setOpen(false); }, [saving]);
   const filtered = review?.items.filter(item => (filter === "all" || item.status === filter)

@@ -116,7 +116,9 @@ describe("dashboard presentation helpers", () => {
       lastError: null,
     };
     expect(getPlatformHealth(true, null, { ...healthySync, status: "running" }, [])).toBe("syncing");
-    expect(getPlatformHealth(true, "API error", healthySync, [])).toBe("attention");
+    // A source-status read that failed is not a source warning: the status is simply not confirmed.
+    expect(getPlatformHealth(true, "API error", healthySync, [])).toBe("unknown");
+    expect(getPlatformHealth(false, "API error", { ...healthySync, status: "degraded" }, ["warning"])).toBe("unknown");
     expect(getPlatformHealth(false, null, healthySync, ["warning"])).toBe("attention");
     expect(getPlatformHealth(false, null, healthySync, [])).toBe("ready");
     expect(getPlatformHealth(false, null, { ...healthySync, lastSuccessfulUpdateAt: null }, [])).toBe("unknown");

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { apiFetch, readApiError, readApiJson } from "../lib/auth";
+import { formatScore } from "../lib/formatters";
 
 type RetryState = {
   settings: { enabled: boolean; maxAttempts: number };
@@ -73,8 +74,8 @@ export function QualityRetries() {
       <ol className="ins-retries__attempts">{state?.attempts.map(attempt => <li key={attempt.external_run_id}>
         <strong>{attempt.source_path.split(/[\\/]/).at(-1)}</strong>
         <span>Poging {attempt.attempt}{attempt.cq !== null ? ` · CQ ${attempt.cq}` : ""}
-          {attempt.score !== null ? ` · ${attempt.metric?.toUpperCase()} ${attempt.score.toFixed(3)}` : " · Geen definitieve kwaliteitsmeting"}
-          {attempt.output_percent !== null ? ` · ${(100 - attempt.output_percent).toFixed(1)}% besparing` : ""}</span>
+          {attempt.score !== null ? ` · ${attempt.metric?.toUpperCase()} ${formatScore(attempt.score, 3)}` : " · Geen definitieve kwaliteitsmeting"}
+          {attempt.output_percent !== null ? ` · ${formatScore(100 - attempt.output_percent, 1)}% besparing` : ""}</span>
         <span>{labels[attempt.status] ?? attempt.status}{attempt.next_cq !== null ? ` · volgende CQ ${attempt.next_cq}` : ""}</span>
         <p>{attempt.reason}</p>
       </li>)}</ol>

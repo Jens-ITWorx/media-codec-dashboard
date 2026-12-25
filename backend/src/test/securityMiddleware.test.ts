@@ -37,19 +37,106 @@ describe("optional app access control", () => {
     expect(response.headers["set-cookie"]).toBeUndefined();
   });
 
-  it("rate limits repeated login failures without weakening valid sessions", async () => {
-    const security = createSessionSecurity({ appAccessToken: "expected", loginRateLimitPerMinute: 1 });
-    const app = express();
-    app.use(express.json());
-    app.use("/api/auth", security.authRouter);
+  describe("after too many wrong tokens", () => {
+    function guarded(limit = 2) {
+      const security = createSessionSecurity({ appAccessToken: "expected", loginRateLimitPerMinute: limit });
+      const app = express();
+      app.set("trust proxy", 1);
+      app.use(express.json());
+      app.use("/api/auth", security.authRouter);
+      app.use(security.accessMiddleware);
+      app.get("/api/platform/overview", (_req, res) => { res.status(200).json({ ok: true }); });
+      app.post("/api/operations/change", security.csrfMiddleware, (_req, res) => { res.status(204).send(); });
+      app.post("/api/webhooks/sonarr", (_req, res) => { res.status(202).send(); });
+      return app;
+    }
+    const login = (app: express.Express, token: string, address = "192.0.2.1") =>
+      request(app).post("/api/auth/login").set("X-Forwarded-For", address).send({ token });
+    const bearer = (app: express.Express, token: string, address = "192.0.2.1") =>
+      request(app).get("/api/platform/overview").set("X-Forwarded-For", address).set("Authorization", `Bearer ${token}`);
 
-    await request(app).post("/api/auth/login").send({ token: "wrong" }).expect(401);
-    const blocked = await request(app).post("/api/auth/login").send({ token: "still-wrong" }).expect(429);
-    const valid = await request(app).post("/api/auth/login").send({ token: "expected" }).expect(200);
+    async function at(run: (advance: (ms: number) => void) => Promise<void>) {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T10:00:00Z") });
+      try { await run((ms) => { vi.setSystemTime(Date.now() + ms); }); } finally { vi.useRealTimers(); }
+    }
 
-    expect(blocked.headers["retry-after"]).toBe("60");
-    expect(blocked.body).toEqual({ error: "Too many login attempts" });
-    expect(valid.body.authenticated).toBe(true);
+    it("refuses even the right token without comparing it, until the window is over", () => at(async (advance) => {
+      const app = guarded();
+      await login(app, "wrong").expect(401);
+      advance(20_000);
+      await login(app, "wrong again").expect(401);
+      const wrong = await login(app, "still wrong").expect(429);
+      const right = await login(app, "expected").expect(429);
+      // The same answer either way: nothing tells a right guess from a wrong one.
+      expect(right.body).toEqual(wrong.body);
+      expect(right.body).toEqual({ error: "Too many login attempts" });
+      expect(right.headers["set-cookie"]).toBeUndefined();
+      expect(right.headers["retry-after"]).toBe("40");
+      advance(39_000);
+      await login(app, "expected").expect(429);
+      advance(1_000);
+      expect((await login(app, "expected").expect(200)).body.authenticated).toBe(true);
+    }));
+
+    it("counts bearer and header guesses with the sign-ins of the same address", () => at(async (advance) => {
+      const app = guarded();
+      await bearer(app, "wrong").expect(401);
+      await request(app).get("/api/platform/overview").set("X-Forwarded-For", "192.0.2.1").set("X-Media-Codec-Access-Token", "wrong").expect(401);
+      const blocked = await bearer(app, "expected").expect(429);
+      expect(blocked.headers["retry-after"]).toBe("60");
+      await request(app).get("/api/platform/overview").set("X-Forwarded-For", "192.0.2.1").set("X-Media-Codec-Access-Token", "expected").expect(429);
+      await request(app).post("/api/operations/change").set("X-Forwarded-For", "192.0.2.1").set("Authorization", "Bearer expected").expect(429);
+      await login(app, "expected").expect(429);
+      advance(60_000);
+      await bearer(app, "expected").expect(200);
+    }));
+
+    it("keeps a signed-in session, other addresses and webhooks working during the block", () => at(async () => {
+      const app = guarded();
+      const signedIn = await login(app, "expected").expect(200);
+      const cookie = signedIn.headers["set-cookie"]![0]!.split(";", 1)[0]!;
+      await login(app, "wrong").expect(401);
+      await login(app, "wrong").expect(401);
+      const own = (path: string) => request(app).get(path).set("X-Forwarded-For", "192.0.2.1").set("Cookie", cookie);
+      await own("/api/platform/overview").expect(200);
+      expect((await own("/api/auth/session").expect(200)).body.authenticated).toBe(true);
+      await request(app).post("/api/operations/change").set("X-Forwarded-For", "192.0.2.1").set("Cookie", cookie).set("X-CSRF-Token", signedIn.body.csrfToken).expect(204);
+      await request(app).post("/api/webhooks/sonarr").set("X-Forwarded-For", "192.0.2.1").expect(202);
+      // The session's own requests do not give the guesser new attempts.
+      await login(app, "expected").expect(429);
+      await login(app, "expected", "192.0.2.2").expect(200);
+      await bearer(app, "expected", "192.0.2.3").expect(200);
+    }));
+
+    it("does not let a right bearer token from the same address reset the count", () => at(async () => {
+      const app = guarded();
+      await bearer(app, "wrong").expect(401);
+      await bearer(app, "expected").expect(200);
+      await bearer(app, "wrong").expect(401);
+      await bearer(app, "expected").expect(429);
+    }));
+
+    it("does not count requests without a token: an expired session must not lock its owner out", () => at(async () => {
+      const app = guarded();
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await request(app).get("/api/platform/overview").set("X-Forwarded-For", "192.0.2.1").set("Cookie", "media_codec_session=expired").expect(401);
+      }
+      await login(app, "expected").expect(200);
+    }));
+  });
+
+  it("treats a cookie it cannot decode as absent instead of failing the request", async () => {
+    const app = createApp({ health: { status: "ready" }, security: { appAccessToken: "expected" } });
+    const broken = "media_codec_session=%E0%A4%A; other=1";
+    expect((await request(app).get("/api/auth/session").set("Cookie", broken).expect(200)).body).toMatchObject({ authenticated: false });
+    await request(app).get("/api/runtime").set("Cookie", broken).expect(401);
+    await request(app).get("/api/runtime").set("Cookie", broken).set("Authorization", "Bearer expected").expect(200);
+    await request(app).post("/api/auth/logout").set("Cookie", broken).expect(204);
+  });
+
+  it("does not say which framework answers", async () => {
+    const response = await request(createApp({ health: { status: "ready" } })).get("/api/health/live");
+    expect(response.headers["x-powered-by"]).toBeUndefined();
   });
 
   it("invalidates in-memory sessions across an application restart", async () => {
@@ -60,7 +147,7 @@ describe("optional app access control", () => {
 
     const restartedApp = createApp({ health: { status: "ready" }, security: { appAccessToken: "stable-access-token" } });
     const session = await request(restartedApp).get("/api/auth/session").set("Cookie", cookie!);
-    expect(session.body).toEqual({ authenticated: false, csrfToken: null });
+    expect(session.body).toMatchObject({ authenticated: false, csrfToken: null });
   });
 
   describe("durable session store", () => {
@@ -88,7 +175,7 @@ describe("optional app access control", () => {
 
       const restarted = durableApp(createSqliteSessionStore(db));
       const session = await request(restarted).get("/api/auth/session").set("Cookie", cookie!);
-      expect(session.body).toEqual({ authenticated: true, csrfToken: login.body.csrfToken });
+      expect(session.body).toMatchObject({ authenticated: true, csrfToken: login.body.csrfToken });
       await request(restarted).get("/api/private").set("Cookie", cookie!).expect(204);
       await request(restarted).post("/api/operations/change").set("Cookie", cookie!).expect(403);
       await request(restarted).post("/api/operations/change").set("Cookie", cookie!).set("X-CSRF-Token", "forged").expect(403);
@@ -106,7 +193,7 @@ describe("optional app access control", () => {
       expect(stored).not.toContain(id);
       expect(stored).not.toContain(login.body.csrfToken);
       expect(stored).not.toContain("stable-access-token");
-      expect(Object.keys(rows[0]!).sort()).toEqual(["absolute_expires_at", "expires_at", "id_hash", "token_fingerprint"]);
+      expect(Object.keys(rows[0]!).sort()).toEqual(["absolute_expires_at", "expires_at", "id_hash", "idle_ttl_ms", "token_fingerprint"]);
       db.close();
     });
 
@@ -118,7 +205,7 @@ describe("optional app access control", () => {
 
       const rotatedCookie = await loginCookie(durableApp(store));
       const rotated = await request(durableApp(store, "new-access-token")).get("/api/auth/session").set("Cookie", rotatedCookie);
-      expect(rotated.body).toEqual({ authenticated: false, csrfToken: null });
+      expect(rotated.body).toMatchObject({ authenticated: false, csrfToken: null });
 
       const app = durableApp(store);
       const logoutCookie = await loginCookie(app);
@@ -162,7 +249,7 @@ describe("optional app access control", () => {
         now += 9 * minute;
         // At minute 18 the renewal is capped by the absolute lifetime (minute 25).
         const session = await request(app).get("/api/auth/session").set("Cookie", cookie).expect(200);
-        expect(session.body).toEqual({ authenticated: true, csrfToken: login.body.csrfToken });
+        expect(session.body).toMatchObject({ authenticated: true, csrfToken: login.body.csrfToken });
         expect(session.headers["set-cookie"]![0]).toContain("Max-Age=420");
         await request(app).post("/api/operations/change").set("Cookie", cookie).set("X-CSRF-Token", login.body.csrfToken).expect(204);
 
@@ -179,6 +266,91 @@ describe("optional app access control", () => {
         expect((await request(app).get("/api/auth/session").set("Cookie", idle)).body.authenticated).toBe(false);
       } finally {
         clock.mockRestore();
+        db.close();
+      }
+    });
+
+    it("keeps a remembered device signed in for 30 idle days, capped at 90 days, and an unremembered one for the short TTL", async () => {
+      const db = database();
+      const store = createSqliteSessionStore(db);
+      const day = 24 * 60 * 60 * 1000;
+      let now = Date.parse("2026-12-23T08:00:00Z");
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+      try {
+        const app = durableApp(store);
+        const remembered = await request(app).post("/api/auth/login").send({ token: "stable-access-token", remember: true }).expect(200);
+        expect(remembered.headers["set-cookie"]![0]).toContain(`Max-Age=${30 * 24 * 60 * 60}`);
+        const cookie = remembered.headers["set-cookie"]![0]!.split(";", 1)[0]!;
+        const short = (await request(app).post("/api/auth/login").send({ token: "stable-access-token" }).expect(200)).headers["set-cookie"]![0]!;
+        expect(short).toContain(`Max-Age=${8 * 60 * 60}`);
+
+        // Use every 20 days keeps the remembered device signed in, also past the 7-day cap of a short session...
+        for (let visit = 0; visit < 4; visit += 1) {
+          now += 20 * day;
+          await request(app).get("/api/private").set("Cookie", cookie).expect(204);
+        }
+        // ...until its own 90-day cap.
+        now += 11 * day;
+        await request(app).get("/api/private").set("Cookie", cookie).expect(401);
+
+        // Without use, a remembered device ends after 30 idle days.
+        const idle = (await request(app).post("/api/auth/login").send({ token: "stable-access-token", remember: true })).headers["set-cookie"]![0]!.split(";", 1)[0]!;
+        now += 31 * day;
+        await request(app).get("/api/private").set("Cookie", idle).expect(401);
+      } finally {
+        clock.mockRestore();
+        db.close();
+      }
+    });
+
+    it("tells the sign-in screen how long sessions last, also before sign-in", async () => {
+      const db = database();
+      try {
+        const security = createSessionSecurity({ appAccessToken: "stable-access-token", sessionStore: createSqliteSessionStore(db), sessionTtlMs: 4 * 60 * 60 * 1000, rememberedSessionTtlMs: 0 });
+        const app = express();
+        app.use("/api/auth", security.authRouter);
+        const session = await request(app).get("/api/auth/session").expect(200);
+        expect(session.body.sessionPolicy).toEqual({ idleMs: 4 * 60 * 60 * 1000, rememberedIdleMs: 0, rememberedMaxMs: 0 });
+      } finally {
+        db.close();
+      }
+    });
+
+    it("lets the operator shorten or turn off remembered sessions", async () => {
+      const db = database();
+      try {
+        const make = (rememberedSessionTtlMs: number) => {
+          const security = createSessionSecurity({ appAccessToken: "stable-access-token", sessionStore: createSqliteSessionStore(db), rememberedSessionTtlMs });
+          const app = express();
+          app.use(express.json());
+          app.use("/api/auth", security.authRouter);
+          return app;
+        };
+        const short = await request(make(2 * 24 * 60 * 60 * 1000)).post("/api/auth/login").send({ token: "stable-access-token", remember: true }).expect(200);
+        expect(short.headers["set-cookie"]![0]).toContain(`Max-Age=${2 * 24 * 60 * 60}`);
+        const off = await request(make(0)).post("/api/auth/login").send({ token: "stable-access-token", remember: true }).expect(200);
+        expect(off.headers["set-cookie"]![0]).toContain(`Max-Age=${8 * 60 * 60}`);
+      } finally {
+        db.close();
+      }
+    });
+
+    it("signs out every device with a CSRF-checked request from a signed-in one", async () => {
+      const db = database();
+      const store = createSqliteSessionStore(db);
+      try {
+        const app = durableApp(store);
+        const first = await request(app).post("/api/auth/login").send({ token: "stable-access-token", remember: true }).expect(200);
+        const second = (await request(app).post("/api/auth/login").send({ token: "stable-access-token" })).headers["set-cookie"]![0]!.split(";", 1)[0]!;
+        const cookie = first.headers["set-cookie"]![0]!.split(";", 1)[0]!;
+        await request(app).post("/api/auth/logout-all").set("Cookie", cookie).expect(403);
+        await request(app).post("/api/auth/logout-all").expect(401);
+        expect(store.count()).toBe(2);
+        const done = await request(app).post("/api/auth/logout-all").set("Cookie", cookie).set("X-CSRF-Token", first.body.csrfToken).expect(204);
+        expect(done.headers["set-cookie"]![0]).toContain("Max-Age=0");
+        expect(store.count()).toBe(0);
+        await request(app).get("/api/private").set("Cookie", second).expect(401);
+      } finally {
         db.close();
       }
     });
@@ -215,7 +387,7 @@ describe("optional app access control", () => {
 
     await request(app).post("/api/auth/logout").set("Cookie", cookie!).expect(204);
     const session = await request(app).get("/api/auth/session").set("Cookie", cookie!);
-    expect(session.body).toEqual({ authenticated: false, csrfToken: null });
+    expect(session.body).toMatchObject({ authenticated: false, csrfToken: null });
   });
 
   it("keeps liveness public but protects platform APIs when an app token is configured", async () => {

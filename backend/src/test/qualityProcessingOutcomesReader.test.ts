@@ -6,7 +6,18 @@ import { createDatabaseConnection } from "../db/connection";
 import { createQualityProcessingOutcomesReader } from "../services/qualityProcessingOutcomesReader";
 
 const directories: string[] = [];
-afterEach(() => { for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+// The reader terminates its child process without waiting; on Windows the database file stays locked until it has
+// exited, and a virus scanner may hold it longer still. A temporary directory that cannot be removed yet is left to
+// the system's temp cleanup: it says nothing about the reader.
+afterEach(() => {
+  for (const dir of directories.splice(0)) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    }
+  }
+});
 function fixture(source: string) {
   const dir = mkdtempSync(join(tmpdir(), "quality-outcomes-reader-"));
   directories.push(dir);

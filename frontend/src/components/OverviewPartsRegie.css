@@ -1,5 +1,4 @@
 /* Overzicht: the legacy parts.
-   Regiekamer slice 9 rewrote the rules of "Meer details" (savings, lifecycle, codec chance, processing buffer,
-   recent imports) here on the design tokens. Afwerking slice 5 removed "Meer details": every figure has its place
-   elsewhere (see docs/DESIGN_SYSTEM.md, row Overzicht), so this sheet holds no rules any more. It stays in the fixed
-   load order of the part sheets (main.tsx, designSystemBudget.test.ts). */
+   Regiekamer slice 9 rewrote the rules of "Meer details" here on the design tokens; Afwerking slice 5 removed them.
+   De plank (task 5) draws Overzicht from OverviewWorkspace.css and ui/shelf.css, so this sheet holds no rules. It
+   stays in the fixed load order of the part sheets (main.tsx, designSystemBudget.test.ts). */

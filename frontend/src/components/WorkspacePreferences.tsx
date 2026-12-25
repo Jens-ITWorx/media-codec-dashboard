@@ -1,9 +1,8 @@
-import { useState } from "react";
-
+import { useWorkspacePreferences } from "../hooks/useWorkspacePreferences";
 import {
   DEFAULT_WORKSPACE_PREFERENCES,
-  readWorkspacePreferences,
   saveWorkspacePreferences,
+  updateWorkspacePreference,
   type WorkspacePreferences as WorkspacePreferencesValue,
 } from "../lib/preferences";
 
@@ -21,19 +20,21 @@ const OPTIONS = {
     { description: "De standaardweergave met rustige visuele hiërarchie.", label: "Standaard", value: "standard" },
     { description: "Sterkere randen en tekstcontrasten voor extra leesbaarheid.", label: "Hoog contrast", value: "high" },
   ],
+  light: [
+    { description: "Een lichte wand met donkere tekst.", label: "Aan", value: "on" },
+    { description: "Een donkere wand met lichte tekst.", label: "Uit", value: "off" },
+  ],
 } as const;
 
 export function WorkspacePreferences() {
-  const [preferences, setPreferences] = useState(readWorkspacePreferences);
+  // One shared source with the Licht and Beweging buttons in the top bar and the keys M, C and L: every write starts from what is stored.
+  const preferences = useWorkspacePreferences();
 
   function update<K extends keyof WorkspacePreferencesValue>(key: K, value: WorkspacePreferencesValue[K]) {
-    const next = { ...preferences, [key]: value };
-    setPreferences(next);
-    saveWorkspacePreferences(next);
+    updateWorkspacePreference(key, value);
   }
 
   function reset() {
-    setPreferences(DEFAULT_WORKSPACE_PREFERENCES);
     saveWorkspacePreferences(DEFAULT_WORKSPACE_PREFERENCES);
   }
 
@@ -55,7 +56,7 @@ export function WorkspacePreferences() {
         />
         <PreferenceGroup
           description="Bepaal hoeveel visuele beweging de interface gebruikt."
-          label="Animatie"
+          label="Beweging"
           onChange={(value) => update("motion", value)}
           options={OPTIONS.motion}
           value={preferences.motion}
@@ -66,6 +67,13 @@ export function WorkspacePreferences() {
           onChange={(value) => update("contrast", value)}
           options={OPTIONS.contrast}
           value={preferences.contrast}
+        />
+        <PreferenceGroup
+          description="Kies tussen een lichte en een donkere weergave."
+          label="Licht"
+          onChange={(value) => update("light", value)}
+          options={OPTIONS.light}
+          value={preferences.light}
         />
       </div>
     </div>

@@ -192,7 +192,7 @@ export function OperationsConsole() {
   return (
     <section className="ins-ops">
       <div className="ins-ops__head">
-        <div><p className="ins-label">Beheer & herstel</p><h2>Continuïteit en geavanceerd beheer</h2><p>Synchronisatie, herstelpunten en integraties zonder de serverconsole te openen.</p></div>
+        <div><p className="ins-label">Beheer en herstel</p><h2>Continuïteit en geavanceerd beheer</h2><p>Synchronisatie, herstelpunten en integraties zonder de serverconsole te openen.</p></div>
         <div className="ins-ops__actions">
           <button disabled={busy !== null || data.sync.running} onClick={() => void execute("sync")} type="button">{busy === "sync" ? "Starten…" : "Volledige sync"}</button>
           <button disabled={busy !== null} onClick={() => void execute("backup")} type="button">{busy === "backup" ? "Valideren…" : "Backup maken"}</button>

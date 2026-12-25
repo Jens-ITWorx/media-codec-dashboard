@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -12,7 +12,7 @@ import { applyPendingRestore, createBackupService } from "../services/backupServ
 const tempDirectories: string[] = [];
 afterEach(() => { for (const directory of tempDirectories.splice(0)) rmSync(directory, { recursive: true, force: true }); });
 
-function fixture(options: { inspectBackup?: (path: string) => { valid: boolean; schemaVersion: string | null } } = {}) {
+function fixture(options: { inspectBackup?: (path: string) => { valid: boolean; schemaVersion: string | null }; onSessionsKept?: (reason: string) => void } = {}) {
   const root = mkdtempSync(join(tmpdir(), "media-codec-backup-"));
   tempDirectories.push(root);
   const sqlitePath = join(root, "dashboard.db");
@@ -33,9 +33,31 @@ describe("backup service", () => {
     const { database, service } = fixture();
     const backup = await service.create();
     expect(backup.valid).toBe(true);
-    expect(backup.schemaVersion).toBe("051_library_integrity_import_window.sql");
+    expect(backup.schemaVersion).toBe("052_session_idle_ttl.sql");
     expect(service.resolve(backup.name)).not.toBeNull();
     expect(service.resolve("../dashboard.db")).toBeNull();
+    database.close();
+  }, 30_000);
+
+  it("removes a half-written backup when the online backup fails, so it never counts as the newest", async () => {
+    const { backupDir, database, service } = fixture();
+    const backup = vi.spyOn(database, "backup").mockImplementation(async (path: string) => {
+      writeFileSync(path, "partial");
+      throw new Error("SQLITE_FULL: database or disk is full");
+    });
+    await expect(service.create()).rejects.toThrow("SQLITE_FULL");
+    expect(service.list()).toEqual([]);
+    expect(service.newestBackupAt()).toBeNull();
+    expect(existsSync(backupDir)).toBe(true);
+    backup.mockRestore();
+    database.close();
+  }, 30_000);
+
+  it("does not count a restore safety copy as the newest scheduled backup", async () => {
+    const { backupDir, database, service } = fixture();
+    const made = await service.create();
+    writeFileSync(join(backupDir, "media-codec-dashboard-2099-01-01T00-00-00-000Z-safety.db"), "safety");
+    expect(service.newestBackupAt()?.toISOString()).toBe(made.createdAt);
     database.close();
   }, 30_000);
 
@@ -62,6 +84,86 @@ describe("backup service", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("restores without the sessions in the backup, so a sign-out everywhere stays in force", async () => {
+    const { database, sqlitePath, backupDir, service } = fixture();
+    database.prepare("INSERT INTO auth_sessions (id_hash, token_fingerprint, expires_at, absolute_expires_at, idle_ttl_ms) VALUES ('h', 'f', 9999999999999, 9999999999999, 2592000000)").run();
+    const backup = await service.create();
+    // A backup from before sessions were left out of it.
+    const older = new Database(join(backupDir, backup.name));
+    older.prepare("INSERT INTO auth_sessions (id_hash, token_fingerprint, expires_at, absolute_expires_at, idle_ttl_ms) VALUES ('h', 'f', 9999999999999, 9999999999999, 2592000000)").run();
+    older.close();
+    service.scheduleRestore(backup.name);
+    database.close();
+    expect(applyPendingRestore(sqlitePath, backupDir)).toBe(true);
+    const restored = createDatabaseConnection(sqlitePath);
+    expect((restored.prepare("SELECT COUNT(*) AS count FROM auth_sessions").get() as { count: number }).count).toBe(0);
+    restored.close();
+  });
+
+  describe("sessions in the live database", () => {
+    const insertSession = (database: Database.Database, id: string) => database.prepare(
+      "INSERT INTO auth_sessions (id_hash, token_fingerprint, expires_at, absolute_expires_at, idle_ttl_ms) VALUES (?, 'FINGERPRINT-OF-THE-TOKEN', 9999999999999, 9999999999999, NULL)").run(id);
+    const sessionsIn = (database: Database.Database) => (database.prepare("SELECT COUNT(*) AS count FROM auth_sessions").get() as { count: number }).count;
+
+    it("stay out of the backup file, in rows and in bytes, and stay in the live database", async () => {
+      const { backupDir, database, service } = fixture();
+      insertSession(database, "SESSION-HASH-ONE");
+      insertSession(database, "SESSION-HASH-TWO");
+      const backup = await service.create();
+      const path = service.resolve(backup.name)!;
+      const bytes = readFileSync(path);
+      expect(backup).toMatchObject({ valid: true, schemaVersion: "052_session_idle_ttl.sql", sizeBytes: bytes.length });
+      expect(bytes.includes("SESSION-HASH")).toBe(false);
+      expect(bytes.includes("FINGERPRINT-OF-THE-TOKEN")).toBe(false);
+      const copy = new Database(path, { readonly: true });
+      expect(sessionsIn(copy)).toBe(0);
+      copy.close();
+      expect(sessionsIn(database)).toBe(2);
+      // One self-contained file next to its validation record: no journal of any kind.
+      expect(service.list()).toEqual([backup]);
+      expect(readdirSync(backupDir).sort()).toEqual([`.${backup.name}.validation.json`, backup.name]);
+      database.close();
+    }, 30_000);
+
+    it("are gone before the file is inspected", async () => {
+      const seen: number[] = [];
+      const { database, service } = fixture({
+        inspectBackup: (path) => {
+          const copy = new Database(path, { readonly: true });
+          seen.push(sessionsIn(copy));
+          copy.close();
+          return { valid: true, schemaVersion: "052_session_idle_ttl.sql" };
+        },
+      });
+      insertSession(database, "SESSION-HASH-ONE");
+      await service.create();
+      expect(seen).toEqual([0]);
+      database.close();
+    }, 30_000);
+
+    it("do not cost the backup when they cannot be removed: an intact file still counts", async () => {
+      const onSessionsKept = vi.fn();
+      const { backupDir, database, service } = fixture({ onSessionsKept });
+      insertSession(database, "SESSION-HASH-ONE");
+      database.exec("CREATE TRIGGER keep_sessions BEFORE DELETE ON auth_sessions BEGIN SELECT RAISE(ABORT, 'kept'); END");
+      const backup = await service.create();
+      expect(backup.valid).toBe(true);
+      expect(service.list()).toEqual([backup]);
+      expect(onSessionsKept).toHaveBeenCalledWith(expect.stringContaining("kept"));
+      expect(readdirSync(backupDir).sort()).toEqual([`.${backup.name}.validation.json`, backup.name]);
+      database.close();
+    }, 30_000);
+
+    it("cannot be removed from a damaged copy, which is still rejected and cleaned up", async () => {
+      const { backupDir, database, service } = fixture({ onSessionsKept: vi.fn() });
+      const online = vi.spyOn(database, "backup").mockImplementation(async (path: string) => { writeFileSync(path, "not a database"); return { totalPages: 1, remainingPages: 0 }; });
+      await expect(service.create()).rejects.toThrow("integrity check");
+      expect(readdirSync(backupDir)).toEqual([]);
+      online.mockRestore();
+      database.close();
+    }, 30_000);
+  });
+
   it("stages and applies a verified restore with a safety copy", async () => {
     const { database, sqlitePath, backupDir, service } = fixture();
     const backup = await service.create();
@@ -78,6 +180,7 @@ describe("backup service", () => {
     // Make the live database look like schema 047: no resolved_at, no 048 in the history.
     database.exec("ALTER TABLE notification_events DROP COLUMN resolved_at");
     database.exec("DROP TABLE library_integrity_files; DROP TABLE library_integrity_scans");
+    database.exec("ALTER TABLE auth_sessions DROP COLUMN idle_ttl_ms");
     database.prepare("DELETE FROM schema_migrations WHERE id >= '048'").run();
     const backup = await service.create();
     expect(backup).toMatchObject({ valid: true, schemaVersion: "047_quality_assessment_recorded_at.sql" });

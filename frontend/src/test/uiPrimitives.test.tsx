@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
 import { Inbox } from "lucide-react";
 import { describe, expect, it } from "vitest";
 
 import { EmptyState, PageHeader, SectionHeader, Skeleton, StatusChip } from "../components/ui";
+import { SeverityMark } from "../components/ui/Tag";
 
 describe("UI primitives", () => {
   it("names the page for assistive technology", () => {
@@ -36,6 +37,21 @@ describe("UI primitives", () => {
     expect(screen.getByText("De lange uitleg.")).not.toBeVisible();
     expect(screen.getByRole("button", { name: "Kandidaten vernieuwen" })).toBeInTheDocument();
     expect(container.querySelector(".ds-section-header")).not.toBeNull();
+  });
+
+  it("renders a section header without a number (De plank: no numbered headings)", () => {
+    const { container } = render(<SectionHeader title="Te doen" level={2} />);
+    const heading = within(container).getByRole("heading", { level: 2 });
+    expect(heading.textContent).toBe("Te doen");
+    expect(heading.querySelector(".ds-section-header__index")).toBeNull();
+  });
+
+  it("gives each severity its own shape and label", () => {
+    const { container } = render(<><SeverityMark severity="danger" /><SeverityMark severity="warning" /><SeverityMark severity="info" /></>);
+    expect(screen.getByText("Blokkeert")).toHaveClass("sr-only");
+    expect(screen.getByText("Aandacht")).toHaveClass("sr-only");
+    expect(screen.getByText("Ter info")).toHaveClass("sr-only");
+    for (const s of ["danger", "warning", "info"]) expect(container.querySelector(`.ds-mark.ds-mark--${s}`)).not.toBeNull();
   });
 
   it("defaults a section heading to level 3 and leaves out what is not given", () => {

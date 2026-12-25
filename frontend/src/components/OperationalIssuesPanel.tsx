@@ -2,6 +2,7 @@ import { useState } from "react";
 import { countWords, formatCount } from "../lib/formatters";
 import { getOperationalIssueCounts, type OperationalIssue } from "../lib/processingProjection";
 import { LedgerEvidence } from "./LedgerEvidence";
+import { plainIssueDetail } from "../lib/operationalIssueText";
 
 export function OperationalIssuesPanel({
   issues,
@@ -29,16 +30,8 @@ export function OperationalIssuesPanel({
       className="tdarr-problems processing-problems"
       aria-labelledby="operational-issues-title"
     >
-      <div className="tdarr-stage__heading">
-        <div>
-          <span>!</span>
-          <div>
-            <strong id="operational-issues-title">Problemen en eerdere diagnoses</strong>
-            <small>
-              Eén lijst van samengevatte blokkades en individuele jobdiagnostiek
-            </small>
-          </div>
-        </div>
+      <div className="tdarr-problems__head">
+        <h3 id="operational-issues-title">Problemen en eerdere diagnoses</h3>
         <b>{statusUnknown ? "—" : formatCount(issueCounts.actionable)} op te volgen{issueCounts.informational > 0 ? ` · ${formatCount(issueCounts.informational)} informatief` : ""}</b>
       </div>
       {!statusUnknown && issues.length > 0 ? <div className="processing-task-toolbar">
@@ -76,7 +69,7 @@ export function OperationalIssuesPanel({
                 <strong title={issue.title}>{issue.title}</strong>
                 <small>{issue.members.length ? `${countWords(issue.members.length, "getroffen bestand", "getroffen bestanden")} · ${issue.id}` : issue.id}</small>
               </div>
-              {issue.detail ? <p>{issue.detail}</p> : null}
+              {plainIssueDetail(issue.title, issue.detail) ? <p>{plainIssueDetail(issue.title, issue.detail)}</p> : null}
               <div className="tdarr-problems__action">
                 <span>Volgende stap</span>
                 <strong>{issue.action}</strong>

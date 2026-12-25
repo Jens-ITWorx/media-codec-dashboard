@@ -1,7 +1,7 @@
 import { Film } from "lucide-react";
 
 import { Artwork } from "../Artwork";
-import "./regiekamer.css";
+import "./ui.css";
 
 export type PosterSize = "thumb" | "grid" | "hero";
 

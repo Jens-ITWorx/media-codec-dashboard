@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Archive, CircleCheck, CircleDashed, CircleX, Download, LoaderCircle, TriangleAlert, type LucideIcon } from "lucide-react";
 
 import { toArtworkProxyUrl } from "../lib/artwork";
@@ -8,8 +8,9 @@ import {
   getLedgerCompletedCell, getLedgerCompletedLabel, getLedgerProvenance, getLedgerSaving, getLedgerSavingLabel,
   groupLedgerByDay, LEDGER_NOT_COMPLETED, LEDGER_ORIGIN_LABELS, LEDGER_OUTCOME_LABELS, ledgerRowLines, ledgerRowReason, sharedLedgerReasons,
 } from "../lib/ledgerRegiePresentation";
+import { remainingShare } from "../lib/spine";
 import type { LedgerFilters, LedgerItem, LedgerOrigin, LedgerOutcome, LedgerPayload } from "../lib/types";
-import { DialogDrawer } from "./DialogDrawer";
+import { useEscapeClose } from "../hooks/useEscapeClose";
 import { LedgerAttempts } from "./LedgerAttempts";
 import { LedgerEvidence } from "./LedgerEvidence";
 import { LedgerPeriodFilter } from "./LedgerPeriodFilter";
@@ -54,6 +55,35 @@ function rowName(item: LedgerItem): string {
   return item.secondaryTitle ? `${item.title} · ${item.secondaryTitle}` : rowTitle(item);
 }
 
+/** The source of a row as it was measured. A kept source is still the current file, so its size counts as the source. */
+function sourceBytes(item: LedgerItem): number | null {
+  const bytes = item.sourceSizeBytes ?? (item.outcome === "retained" ? item.sizeBytes : null);
+  return bytes != null && bytes > 0 ? bytes : null;
+}
+
+/**
+ * Share of the source that is still there: the output of a conversion (a larger output is the full source, never a
+ * negative gain), the whole source when it was kept. A failure shows its reason instead, and a file that was never
+ * offered or is still running has nothing to measure: both are null, as is anything not measured.
+ */
+function measuredShare(item: LedgerItem): number | null {
+  if (item.outcome === "retained") return sourceBytes(item) === null ? null : 1;
+  if (item.outcome !== "converted") return null;
+  return remainingShare(sourceBytes(item), item.outputSizeBytes);
+}
+
+/** The source as an outline on the scale of this page, the output as its fill. */
+function Measure({ item, largest }: { item: LedgerItem; largest: number }) {
+  const share = measuredShare(item);
+  const source = sourceBytes(item);
+  if (share === null || source === null || largest <= 0) return null;
+  const label = item.outcome === "retained" ? `Bron ${formatBytes(source)}, behouden` : `Bron ${formatBytes(source)}, nu ${formatBytes(item.outputSizeBytes)}`;
+  const percent = (value: number) => `${Math.round(value * 1000) / 10}%`;
+  return <span aria-label={label} className="gs-measure" role="img" style={{ width: percent(source / largest) }}>
+    <span className="gs-measure__fill" style={{ width: percent(share) }} />
+  </span>;
+}
+
 export function LedgerWorkspace(props: LedgerWorkspaceProps): JSX.Element {
   const attempts = props.filters.view === "attempts";
   return (
@@ -77,16 +107,21 @@ function CurrentLedgerWorkspace({ data, error, loading, pageIndex = 0, refreshin
   const advancedFilterCount = [filters.origin, filters.sourceCodec, filters.currentCodec].filter(Boolean).length;
   const hasFilters = activeFilterCount > 0;
   const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(advancedFilterCount > 0);
-  // The file whose evidence the operator opened, as the list last had it. The drawer follows the row through every
-  // refresh; when a refresh moves the file off this page the dossier stays open on the last known row and says so.
-  // Only the operator closes it.
-  const [selectedItem, setSelectedItem] = useState<LedgerItem | null>(null);
-  const listedItem = selectedItem === null ? null : items.find((item) => item.mediaId === selectedItem.mediaId) ?? null;
-  // Derived state: adopt the newer row during render, so the drawer never shows an older verdict than the list.
-  if (listedItem !== null && listedItem !== selectedItem) setSelectedItem(listedItem);
-  const selectedGone = selectedItem !== null && listedItem === null;
+  // The file whose evidence the operator opened, as the list last had it. The dossier opens under its row and follows
+  // it through every refresh. When a refresh takes the file off this page, its row stays where it last was (`index`)
+  // with the same mounted dossier under it, and says so. Only the operator closes it.
+  const [selected, setSelected] = useState<{ item: LedgerItem; index: number } | null>(null);
+  const listedIndex = selected === null ? -1 : items.findIndex((item) => item.mediaId === selected.item.mediaId);
+  const listedItem = listedIndex < 0 ? null : items[listedIndex]!;
+  // Derived state: adopt the newer row during render, so the dossier never shows an older verdict than the list.
+  if (selected !== null && listedItem !== null && (listedItem !== selected.item || listedIndex !== selected.index)) setSelected({ item: listedItem, index: listedIndex });
+  const selectedItem = selected?.item ?? null;
+  const selectedGone = selected !== null && listedItem === null;
+  const rows = selected !== null && selectedGone ? [...items.slice(0, selected.index), selected.item, ...items.slice(selected.index)] : items;
   const sectionRef = useRef<HTMLElement>(null);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const dossierRef = useRef<HTMLElement>(null);
+  const dossierId = useId();
+  const dossierHeadingId = useId();
 
   useEffect(() => {
     if (advancedFilterCount > 0) setAdvancedFiltersOpen(true);
@@ -97,22 +132,25 @@ function CurrentLedgerWorkspace({ data, error, loading, pageIndex = 0, refreshin
     return sectionRef.current?.querySelector<HTMLElement>(`.ds-rows__select[data-media-id="${mediaId}"]`) ?? null;
   }
 
-  function openDetails(item: LedgerItem) {
-    returnFocusRef.current = rowButton(item.mediaId);
-    setSelectedItem(item);
+  /** A second choice of the open row closes it again. */
+  function toggleDetails(item: LedgerItem) {
+    if (selectedItem?.mediaId === item.mediaId) closeDetails();
+    else setSelected({ item, index: rows.indexOf(item) });
   }
 
   function closeDetails() {
-    // Focus goes back to the row of this file; when that row is gone, to the first row, and without rows to the
-    // chosen outcome segment. Never to <body>.
-    if (selectedItem !== null) {
-      returnFocusRef.current = rowButton(selectedItem.mediaId)
-        ?? sectionRef.current?.querySelector<HTMLElement>(".ds-rows__select")
-        ?? sectionRef.current?.querySelector<HTMLElement>('.gs-filters .gs-seg button[aria-pressed="true"]')
-        ?? null;
-    }
-    setSelectedItem(null);
+    if (selected === null) return;
+    // Focus goes back to the row of this file; when that row only stayed for the dossier, to the first listed row,
+    // and without rows to the chosen outcome segment. Never to <body>.
+    const kept = selectedGone ? String(selected.item.mediaId) : null;
+    const target = (kept === null ? rowButton(selected.item.mediaId) : null)
+      ?? [...sectionRef.current?.querySelectorAll<HTMLElement>(".ds-rows__select") ?? []].find((button) => button.dataset.mediaId !== kept)
+      ?? sectionRef.current?.querySelector<HTMLElement>('.gs-filters .gs-seg button[aria-pressed="true"]')
+      ?? null;
+    setSelected(null);
+    target?.focus();
   }
+  useEscapeClose(selected !== null, closeDetails, dossierRef);
 
   function clearFilters() {
     setPeriodReset((value) => value + 1);
@@ -121,7 +159,9 @@ function CurrentLedgerWorkspace({ data, error, loading, pageIndex = 0, refreshin
 
   // Day headings only make sense when the server sorted by completion; the rows are never reordered here.
   const byDay = (filters.sort ?? "completed") === "completed";
-  const groups = groupLedgerByDay(items, byDay);
+  const groups = groupLedgerByDay(rows, byDay);
+  // One scale per page: the largest measured source on it is the full width.
+  const largestSource = Math.max(0, ...rows.filter((item) => measuredShare(item) !== null).map((item) => sourceBytes(item) ?? 0));
   // A reason many rows share is said once above the list, not in every row (Afwerking slice 3).
   const sharedReasons = sharedLedgerReasons(items);
   function sharedReasonFor(item: LedgerItem): string | null {
@@ -171,10 +211,13 @@ function CurrentLedgerWorkspace({ data, error, loading, pageIndex = 0, refreshin
       },
     },
     {
-      align: "end", header: "Besparing", key: "saving", width: "150px",
+      header: "Besparing", key: "saving", width: "200px",
       render: (item) => {
         const saving = getLedgerSaving(item);
-        return saving.known ? <span>{saving.text}</span> : <><span aria-hidden="true">—</span><span className="ds-visually-hidden">{saving.text}</span></>;
+        return <span className="gs-size">
+          <Measure item={item} largest={largestSource} />
+          {saving.known ? <span className="gs-saving">{saving.text}</span> : <span><span aria-hidden="true">—</span><span className="ds-visually-hidden">{saving.text}</span></span>}
+        </span>;
       },
     },
     {
@@ -185,7 +228,7 @@ function CurrentLedgerWorkspace({ data, error, loading, pageIndex = 0, refreshin
   const emptyBecauseOfFilters = !loading && !error && items.length === 0 && pageIndex === 0 && hasFilters;
 
   return (
-    <section className="gs-current" aria-labelledby="ledger-heading" ref={sectionRef}>
+    <section className="gs-current ds-section" aria-labelledby="ledger-heading" ref={sectionRef}>
       <h2 className="ds-visually-hidden" id="ledger-heading">Uitkomsten per bestand</h2>
 
       <div className="gs-filters">
@@ -283,9 +326,9 @@ function CurrentLedgerWorkspace({ data, error, loading, pageIndex = 0, refreshin
         ) : null}
       </div>
 
-      {data?.summary ? <p className="gs-summary" role="status">Deze volledige selectie: {data.summary.verifiedConversions.toLocaleString("nl-BE")} geverifieerde conversies met bekende bron- en uitvoergrootte · {formatBytes(data.summary.savedBytes)} bewezen ruimtewinst{data.summary.savingPercent != null ? ` · ${data.summary.savingPercent.toLocaleString("nl-BE")}% gewogen besparing` : ""}.</p> : null}
       {data || refreshing ? (
         <div className="gs-list-head">
+          {data?.summary ? <p className="gs-summary" role="status">Deze volledige selectie: {data.summary.verifiedConversions.toLocaleString("nl-BE")} geverifieerde conversies met bekende bron- en uitvoergrootte · <strong className="gs-saving">{formatBytes(data.summary.savedBytes)} bewezen ruimtewinst</strong>{data.summary.savingPercent != null ? ` · ${data.summary.savingPercent.toLocaleString("nl-BE")}% gewogen besparing` : ""}.</p> : null}
           {data ? <p className="gs-count" role="status">{items.length > 0 ? `${(data.page.offset + 1).toLocaleString("nl-BE")}–${(data.page.offset + items.length).toLocaleString("nl-BE")}` : "0"} van {data.page.total.toLocaleString("nl-BE")} bestanden</p> : null}
           {stale ? <Tag icon={TriangleAlert} tone="warning">Verouderd</Tag> : null}
           {refreshing ? <p className="gs-refreshing" role="status">Geschiedenis wordt op de achtergrond bijgewerkt…</p> : null}
@@ -316,37 +359,17 @@ function CurrentLedgerWorkspace({ data, error, loading, pageIndex = 0, refreshin
         caption="Geschiedenis per bestand"
         columns={columns}
         groups={groups}
-        onSelect={openDetails}
-        rowKey={(item) => String(item.mediaId)}
-        selectProps={(item) => ({ "aria-describedby": rowDescription(item), "aria-label": `Bewijs bekijken: ${rowName(item)}`, "data-media-id": String(item.mediaId) })}
-        selectedKey={listedItem ? String(listedItem.mediaId) : null}
-      />
-      {items.length > 0 ? <p className="gs-hint">De laatste uitkomst van de huidige versie. Kies een rij voor het bewijsdossier met eerdere pogingen en kwaliteitsmetingen. Bewust behouden is een veilig eindbesluit, geen fout.</p> : null}
-
-      <nav className="gs-pager" aria-label="Geschiedenispagina's">
-        <button className="ds-button" disabled={pageIndex === 0 || loading || refreshing} onClick={onPreviousPage} type="button">Vorige pagina</button>
-        <span>Pagina {pageIndex + 1}{data && data.page.total > 0 ? ` van ${Math.ceil(data.page.total / data.page.limit).toLocaleString("nl-BE")}` : ""} · maximaal 50 bestanden</span>
-        <button className="ds-button" disabled={!data?.page.hasMore || loading || refreshing} onClick={onNextPage} type="button">Volgende pagina</button>
-      </nav>
-
-      <DialogDrawer
-        id="ledger-detail-drawer"
-        labelledBy="ledger-detail-title"
-        onClose={closeDetails}
-        open={selectedItem !== null}
-        returnFocusRef={returnFocusRef}
-      >
-        {selectedItem ? (
-          <div className="gs-drawer">
-            <header className="gs-drawer__head">
+        detail={selectedItem ? { rowKey: String(selectedItem.mediaId), content: (
+          <section aria-labelledby={dossierHeadingId} className="gs-drawer" id={dossierId} ref={dossierRef}>
+            <div className="gs-drawer__top">
               <div>
-                <p className="gs-drawer__kicker">Bewijsdossier</p>
-                <h2 id="ledger-detail-title">{selectedItem.title}</h2>
-                {selectedItem.secondaryTitle ? <p>{selectedItem.secondaryTitle}</p> : null}
+                <p className="gs-drawer__eyebrow">Bewijsdossier</p>
+                <h3 id={dossierHeadingId}>{selectedItem.title}</h3>
+                {selectedItem.secondaryTitle ? <p className="gs-drawer__secondary">{selectedItem.secondaryTitle}</p> : null}
               </div>
-              <button className="ds-button" data-dialog-initial-focus onClick={closeDetails} type="button">Sluiten</button>
-            </header>
-            {selectedGone ? <p className="gs-drawer__gone" role="status">Dit bestand staat niet meer in de lijst hieronder; het dossier blijft open.</p> : null}
+              <button aria-keyshortcuts="Escape" className="ds-button" onClick={closeDetails} title="Sluiten (Esc)" type="button">Sluiten</button>
+            </div>
+            {selectedGone ? <p className="gs-drawer__gone" role="status">Een vernieuwing haalde dit bestand uit de lijst; de rij en het dossier blijven staan tot je sluit.</p> : null}
             <p className={`gs-drawer__reason${selectedItem.outcome === "failed" ? " gs-drawer__reason--danger" : ""}`}>{selectedItem.reason}</p>
             <dl className="ledger-detail__grid">
               <div><dt>Uitkomst</dt><dd>{LEDGER_OUTCOME_LABELS[selectedItem.outcome]}</dd></div>
@@ -361,9 +384,25 @@ function CurrentLedgerWorkspace({ data, error, loading, pageIndex = 0, refreshin
               <div><dt>Bestandspad</dt><dd><code>{selectedItem.path}</code></dd></div>
             </dl>
             <LedgerEvidence key={selectedItem.mediaId} mediaId={selectedItem.mediaId} />
-          </div>
-        ) : null}
-      </DialogDrawer>
+          </section>
+        ) } : null}
+        onSelect={toggleDetails}
+        rowKey={(item) => String(item.mediaId)}
+        rowOpens
+        selectProps={(item) => {
+          const open = selectedItem?.mediaId === item.mediaId;
+          return { "aria-controls": open ? dossierId : undefined, "aria-describedby": rowDescription(item), "aria-expanded": open, "aria-label": `Bewijs bekijken: ${rowName(item)}`, "data-media-id": String(item.mediaId) };
+        }}
+        selectedKey={selectedItem ? String(selectedItem.mediaId) : null}
+      />
+      {items.length > 0 ? <p className="gs-hint">De laatste uitkomst van de huidige versie. De omtrek is het bronbestand, de vulling wat ervan over is. Kies een rij voor het bewijsdossier met eerdere pogingen en kwaliteitsmetingen. Bewust behouden is een veilig eindbesluit, geen fout.</p> : null}
+
+      <nav className="gs-pager" aria-label="Geschiedenispagina's">
+        <button className="ds-button" disabled={pageIndex === 0 || loading || refreshing} onClick={onPreviousPage} type="button">Vorige pagina</button>
+        <span>Pagina {pageIndex + 1}{data && data.page.total > 0 ? ` van ${Math.ceil(data.page.total / data.page.limit).toLocaleString("nl-BE")}` : ""} · maximaal 50 bestanden</span>
+        <button className="ds-button" disabled={!data?.page.hasMore || loading || refreshing} onClick={onNextPage} type="button">Volgende pagina</button>
+      </nav>
+
     </section>
   );
 }

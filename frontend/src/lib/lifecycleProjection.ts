@@ -11,6 +11,20 @@ export type LifecycleStage = {
   state: LifecycleState;
 };
 
+/**
+ * The files that wait for a decision in Kwaliteit: source review, exceptions and failed verification. The one
+ * definition behind both "Beslissen" in the strip and "Bronbeslissingen in Kwaliteit" in Te doen.
+ */
+export function getDecisionCount(data: QualityControlWorkspace): number {
+  const states = data.summary.states;
+  return (states["source-review"] ?? 0) + (states.exception ?? 0) + (states["qc-failed"] ?? 0);
+}
+
+/** The decision count only while the quality read is current: a stale read shows "—" on every page, never its old number. */
+export function getCurrentDecisionCount(data: QualityControlWorkspace | null | undefined, stale: boolean | undefined): number | null {
+  return data && !stale ? getDecisionCount(data) : null;
+}
+
 function stateForCount(count: number, idle: LifecycleState = "idle"): LifecycleState {
   return count > 0 ? "waiting" : idle;
 }
@@ -28,7 +42,7 @@ export function getLifecycleProjection(
   const projection = getProcessingProjection(live?.tdarr, data);
   const transcodes = getTdarrLiveCounts(live?.tdarr).transcoding;
   const pending = states?.["assessment-pending"] ?? 0;
-  const decisions = (states?.["source-review"] ?? 0) + (states?.exception ?? 0) + (states?.["qc-failed"] ?? 0);
+  const decisions = data ? getDecisionCount(data) : 0;
   const ready = states?.["ready-to-encode"] ?? 0;
   const verification = states?.["qc-pending"] ?? 0;
   const verified = states?.verified ?? 0;
@@ -66,7 +80,8 @@ export function getLifecycleProjection(
     { count: pending, id: "analyse", label: "Analyse", state: analyseState },
     { count: decisions, id: "decide", label: "Beslissen", state: decisions > 0 ? "attention" : "complete" },
     { count: ready, id: "ready", label: "Klaar", state: stateForCount(ready, "complete") },
-    { count: projection.reachable ? projection.groups.waiting.length : null, id: "queue", label: "In wachtrij", state: queueState },
+    // A row of unknown status makes the whole queue count unknown: one unknown task could be waiting too.
+    { count: projection.reachable && projection.groups.unknown.length === 0 ? projection.groups.waiting.length : null, id: "queue", label: "In wachtrij", state: queueState },
     { count: transcodes, id: "processing", label: "Bezig", state: processingState },
     { count: verification, id: "verification", label: "Verifiëren", state: stateForCount(verification, "complete") },
     { count: verified, id: "verified", label: "Geverifieerd", state: verified > 0 ? "complete" : "idle" },

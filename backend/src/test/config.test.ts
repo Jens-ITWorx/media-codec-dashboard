@@ -36,6 +36,7 @@ describe("parseConfig", () => {
       frontendDistPath: null,
       artworkCacheDir: join("data", "artwork-cache"),
       qualityReportPath: join("data", "quality-audit", "library-quality-audit.json"),
+      remuxAdvicePath: join("data", "remux-advice", "remux-advice.json"),
       qualityRuntimeDir: join("data", "quality-runtime"),
       qualityScanRetentionCount: 8,
       appAccessTokenFile: "/run/secrets/app_access_token",
@@ -67,6 +68,8 @@ describe("parseConfig", () => {
       allowInsecureIntegrationUrls: false,
       sessionTtlMs: 28800000,
       sessionMaxLifetimeMs: 604800000,
+      rememberedSessionTtlMs: 2592000000,
+      rememberedSessionMaxLifetimeMs: 7776000000,
       trustedProxyHops: 0,
       retention: { webhookEvents: 5000, operationsHistory: 1000, snapshots: 365 },
       backupRetentionCount: 30,
@@ -325,6 +328,33 @@ describe("readSecretFile", () => {
       expect(() => readSecretFile(secretPath)).toThrowError(
         /Secret file is empty or whitespace-only/,
       );
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["a line break", "first-half\nsecond-half"], ["a Windows line break", "first-half\r\nsecond-half"], ["a tab", "first-half\tsecond-half"],
+    ["UTF-16 text", "f\0i\0r\0s\0t\0"], ["a DEL character", "first\u007fhalf"], ["a line separator", "first\u2028half"],
+  ])("rejects a secret with %s inside, naming the file and never the value", (_label, contents) => {
+    const tempDir = mkdtempSync(join(tmpdir(), "media-codec-dashboard-"));
+    const secretPath = join(tempDir, "sonarr_api_key");
+    try {
+      writeFileSync(secretPath, `${contents}\n`);
+      let message = "";
+      try { readSecretFile(secretPath); } catch (error) { message = (error as Error).message; }
+      expect(message).toBe(`Secret file contains a line break or another control character: ${secretPath}`);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps spaces and accents inside a passphrase", () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "media-codec-dashboard-"));
+    const secretPath = join(tempDir, "app_access_token");
+    try {
+      writeFileSync(secretPath, "een léésbare wachtzin\r\n");
+      expect(readSecretFile(secretPath)).toBe("een léésbare wachtzin");
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

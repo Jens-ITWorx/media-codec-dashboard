@@ -20,6 +20,13 @@ const base = { emptyMessage: "Geen films", meta: "3 titels", onSelect: () => und
 afterEach(() => { cleanup(); window.localStorage.clear(); });
 
 describe("LibraryListPanel", () => {
+  it("shows the codec once, coloured by its AV1 status, instead of a second Status column that repeats it", () => {
+    render(<LibraryListPanel {...base} defaultView="list" items={POSTERS.slice(1)} selectedId={null} />);
+    expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
+    const codec = screen.getByText("HEVC");
+    expect(codec).toHaveClass("bib-status", "bib-status--non-av1");
+  });
+
   it("keeps list shortcuts scoped to a focused row and moves focus with selection", () => {
     const onSelect = vi.fn();
     const onActivate = vi.fn();
@@ -95,6 +102,8 @@ describe("LibraryListPanel", () => {
     expect(image).toHaveAttribute("sizes", "(max-width: 780px) 33vw, (max-width: 1180px) 20vw, 160px");
     expect(andor.querySelector(".ds-poster__badge")).toHaveTextContent("18/87 AV1");
     // The title is text under the poster, also while the image loads; the status line follows it without the type.
+    expect(andor.querySelector(".bib-card__title")).toHaveClass("ds-reveal-row");
+    expect(andor.querySelector(".bib-card__share")).toHaveTextContent("21%");
     expect(andor.querySelector(".bib-card__title")).toHaveTextContent(/^Andor$/);
     expect(andor.querySelector(".bib-card__title + .bib-card__line")).toHaveTextContent(/^18 van 87 AV1$/);
     expect(andor.querySelector(".bib-card__poster + .bib-card__title")).not.toBeNull();
@@ -119,14 +128,14 @@ describe("LibraryListPanel", () => {
     render(<LibraryListPanel {...base} compact defaultView="posters" items={POSTERS} selectedId={null} />);
     const share = screen.getByRole("button", { name: /Andor/ }).querySelector<HTMLElement>(".bib-share > span");
     expect(share).not.toBeNull();
-    expect(share!.style.width).toBe("21%");
+    expect(parseFloat(share!.style.width)).toBeCloseTo(100 * 18 / 87);
     expect(screen.getByRole("button", { name: /Dune/ }).querySelector(".bib-share")).toBeNull();
     expect(screen.getByRole("button", { name: /Mystery/ }).querySelector(".bib-share")).toBeNull();
     // The meaning of the bar is explained once, and only when a bar is shown.
-    expect(screen.getByText("De groene streep toont welk deel van de titel al AV1 is.")).toBeInTheDocument();
+    expect(screen.getByText("De koperen streep toont welk deel van de titel al AV1 is.")).toBeInTheDocument();
     cleanup();
     render(<LibraryListPanel {...base} compact defaultView="posters" items={POSTERS.slice(1)} selectedId={null} />);
-    expect(screen.queryByText(/groene streep/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/koperen streep/)).not.toBeInTheDocument();
   });
 
   it("keeps an unknown codec visible as words on the card and in the row", () => {
@@ -136,7 +145,7 @@ describe("LibraryListPanel", () => {
     expect(card).toHaveAccessibleName("Mystery, Film, Codec onbekend");
     expect(screen.getByRole("button", { name: /Dune/ })).toHaveAccessibleName("Dune, Film, Codec HEVC, Niet-AV1");
     expect(card.querySelector(".bib-card__line")).toHaveTextContent("Codec onbekend");
-    fireEvent.click(screen.getByRole("button", { name: "Lijstweergave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lijst" }));
     const row = screen.getByRole("button", { name: /Mystery/ }).closest("tr")!;
     expect(within(row).getAllByText("Onbekend").length).toBeGreaterThan(0);
     expect(within(row).queryByText("AV1")).not.toBeInTheDocument();
@@ -156,7 +165,7 @@ describe("LibraryListPanel", () => {
     // An entry without its own name: the line under the poster is announced once.
     expect(dark).toHaveAccessibleName("Dark, Serie, Codec onbekend, aantallen onbekend");
     // The row of a series carries the same name as its card.
-    fireEvent.click(screen.getByRole("button", { name: "Lijstweergave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lijst" }));
     expect(screen.getByRole("button", { name: /^Severance,/ })).toHaveAccessibleName("Severance, Serie, 10 van 12 afleveringen in AV1, 2 met onbekende codec");
   });
 
@@ -165,8 +174,8 @@ describe("LibraryListPanel", () => {
       { accessibleName: "Severance, Serie, 10 van 12 afleveringen in AV1", codec: "10/12 AV1", id: "s2", kind: "Serie", resolution: "2 niet-AV1", size: "12 afl.", status: "non-av1", title: "Severance" },
     ]} selectedId={null} />);
     const table = screen.getByRole("table", { name: "Films titels" });
-    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Titel", "Type", "AV1", "Status", "Niet-AV1", "Afleveringen"]);
-    expect(within(table).getAllByRole("cell").slice(1).map((cell) => cell.textContent)).toEqual(["Serie", "10/12 AV1", "Niet-AV1", "2 niet-AV1", "12 afl."]);
+    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Titel", "Type", "AV1", "Niet-AV1", "Afleveringen"]);
+    expect(within(table).getAllByRole("cell").slice(1).map((cell) => cell.textContent)).toEqual(["Serie", "10/12 AV1", "2 niet-AV1", "12 afl."]);
   });
 
   it("announces a mixed list with its type and does not repeat what the line says", () => {
@@ -214,20 +223,20 @@ describe("LibraryListPanel", () => {
       { codec: "H265", id: 5, imageUrl: "https://example.test/p.jpg", kind: "Film", reason: "HEVC/H.265 biedt een gerichte opslagkans", resolution: "2160p", score: 92, scoreBand: "critical", size: "21,5 GB", status: "non-av1", title: "Movie 01 (2020)" },
     ]} onSelect={onSelect} selectedId={null} />);
     const table = screen.getByRole("table", { name: "Films titels" });
-    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Titel", "Type", "Codec", "Status", "Resolutie", "Grootte"]);
+    expect(within(table).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Titel", "Codeckans", "Type", "Codec", "Resolutie", "Grootte"]);
     const button = within(table).getByRole("button", { name: /Movie 01/ });
     // The row's own reason is part of its name (Afwerking slice 2 review).
     expect(button).toHaveAccessibleName("Movie 01 (2020), Film, Codec H265, Niet-AV1, Resolutie 2160p, Grootte 21,5 GB, Codeckans 92, Kritiek, Reden: HEVC/H.265 biedt een gerichte opslagkans");
-    // The band is a Dutch word in the row too, never the raw value.
-    expect(button.querySelector(".bib-score__band")).toHaveTextContent(/^Kritiek$/);
-    expect(button).not.toHaveTextContent("critical");
+    // The score has a column of its own; the band is a Dutch word there too, never the raw value.
+    const score = button.closest("tr")!.querySelectorAll("td")[1]!;
+    expect(score).toHaveTextContent(/^92\s*Kritiek$/);
+    expect(button.closest("tr")).not.toHaveTextContent("critical");
     expect(button).toHaveAttribute("aria-pressed", "false");
     expect(button.querySelector(".ds-poster--thumb img")).toHaveAttribute("src", "/api/artwork?variant=thumb&url=https%3A%2F%2Fexample.test%2Fp.jpg");
-    // The row says why it is ranked here; the score stays next to the title.
+    // The row says why it is ranked here; the score stands in the column beside it.
     expect(button).toHaveTextContent("HEVC/H.265 biedt een gerichte opslagkans");
-    expect(button).toHaveTextContent("92");
     const cells = within(button.closest("tr")!).getAllByRole("cell");
-    expect(cells.slice(1).map((cell) => cell.textContent)).toEqual(["Film", "H265", "Niet-AV1", "2160p", "21,5 GB"]);
+    expect(cells.slice(1).map((cell) => cell.textContent)).toEqual(["92 Kritiek", "Film", "H265", "2160p", "21,5 GB"]);
     expect(cells[5]).toHaveClass("ds-rows__cell--end");
     fireEvent.click(button);
     expect(onSelect).toHaveBeenCalledWith(5);

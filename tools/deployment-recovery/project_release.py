@@ -296,14 +296,40 @@ def recover_image(folder, plan):
 
 
 def require_compatible_schema(source, previous, candidate):
+    """The migrations the candidate adds: [] for the same schema. Only migrations appended after every live one
+    are accepted, each applied one byte for byte unchanged; the live database must hold exactly the live set."""
     old = json.loads(docker("run", "--rm", "--network", "none", "--read-only",
                             "--entrypoint", "node", previous["image"], "-e", SCHEMA_PROBE, timeout=30))
     new = json.loads(docker("run", "--rm", "--network", "none", "--read-only",
                             "--entrypoint", "node", candidate["image"], "-e", SCHEMA_PROBE, timeout=30))
     with closing(open_readonly(source)) as conn:
         recorded = sorted(row[0] for row in conn.execute("SELECT id FROM schema_migrations"))
-    require(old and old == new and sorted(x[0] for x in old) == recorded,
-            "Schema differs. This executor requires a rehearsal of a migration-compatible rollback first.")
+    require(old and sorted(x[0] for x in old) == recorded,
+            "Schema differs. The live database does not hold exactly the running image's migrations.")
+    if old == new:
+        return []
+    added = new[len(old):]
+    require(len(new) > len(old) and new[:len(old)] == old and all(name > old[-1][0] for name, _ in added),
+            "Schema differs. Only migrations appended after the live ones can be released; an applied one never changes.")
+    return [name for name, _ in added]
+
+
+def restore_database(source, backup, checksum):
+    """Put the pre-release backup back in place of the live database while no container uses it."""
+    require(file_checksum(backup) == checksum, "Database backup checksum differs")
+    info = source.stat()
+    staged = source.with_name(source.name + ".restore")
+    with closing(sqlite3.connect(backup)) as incoming, closing(sqlite3.connect(staged)) as copy:
+        incoming.backup(copy)
+        require(copy.execute("PRAGMA quick_check").fetchall() == [("ok",)], "Restored database quick_check failed")
+    os.chown(staged, info.st_uid, info.st_gid)
+    os.chmod(staged, stat.S_IMODE(info.st_mode))
+    for suffix in ("-wal", "-shm"):
+        sidecar = source.with_name(source.name + suffix)
+        if sidecar.exists():
+            sidecar.unlink()
+    os.replace(staged, source)
+    sync_directory(source.parent)
 
 
 def compose(target, override, *args, timeout=180):
@@ -395,7 +421,7 @@ def verify_render(target, config, baseline, identity):
                                     ("pids_limit", "PidsLimit")):
         require(memory_bytes(service.get(compose_key, 0)) == host.get(docker_key), "Rendered resource limits differ from live")
     swap = memory_bytes(service.get("memswap_limit", 0))
-    # Docker reports -1 on Tower because the kernel has no swap-limit support.
+    # Docker reports -1 on Unraid because the kernel has no swap-limit support.
     # Compare the real host capabilities instead of treating that as drift.
     if swap != host.get("MemorySwap"):
         require(host.get("MemorySwap") == -1 and swap == host.get("Memory")
@@ -412,13 +438,21 @@ def switch(target, override, expected, topology_sha, config_hash):
     return wait_healthy(target, expected, topology_sha)
 
 
+def stop_service(target, override):
+    # A client that gives up leaves the container running, and its database must not be replaced underneath it.
+    try:
+        compose(target, override, "stop", SERVICE, timeout=120)
+    except (ReleaseError, subprocess.SubprocessError):
+        compose(target, override, "kill", SERVICE, timeout=60)
+
+
 def cutover(target, operation, candidate, baseline):
     require(observed(target) == baseline and candidate["image"] != baseline["image"],
             "Live baseline drifted or candidate is already active")
     require(inspect("container", target.container)["State"].get("Health", {}).get("Status") == "healthy",
             "Live baseline is unhealthy")
     source = db_path(target)
-    require_compatible_schema(source, baseline, candidate)
+    migrations = require_compatible_schema(source, baseline, candidate)
     folder = target.state / operation
     folder.mkdir(mode=0o700)
     previous = compose_plan(target, folder, "previous", baseline)
@@ -435,14 +469,27 @@ def cutover(target, operation, candidate, baseline):
         del service["environment"]["APP_REVISION"]
     require(plans["previous"] == plans["candidate"], "Candidate changes Compose runtime settings")
     archived = archive_image(baseline, folder)
-    backup = backup_database(source, folder / "sqlite.sqlite3")
-    record = {"baseline": baseline, "candidate": candidate, "compose": hashes, "databaseSha256": backup,
-              "imageArchiveSha256": archived}
-    write_record(folder / "plan.json", record)
-    require(observed(target) == baseline, "Live runtime changed after backup")
+    try:
+        if migrations:
+            # The candidate migrates the database as it starts. Stop the live version first, so the backup is the
+            # last state it wrote and a failed start can put exactly that back.
+            stop_service(target, previous)
+        backup = backup_database(source, folder / "sqlite.sqlite3")
+        record = {"baseline": baseline, "candidate": candidate, "compose": hashes, "databaseSha256": backup,
+                  "imageArchiveSha256": archived, "migrations": migrations}
+        write_record(folder / "plan.json", record)
+        if not migrations:
+            require(observed(target) == baseline, "Live runtime changed after backup")
+    except (ReleaseError, subprocess.SubprocessError, OSError, ValueError, sqlite3.Error):
+        if migrations:
+            switch(target, previous, baseline, baseline["topology"], hashes["previous"])
+        raise
     try:
         live = switch(target, next_image, candidate, baseline["topology"], hashes["candidate"])
     except (ReleaseError, subprocess.SubprocessError, OSError, ValueError):
+        if migrations:
+            stop_service(target, next_image)
+            restore_database(source, folder / "sqlite.sqlite3", backup)
         recover_image(folder, record)
         live = switch(target, previous, baseline, baseline["topology"], hashes["previous"])
         write_record(folder / "automatic-rollback.json", live)
@@ -451,12 +498,18 @@ def cutover(target, operation, candidate, baseline):
     return dict(live, operation=operation, databaseSha256=backup, imageArchiveSha256=archived)
 
 
-def rollback(target, operation):
+def rollback(target, operation, restore=False):
     folder = target.state / operation
     require_private_directory(folder)
     require(not (folder / "rollback.json").exists(), "Rollback already recorded")
     plan = json.loads(read_private(folder / "plan.json"))
     previous, candidate = plan["baseline"], plan["candidate"]
+    migrated = bool(plan.get("migrations"))
+    backup = folder / "sqlite.sqlite3"
+    taken = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(backup.stat().st_mtime)) if migrated else None
+    require(restore == migrated, "This release added migrations: roll back with --restore-database, which returns the "
+            f"database to the backup of {taken} and discards every write since"
+            if migrated else "This release added no migrations; the database stays as it is")
     containers = docker("ps", "-aq", "--no-trunc", "--filter", f"label=com.docker.compose.project={target.project}",
                         "--filter", f"label=com.docker.compose.service={SERVICE}", timeout=15).decode().splitlines()
     if containers:
@@ -467,6 +520,10 @@ def rollback(target, operation):
         names = docker("ps", "-aq", "--filter", f"name=^/{target.container}$", timeout=15)
         require(not names.strip(), "Container name is occupied by a different runtime")
     recover_image(folder, plan)
+    if migrated:
+        if containers:
+            stop_service(target, folder / "candidate.json")
+        restore_database(db_path(target), backup, plan["databaseSha256"])
     restored = switch(target, folder / "previous.json", previous, previous["topology"], plan["compose"]["previous"])
     write_record(folder / "rollback.json", restored)
     return dict(restored, operation=operation)
@@ -480,6 +537,8 @@ def main():
     parser.add_argument("--operation")
     parser.add_argument("--expected-live-image")
     parser.add_argument("--expected-live-revision")
+    parser.add_argument("--restore-database", action="store_true",
+                        help="Rollback of a release that added migrations: put the pre-release database back")
     args = parser.parse_args()
     require(os.geteuid() == 0, "Use the project-owned root executor")
     os.umask(0o077)
@@ -500,7 +559,7 @@ def main():
             candidate = image_identity(args.image, args.revision)
             result = cutover(PROD, args.operation, candidate, current)
         else:
-            result = rollback(PROD, args.operation)
+            result = rollback(PROD, args.operation, args.restore_database)
     print(json.dumps(result))
 
 

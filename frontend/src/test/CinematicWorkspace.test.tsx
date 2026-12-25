@@ -11,21 +11,21 @@ describe("media workspace interactions", () => {
   it("remembers an opted-in library view across remounts without changing other panels", () => {
     const props = { compact: true, defaultView: "posters" as const, rememberView: true, items: [], selectedId: null, title: "Films", meta: "", emptyMessage: "Geen films", onSelect: vi.fn() };
     const first = render(<LibraryListPanel {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Lijstweergave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lijst" }));
     first.unmount();
     const second = render(<LibraryListPanel {...props} />);
-    expect(screen.getByRole("button", { name: "Lijstweergave" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Lijst" })).toHaveAttribute("aria-pressed", "true");
     second.unmount();
     render(<LibraryListPanel {...props} rememberView={false} />);
-    expect(screen.getByRole("button", { name: "Posterweergave" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Covers" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("still switches view when browser storage is unavailable", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Unavailable"); });
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Unavailable"); });
     render(<LibraryListPanel compact rememberView defaultView="posters" items={[]} selectedId={null} title="Films" meta="" emptyMessage="Geen films" onSelect={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Lijstweergave" }));
-    expect(screen.getByRole("button", { name: "Lijstweergave" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Lijst" }));
+    expect(screen.getByRole("button", { name: "Lijst" })).toHaveAttribute("aria-pressed", "true");
   });
   it("switches artwork and list views without losing selection or activation", () => {
     const onSelect = vi.fn();
@@ -34,7 +34,7 @@ describe("media workspace interactions", () => {
       { id: 1, title: "Arrival", status: "non-av1", imageUrl: "https://example.test/poster.jpg" },
       { id: 2, title: "Dune", status: "av1" },
     ]} selectedId={2} title="Films" meta="2 films" emptyMessage="Geen films" onSelect={onSelect} onActivate={onActivate} />);
-    fireEvent.click(screen.getByRole("button", { name: "Posterweergave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Covers" }));
     expect(screen.getByRole("button", { name: /Dune/ })).toHaveAttribute("aria-pressed", "true");
     const arrivalPoster = screen.getByRole("button", { name: /Arrival/ });
     // Regiekamer slice 6: the card is a PosterThumb that offers the thumb and card variants and falls back to a quiet glyph; the title is the line under it.
@@ -47,7 +47,7 @@ describe("media workspace interactions", () => {
     fireEvent.click(arrivalPoster);
     expect(onSelect).toHaveBeenCalledWith(1);
     expect(onActivate).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Lijstweergave" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lijst" }));
     expect(screen.getByRole("button", { name: /Dune/ })).toHaveAttribute("tabindex", "0");
   });
   it("does not call GPU-only processing ready while the GPU is unavailable", () => {

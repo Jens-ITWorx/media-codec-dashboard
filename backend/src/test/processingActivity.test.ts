@@ -46,4 +46,31 @@ describe("rolling processing activity", () => {
     expect(result.timingCohorts).toContainEqual(expect.objectContaining({ sourceCodec: "unknown", qualityMetric: "vmaf", sampleCount: 5, qualification: "not-comparable", qualificationReasons: ["unknown-source-codec"] }));
     expect(result.timingCohorts).toContainEqual(expect.objectContaining({ sourceCodec: "hevc", qualityMetric: "unknown", sampleCount: 1, qualificationReasons: ["unknown-quality-metric", "insufficient-samples"] }));
   });
+
+  it("slides the windows with the clock while the stored runs stay unchanged", () => {
+    run("recent", "2026-10-25T12:00:00Z", "completed", false, "2026-10-25T11:00:00Z");
+    expect(processingActivity(db, new Date("2026-10-26T11:59:59Z")).completed24h).toBe(1);
+    expect(processingActivity(db, new Date("2026-10-26T12:00:00Z")).completed24h).toBe(1);
+    expect(processingActivity(db, new Date("2026-10-26T12:00:01Z")).completed24h).toBe(0);
+    expect(processingActivity(db, new Date("2026-10-25T11:59:59Z")).completed24h).toBe(0);
+    expect(processingActivity(db, new Date("2026-11-24T12:00:00Z")).timingLatestAt).toBe("2026-10-25T12:00:00Z");
+    expect(processingActivity(db, new Date("2026-11-24T12:00:01Z")).timingLatestAt).toBeNull();
+    // A write is seen at once, also when the clock did not move.
+    const now = new Date("2026-10-25T13:00:00Z");
+    expect(processingActivity(db, now).completed24h).toBe(1);
+    run("next", "2026-10-25T12:30:00Z", "completed", false, "2026-10-25T11:00:00Z");
+    expect(processingActivity(db, now).completed24h).toBe(2);
+    db.prepare("UPDATE transcode_runs SET state = 'failed' WHERE external_run_id = 'next'").run();
+    expect(processingActivity(db, now).completed24h).toBe(1);
+  });
+
+  it("does not keep a result read inside a transaction that is rolled back", () => {
+    const now = new Date("2026-10-25T13:00:00Z");
+    expect(() => db.transaction(() => {
+      run("rolled-back", "2026-10-25T12:00:00Z");
+      expect(processingActivity(db, now).completed24h).toBe(1);
+      throw new Error("rollback");
+    })()).toThrow("rollback");
+    expect(processingActivity(db, now).completed24h).toBe(0);
+  });
 });

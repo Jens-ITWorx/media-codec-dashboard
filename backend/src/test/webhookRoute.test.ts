@@ -284,7 +284,7 @@ describe("webhook sync service", () => {
       },
     ];
     const upsertMany = vi.fn().mockReturnValue(sonarrRecords.length);
-    const pruneSourceRecords = vi.fn().mockReturnValue(0);
+    const pruneSourceRecords = vi.fn().mockReturnValue({ removed: 0, kept: 0 });
     const save = vi.fn();
     const record = vi.fn().mockReturnValue({ id: 44 });
     const updateProcessingState = vi.fn();
@@ -323,7 +323,7 @@ describe("webhook sync service", () => {
     });
 
     expect(upsertMany).toHaveBeenCalledWith(sonarrRecords);
-    expect(pruneSourceRecords).toHaveBeenCalledWith("sonarr", ["episode-1", "episode-2"], "default");
+    expect(pruneSourceRecords).toHaveBeenCalledWith("sonarr", ["episode-1", "episode-2"], "default", { externalMediaIds: [], seriesExternalId: "8" });
     expect(onMediaChanged).toHaveBeenCalledOnce();
     expect(record).toHaveBeenCalledWith({
       source: "sonarr",
@@ -351,7 +351,7 @@ describe("webhook sync service", () => {
 
   it("prunes stale Radarr records even when the refreshed source returns no matching records", async () => {
     const upsertMany = vi.fn();
-    const pruneSourceRecords = vi.fn();
+    const pruneSourceRecords = vi.fn().mockReturnValue({ removed: 1, kept: 0 });
     const updateProcessingState = vi.fn();
     const service = createWebhookSyncService({
       sonarrClient: {
@@ -393,7 +393,7 @@ describe("webhook sync service", () => {
     });
 
     expect(upsertMany).not.toHaveBeenCalled();
-    expect(pruneSourceRecords).toHaveBeenCalledWith("radarr", [], "default");
+    expect(pruneSourceRecords).toHaveBeenCalledWith("radarr", [], "default", { externalMediaIds: ["42"], seriesExternalId: null });
     expect(updateProcessingState).toHaveBeenCalledWith(9, {
       processedAt: "2026-07-09T19:05:05.000Z",
       status: "processed",
@@ -423,7 +423,7 @@ describe("webhook sync service", () => {
       },
       radarrClient: { listMedia: vi.fn() },
       mediaRepository: { upsertMany: vi.fn().mockReturnValue(0) },
-      pruneSourceRecords: vi.fn().mockReturnValue(0),
+      pruneSourceRecords: vi.fn().mockReturnValue({ removed: 0, kept: 0 }),
       syncStateRepository: {
         get: vi.fn().mockReturnValue(null),
         save: vi.fn(),
@@ -504,7 +504,7 @@ describe("webhook sync service", () => {
       status: "idle",
       lastFullSyncAt: null,
       lastEventAt: "2026-07-09T19:10:00.000Z",
-      lastSuccessfulUpdateAt: "2026-07-09T19:10:01.000Z",
+      lastSuccessfulUpdateAt: null,
       lastError: null,
     });
   });

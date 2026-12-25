@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Folder } from "lucide-react";
 import { formatCount, formatDateTime, titleWithEpisode } from "../lib/formatters";
-import { useSourceProblems, type SourceProblem } from "../hooks/useSourceProblems";
+import { useSourceProblems, type SourceProblem, type SourceProblemsState } from "../hooks/useSourceProblems";
 import { Icon, SectionHeader, Tag } from "./ui";
 import "./SourceProblemsPanel.css";
 
@@ -45,8 +45,9 @@ function Explanation({ text }: { text: string }) {
 // are listed apart from ordinary failures with the exact path to replace.
 // Afwerking slice 1: grouped by reason, the explanation and a shared action said
 // once per group, then one compact row per file.
-export function SourceProblemsPanel({ onCountChange }: { onCountChange?: (count: number | null) => void } = {}) {
-  const { failed, items } = useSourceProblems(true);
+export function SourceProblemsPanel({ shared: provided, onCountChange }: { shared?: SourceProblemsState; onCountChange?: (count: number | null) => void } = {}) {
+  const local = useSourceProblems(!provided);
+  const { failed, items } = provided ?? local;
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
@@ -88,23 +89,21 @@ export function SourceProblemsPanel({ onCountChange }: { onCountChange?: (count:
   }, []);
 
   // The screen counts these files on its Problemen tab; unknown stays unknown, never zero.
-  const count = items ? items.length : failed ? null : undefined;
+  const count = failed ? null : items?.length;
   useEffect(() => { if (count !== undefined) onCountChange?.(count); }, [count, onCountChange]);
 
-  if (failed && !items) return <p className="source-problems__unknown" role="status">Bronproblemen konden niet worden geladen.</p>;
+  if (failed) return <p className="source-problems__unknown" role="status">Bronproblemen konden niet worden geladen.</p>;
   if (!items || items.length === 0) return null;
   const groups = REASON_ORDER.map((reason) => ({ reason, items: items.filter((item) => item.reasonCode === reason) }))
     .filter((group) => group.items.length > 0);
   return <section className="source-problems" aria-labelledby="source-problems-title">
-    <div className="source-problems__head">
-      <SectionHeader
+    <SectionHeader
         actions={<span className="source-problems__count">{formatCount(items.length)} te vervangen</span>}
         // One line for the section; the reason of each group has its own Uitleg below, so the section has none.
         description="Opnieuw proberen in Tdarr helpt niet en ze worden niet automatisch opnieuw aangeboden: vervang het bestand via Sonarr of Radarr (het origineel blijft behouden, het dashboard verwijdert niets)."
         id="source-problems-title"
         title="Bestanden die een nieuwe bron nodig hebben"
       />
-    </div>
     {groups.map((group) => {
       const headingId = `source-problems-${group.reason}`;
       const summary = shared(group.items, (item) => item.summary);
@@ -136,7 +135,7 @@ export function SourceProblemsPanel({ onCountChange }: { onCountChange?: (count:
                       <span className="ds-visually-hidden">{titleCopied ? `Titel gekopieerd: ${displayTitle}` : `Kopieer titel van ${displayTitle}`}</span>
                     </button>
                     <button type="button" className="source-problems__btn" onClick={() => copy(item.tdarrPath, pathKey)} title="Kopieer bestandspad">
-                      <Icon icon={pathCopied ? Check : Copy} />
+                      <Icon icon={pathCopied ? Check : Folder} />
                       <span className="ds-visually-hidden">{pathCopied ? `Pad gekopieerd: ${displayTitle}` : `Kopieer pad van ${displayTitle}`}</span>
                     </button>
                   </div>

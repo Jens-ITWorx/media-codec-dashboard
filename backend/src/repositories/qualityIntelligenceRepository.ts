@@ -259,6 +259,7 @@ export function createQualityIntelligenceRepository(database: DatabaseConnection
   `);
 
   return {
+    deliveryDatabase: database,
     getReport(itemKey: string) {
       const row = getReportStatement.get(itemKey) as IntelligenceRow | undefined;
       return row ? mapReport(row) : null;

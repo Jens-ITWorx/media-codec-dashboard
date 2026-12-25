@@ -6,7 +6,7 @@
    rule (one class and one element, loaded later) would otherwise win. */
 
 .pw { min-width: 0; color: var(--ds-text); }
-.pw--loading { display: grid; gap: var(--ds-space-5); }
+.pw-early, .pw--loading { display: grid; gap: var(--ds-space-5); }
 .pw .ds-button { font-size: var(--ds-text-sm); }
 .pw .ds-rows__select { font-size: inherit; }
 .pw .ds-empty { padding: var(--ds-space-4) 0; }
@@ -14,16 +14,24 @@
 .pw-error {
   display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0;
   padding: var(--ds-space-3) var(--ds-space-4);
-  border: 1px solid var(--ds-danger); border-radius: var(--ds-radius-sm);
+  border-left: 2px solid var(--ds-danger);
+  background: var(--ds-raised);
   overflow-wrap: anywhere;
 }
 .pw-error strong { color: var(--ds-danger); font-weight: var(--ds-weight-strong); }
 .pw-error p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
 
+/* The details of a task, in place under its row. */
+.pw-task-detail { display: grid; gap: var(--ds-space-4); min-width: 0; }
+.pw-task-detail__top { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--ds-space-2) var(--ds-space-4); }
+.pw-task-detail__top > div { min-width: 0; }
+.pw-task-detail__eyebrow { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.pw-task-detail h3 { margin: 0; font-size: var(--ds-text-lg); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); overflow-wrap: anywhere; }
+
 /* Conditions: one closed line when everything is ready, otherwise in full. */
 .pw-cond { display: grid; gap: var(--ds-space-2); min-width: 0; padding-bottom: var(--ds-space-3); border-bottom: 1px solid var(--ds-line); }
 .pw-cond__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2) var(--ds-space-3); }
-.pw .pw-cond__head h2 { margin: 0; font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.pw .pw-cond__head h2 { margin: 0; font-size: var(--ds-text-md); line-height: var(--ds-leading-tight); }
 /* Long reasons wrap inside the line; they never push the page wider. */
 .pw-cond .ds-health__item { align-items: flex-start; max-width: 100%; }
 .pw-cond .ds-health__item > span { min-width: 0; overflow-wrap: anywhere; }
@@ -33,7 +41,7 @@
 .pw-cond__next strong { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
 .pw-cond__more > summary {
   display: inline-flex; align-items: center; gap: var(--ds-space-2); min-height: var(--ds-control-height);
-  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: 600; cursor: pointer;
+  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); cursor: pointer;
 }
 .pw-cond__more > summary:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
 .pw-cond__gates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--ds-space-6); margin: 0; padding: 0; list-style: none; }
@@ -54,41 +62,44 @@
 .pw-bar__context { flex: 1 1 200px; min-width: 0; margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
 .pw-bar__actions { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
 
-/* The four tabs of the screen (Afwerking slice 1): one underlined row under the conditions. The sub-views of Nu keep
-   the boxed row of `.processing-workspace-tabs`. */
+/* The four tabs of the screen: one underlined row, in the shared look of page tabs (ui.css). */
 .pw-tabs { min-width: 0; }
-.pw-tabs .detail-tabs {
-  display: flex; flex-wrap: nowrap; gap: var(--ds-space-1); min-height: 0; margin: 0; padding: 0; overflow-x: auto; overscroll-behavior-x: contain;
-  border: 0; border-bottom: 1px solid var(--ds-line); border-radius: 0; background: transparent;
-}
-.pw-tabs .detail-tab {
-  flex: 0 0 auto; gap: var(--ds-space-2); width: auto; height: auto; min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
-  border: 0; border-radius: 0; background: transparent; color: var(--ds-text-subtle);
-  font: var(--ds-weight-strong) var(--ds-text-base) / 1 var(--ds-font); white-space: nowrap; cursor: pointer;
-}
-.pw-tabs .detail-tab:hover { color: var(--ds-text); }
-.pw-tabs .detail-tab[aria-selected="true"] { background: transparent; color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
-/* After the chosen state: a focused tab shows a ring, drawn inside the row so the scroll container cannot clip it. */
-.pw-tabs .detail-tab:focus-visible, .pw-tabs .detail-tab[aria-selected="true"]:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ds-accent); }
+.pw-tabs .detail-tabs { flex-wrap: nowrap; min-height: 0; overflow-x: auto; overscroll-behavior-x: contain; }
+.pw-tabs .detail-tab { flex: 0 0 auto; width: auto; height: auto; cursor: pointer; }
 /* The panels lay their blocks out in markup order: the `order` of the former single column does not apply here. */
 .pw-tabs__panel { display: grid; gap: var(--ds-space-4); align-content: start; min-width: 0; }
 .pw .pw-tabs__panel > * { order: 0; min-width: 0; }
 .pw-admin { display: grid; gap: var(--ds-space-3); min-width: 0; }
 .pw-admin__empty { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
-.tdarr-node-controls__more > summary { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: 600; cursor: pointer; }
+.tdarr-node-controls__more > summary { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: var(--ds-weight-strong); cursor: pointer; }
 
-/* What runs now, with the key facts on the right. */
-.pw-now { min-width: 0; padding-bottom: var(--ds-space-4); border-bottom: 1px solid var(--ds-line); }
-.pw-now > .ds-now { padding: 0; }
-.pw-now__file {
-  max-width: 28ch; margin: 0 0 var(--ds-space-2); overflow: hidden;
-  color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font-mono);
-  white-space: nowrap; text-overflow: ellipsis;
+/* De plank: what blocks is the heading; under the lying spine, what runs (left) and the conditions (right). */
+.pw-block { display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0; }
+.pw .pw-block__title {
+  margin: 0; color: var(--ds-danger); font-size: var(--ds-text-xl); font-weight: var(--ds-weight-heading);
+  font-stretch: var(--ds-stretch-head); line-height: var(--ds-leading-tight); overflow-wrap: anywhere;
 }
-.pw-facts { display: grid; gap: var(--ds-space-1); min-width: 220px; margin: 0; }
-.pw-facts > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--ds-space-4); }
-.pw .pw-facts dt { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
-.pw .pw-facts dd { margin: 0; color: var(--ds-text); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.pw-block__detail, .pw-block__stale { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-base); max-width: var(--ds-measure); }
+.pw-head { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: var(--ds-space-6); align-items: start; min-width: 0; }
+.pw-lead { display: grid; gap: var(--ds-space-2); min-width: 0; }
+.pw-lead__eyebrow, .pw-lead__meta { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.pw .pw-lead__title {
+  margin: 0; font-size: var(--ds-text-xl); font-weight: var(--ds-weight-heading); font-stretch: var(--ds-stretch-head);
+  line-height: var(--ds-leading-tight); overflow-wrap: anywhere;
+}
+.pw-lead__text { margin: 0; color: var(--ds-text); font-size: var(--ds-text-base); max-width: var(--ds-measure); }
+.pw-head > .pw-cond { border-bottom: 0; }
+/* Every condition in order: its one line stands under the steps, the task has the whole width. */
+.pw-head--solo { grid-template-columns: minmax(0, 1fr); }
+/* Handmatig beheer opens in place, under its button. */
+.pw-manage { display: grid; gap: var(--ds-space-3); min-width: 0; padding: var(--ds-space-3) 0; border-top: 2px solid var(--ds-text); border-bottom: 1px solid var(--ds-line); }
+.pw .pw-manage__title { margin: 0; font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); }
+/* The raw file name takes the width of the task and breaks at its spaces and separators (<wbr> in the markup). */
+.pw-now__file {
+  margin: 0 0 var(--ds-space-2);
+  color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font-mono);
+  overflow-wrap: break-word;
+}
 
 /* Lists in the tabs: hairline rows over the full width. */
 .pw-list { display: grid; gap: var(--ds-space-3); min-width: 0; }
@@ -120,33 +131,113 @@
 
 .pw-link {
   display: inline-flex; align-items: center; min-height: var(--ds-control-height);
-  color: var(--ds-accent); font-size: var(--ds-text-sm); font-weight: 600; text-decoration: none;
+  color: var(--ds-accent); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); text-decoration: none;
 }
 .pw-link:hover { text-decoration: underline; }
 .pw-link:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
 
-/* Between phone and wide the key facts do not fit beside the task: they move below it. */
+/* Between phone and wide everything stands in one column. */
 @media (max-width: 1180px) {
-  .pw-now > .ds-now { grid-template-columns: auto minmax(0, 1fr); }
-  .pw-now > .ds-now--idle { grid-template-columns: minmax(0, 1fr); }
-  .pw-now .ds-now__aside { grid-column: 1 / -1; }
-  .pw-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ds-space-3) var(--ds-space-5); min-width: 0; }
-  .pw-facts > div { display: grid; justify-content: start; gap: 2px; }
-  .pw .pw-facts dd { text-align: left; }
-  .pw-now__file { max-width: 100%; }
+  .pw-head { grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-4); }
   .pw-cond__gates { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 780px) {
-  .pw-facts { grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-1); }
-  .pw-facts > div { display: flex; justify-content: space-between; }
-  .pw .pw-facts dd { text-align: right; }
   .pw-cond__gate { grid-template-columns: auto minmax(0, 1fr); }
   .pw-cond__state { grid-column: 2; }
   .pw-cond__more > summary, .pw-link, .pw-queue-row, .pw .ds-button, .pw .ds-rows__select { min-height: var(--ds-tap-target); }
   .pw-bar__actions { width: 100%; }
   .pw-bar__actions > .ds-button { flex: 1 1 0; }
   .pw-progress { max-width: none; }
-  .pw-tabs .detail-tab { min-height: var(--ds-tap-target); padding: 0 var(--ds-space-3); font-size: var(--ds-text-sm); }
   .tdarr-node-controls__more > summary { display: flex; align-items: center; min-height: var(--ds-tap-target); }
 }
+
+.pw-cond .ds-health { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-2); }
+.pw-cond .ds-health__item { white-space: normal; overflow-wrap: anywhere; }
+.pw-bar .ds-button { border-color: var(--ds-line-strong); background: transparent; }
+.pw .ds-section-header { margin-bottom: var(--ds-space-3); }
+.pw .pw-tabs__panel { min-width: 0; }
+
+.pw .pw-cond { gap: var(--ds-space-1); padding-block: var(--ds-space-2); }
+.pw .pw-cond__more > summary { min-height: 30px; }
+.pw .pw-bar { padding-block: var(--ds-space-1); }
+.pw .pw-cond__head h2 { font-weight: var(--ds-weight-regular); }
+
+/* Tabs: "Problemen 3", the count as quiet text. */
+.pw .pw-tabs { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--ds-space-4); margin-bottom: var(--ds-space-2); border-bottom: 1px solid var(--ds-line); }
+/* Every tab starts at the same height: the first line brings no padding of its own. */
+.pw .pw-tabs__panel > .processing-context:first-child { padding-top: 0; }
+.pw .pw-tabs .detail-tab__badge { min-width: 0; padding: 0; border: 0; background: none; color: var(--ds-text-muted); font-weight: var(--ds-weight-regular); }
+.pw .pw-tabs .detail-tab__badge--warning { color: var(--ds-amber); }
+/* Pauzeren: one quiet raised button at the end of the tab line, its confirmation drops under it. */
+.pw-pause { position: relative; flex: none; align-self: center; margin-bottom: var(--ds-space-2); }
+.pw-pause__button { min-height: 32px; padding: 0 var(--ds-space-4); border: 1px solid var(--ds-line-strong); border-radius: 4px; background: var(--ds-raised); color: var(--ds-text); font: var(--ds-weight-strong) var(--ds-text-sm) / 1 var(--ds-font); cursor: pointer; }
+.pw-pause__button:hover:not(:disabled) { border-color: var(--ds-text-muted); background: color-mix(in srgb, var(--ds-raised) 80%, var(--ds-text) 6%); }
+.pw-pause__button:disabled { opacity: 0.5; cursor: default; }
+.pw-pause__confirm { position: absolute; z-index: 20; top: calc(100% + 8px); right: 0; display: grid; gap: var(--ds-space-3); width: min(360px, 86vw); padding: var(--ds-space-4); border: 1px solid var(--ds-line-strong); border-radius: 6px; background: var(--ds-raised); box-shadow: 0 20px 40px var(--ds-shade); }
+.pw-pause__confirm p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.pw-pause__confirm > div { display: flex; gap: var(--ds-space-2); }
+.pw-pause__message { position: absolute; top: calc(100% + 8px); right: 0; width: max-content; max-width: 320px; margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.pw-pause__message--error { color: var(--ds-danger); }
+/* Under the hero: the next files beside the conditions, each a list of quiet lines. */
+.pw-under { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; border-top: 1px solid var(--ds-line); }
+.pw-under--solo { grid-template-columns: minmax(0, 1fr); }
+.pw-under > * { padding: var(--ds-space-5) var(--ds-space-5) var(--ds-space-4) 0; }
+.pw-under--solo > * { padding-right: 0; }
+.pw-under > * + * { padding-left: var(--ds-space-5); border-left: 1px solid var(--ds-line); }
+.pw-under > .pw-cond { border-bottom: 0; }
+.pw-next { display: grid; align-content: start; gap: var(--ds-space-2); min-width: 0; }
+.pw .pw-next__title, .pw .pw-cond__head--ok h2 { margin: 0 0 var(--ds-space-2); font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.pw-next__list { margin: 0; padding: 0; list-style: none; counter-reset: next; }
+.pw-next__list li { display: grid; grid-template-columns: 1.6em minmax(0, 1fr) auto 5.5em; gap: 0 var(--ds-space-3); align-items: baseline; padding: var(--ds-space-3) 0; border-top: 1px solid var(--ds-line); color: var(--ds-text-muted); font-size: var(--ds-text-sm); counter-increment: next; }
+.pw-next__list li::before { content: counter(next); color: var(--ds-text-subtle); }
+.pw-next__list li > span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.pw-next__list li:hover { background: linear-gradient(90deg, var(--ds-sheen), transparent); }
+.pw-next__name { color: var(--ds-text); font-size: var(--ds-text-base); }
+.pw-next__more { justify-self: start; min-height: 32px; padding: 0; border: 0; background: none; color: var(--ds-text-muted); font: inherit; font-size: var(--ds-text-sm); text-decoration: underline; text-decoration-color: var(--ds-line-strong); text-underline-offset: 4px; cursor: pointer; }
+.pw-next__more:hover { color: var(--ds-text); }
+/* Conditions in order: the heading, then one line per gate with a green dot; the state word stays for screen readers. */
+.pw-cond__head--ok { justify-content: space-between; }
+.pw-cond__head--ok .ds-tag { border: 0; background: none; color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.pw-under .pw-cond__gates { grid-template-columns: minmax(0, 1fr); }
+.pw-under .pw-cond__gate { display: flex; align-items: baseline; gap: var(--ds-space-3); padding: var(--ds-space-3) 0; border-top: 1px solid var(--ds-line); }
+.pw-under .pw-cond__gate > .ds-icon { display: none; }
+.pw-under .pw-cond__gate::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ds-text-subtle); transform: translateY(-1px); }
+.pw-under .pw-cond__gate--ready::before { background: var(--ds-accent); box-shadow: 0 0 6px var(--ds-accent); }
+.pw-under .pw-cond__gate--blocked::before { background: var(--ds-danger); box-shadow: 0 0 6px var(--ds-danger); }
+.pw-under .pw-cond__gate--unknown::before, .pw-under .pw-cond__gate--inactive::before { background: var(--ds-amber); }
+.pw-under .pw-cond__gate > div { display: block; }
+.pw-under .pw-cond__gate strong { font-weight: var(--ds-weight-regular); }
+.pw-under .pw-cond__gate strong::after { content: ": "; }
+.pw-under .pw-cond__detail { color: var(--ds-text); font-size: var(--ds-text-base); }
+.pw-under .pw-cond__state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 780px) {
+  .pw-under { grid-template-columns: minmax(0, 1fr); }
+  .pw-under > * + * { padding-left: 0; border-left: 0; border-top: 1px solid var(--ds-line); }
+  .pw .pw-tabs { flex-wrap: wrap; }
+}
+
+/* What blocks is one red line under the title: the title, its reason and the
+   way to it on one row, with a red edge. Nothing of it is hidden; it only stops shouting at poster size. */
+.pw .pw-block {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-1) var(--ds-space-4);
+  padding: var(--ds-space-3) var(--ds-space-4); border-left: 3px solid var(--ds-danger); border-radius: 0 4px 4px 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ds-danger) 12%, transparent), transparent 70%);
+}
+.pw .pw-block .pw-block__title { font-size: var(--ds-text-md); }
+.pw .pw-block .pw-block__detail { flex: 1 1 18em; font-size: var(--ds-text-sm); }
+.pw .pw-block .ds-button { margin-left: auto; }
+/* Conditions as plain lines; a note under the candidates. */
+.pw .pw-cond__gate { font-weight: var(--ds-weight-regular); }
+.pw-next__note { margin: var(--ds-space-1) 0 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+/* One line above the two columns, none around them; both headings stand on the same height. */
+.pw .pw-under > .pw-cond { align-content: start; gap: var(--ds-space-2); padding-top: var(--ds-space-5); border: 0; }
+/* On the other tabs the line of the tabs is already there. */
+.pw .pw-tabs + .pw-under--solo { border-top: 0; }
+.pw .pw-tabs + .pw-under--solo > .pw-cond { padding-top: var(--ds-space-2); }
+.pw-cond__name { margin: 0 0 var(--ds-space-1); font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.pw .pw-cond__head:not(.pw-cond__head--ok) h2 { font-size: var(--ds-text-base); }
+/* The parts of Beheer: a hairline above each but the first. */
+.pw-admin + .pw-admin { padding-top: var(--ds-space-4); border-top: 1px solid var(--ds-line); }
+.pw .workspace-freshness { min-height: 0; margin: 0; padding: 0; border: 0; background: none; }
+@media (max-width: 780px) { .pw-under > * { padding-right: 0; } }

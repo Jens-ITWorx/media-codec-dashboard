@@ -4,7 +4,7 @@
 /* One focus ring for every interactive element. It has the lowest weight (:where), so a component may draw its own
    ring (--ds-focus) instead; no rule may take the outline away without drawing another one (designSystemBudget.test.ts). */
 :where(a, button, input, select, textarea, summary, [role="button"], [role="tab"], [tabindex]:not([tabindex="-1"])):focus-visible {
-  outline: 2px solid var(--ds-accent); outline-offset: 2px;
+  outline: 3px solid var(--ds-accent); outline-offset: 3px;
 }
 
 /* Small print never drops under the 13px floor (--ds-text-xs), also where no rule sets its size. */
@@ -27,7 +27,8 @@
 .ds-page-header__copy { min-width: 0; }
 .ds-page-header h1 {
   margin: 0; color: var(--ds-text);
-  font: var(--ds-weight-strong) var(--ds-text-xl) / var(--ds-leading-tight) var(--ds-font);
+  font: var(--ds-weight-heading) var(--ds-text-xl) / var(--ds-leading-tight) var(--ds-font);
+  font-stretch: var(--ds-stretch-head);
 }
 .ds-page-header p { margin: var(--ds-space-1) 0 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
 .ds-page-header__actions { display: flex; flex-wrap: wrap; gap: var(--ds-space-2); }
@@ -49,7 +50,7 @@
 }
 .ds-section-header__more > summary {
   display: inline-flex; align-items: center; min-height: var(--ds-space-5); color: var(--ds-text-subtle);
-  font-size: var(--ds-text-xs); font-weight: 600; cursor: pointer;
+  font-size: var(--ds-text-xs); font-weight: var(--ds-weight-strong); cursor: pointer;
 }
 .ds-section-header__more > summary:hover { color: var(--ds-text); }
 .ds-section-header__more > div {
@@ -66,7 +67,7 @@
   --tone: var(--ds-unknown); --tone-soft: var(--ds-unknown-soft);
   display: inline-flex; align-items: center; gap: var(--ds-space-1);
   min-height: 24px; padding: 0 var(--ds-space-2);
-  border-radius: var(--ds-radius-pill); background: var(--tone-soft); color: var(--tone);
+  border-radius: var(--ds-radius-sm); background: var(--tone-soft); color: var(--tone);
   font: var(--ds-weight-strong) var(--ds-text-xs) / 1 var(--ds-font); white-space: nowrap;
 }
 .ds-status--ok { --tone: var(--ds-ok); --tone-soft: var(--ds-ok-soft); }
@@ -76,7 +77,7 @@
 
 .ds-empty {
   display: grid; justify-items: start; gap: var(--ds-space-2);
-  padding: var(--ds-space-5) var(--ds-space-4);
+  padding: var(--ds-space-5) 0;
   color: var(--ds-text-subtle);
 }
 .ds-empty strong { color: var(--ds-text); font-size: var(--ds-text-md); }
@@ -95,16 +96,17 @@
   .ds-page-header h1 { font-size: var(--ds-text-lg); }
 }
 
-/* Secondary action button; one primary action per view uses --ds-accent. */
+/* Secondary action button; the one primary action per view is filled with --ds-action. */
 .ds-button {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--ds-space-2);
   min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
-  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-sm);
   background: var(--ds-raised); color: var(--ds-text);
   font: var(--ds-weight-strong) var(--ds-text-sm) / 1 var(--ds-font); text-decoration: none; cursor: pointer;
-  transition: border-color var(--ds-duration), background var(--ds-duration);
 }
 .ds-button:hover:not(:disabled) { border-color: var(--ds-accent); background: var(--ds-overlay); }
+.ds-button--primary { border-color: var(--ds-action); background: var(--ds-action); color: var(--ds-on-action); }
+.ds-button--primary:hover:not(:disabled) { border-color: var(--ds-accent); background: var(--ds-accent); color: var(--ds-on-accent); }
 .ds-button:focus-visible { outline: none; box-shadow: var(--ds-focus); }
 .ds-button:disabled { opacity: .6; cursor: default; }
 @media (max-width: 780px) {
@@ -118,3 +120,302 @@
   }
   .ds-page-header__actions .ds-button { min-width: var(--ds-tap-target); padding: 0; }
 }
+
+/* Section, severity marks and quiet details (from the former nachtvenster.css). No capitals and no tracking. */
+.ds-label {
+  font-size: var(--ds-text-xs);
+  font-weight: var(--ds-weight-strong);
+  color: var(--ds-text-muted);
+  white-space: nowrap;
+}
+
+.ds-section {
+  position: relative;
+  padding: 16px 0 18px;
+  border-top: 1px solid var(--ds-line);
+}
+
+.ds-mark {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--ds-danger);
+  justify-self: center;
+}
+
+.ds-mark--danger { background: var(--ds-danger); }
+.ds-mark--info { border-color: var(--ds-text-subtle); border-radius: 50%; }
+
+/* Rust (spec 8b): a detail that waits for attention. Hidden by opacity only, so its space stays reserved and nothing
+   moves; it appears on hover or focus of its row (.ds-reveal-host) or section, and on a selected row. Screen readers
+   always read it. Never for blockers, the status sentence, severity marks, counts, progress, the primary action
+   or units. High contrast keeps the same behaviour. */
+.ds-reveal-row, .ds-reveal-sec { opacity: 0; transition: opacity var(--ds-duration); }
+
+.ds-reveal-host:is(:hover, :focus-within) .ds-reveal-row,
+[aria-selected="true"] .ds-reveal-row,
+.ds-section:is(:hover, :focus-within) .ds-reveal-sec { opacity: 1; }
+
+html[data-motion="reduced"] :is(.ds-reveal-row, .ds-reveal-sec) { transition: none; }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) :is(.ds-reveal-row, .ds-reveal-sec) { transition: none; } }
+@media (pointer: coarse) { .ds-reveal-row, .ds-reveal-sec { opacity: 1; } }
+
+/* The bars of the statistics chart rise once; only when motion is allowed. */
+@keyframes stats-rise { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+html[data-motion="full"] .stats-chart__cursor rect { animation: stats-rise .23s ease-out calc(var(--order) * 9ms) backwards; }
+html[data-motion="full"] .stats-chart__cross::before { transition: left .09s ease-out; }
+html[data-motion="full"] .stats-chart__cross::after { transition: top .09s ease-out; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion]) .stats-chart__cursor rect { animation: stats-rise .23s ease-out calc(var(--order) * 9ms) backwards; }
+  html:not([data-motion]) .stats-chart__cross::before { transition: left .09s ease-out; }
+  html:not([data-motion]) .stats-chart__cross::after { transition: top .09s ease-out; }
+}
+
+/* Native widgets can ignore accent-color. Forced colours keep native appearance in global.css. */
+progress { height: var(--ds-space-1); overflow: hidden; border: 0; border-radius: var(--ds-radius-sm); background: var(--ds-line); accent-color: var(--ds-accent); }
+progress::-webkit-progress-bar { background: transparent; }
+progress[value]::-webkit-progress-value { background: var(--ds-accent); }
+progress[value]::-moz-progress-bar { background: var(--ds-accent); }
+progress:indeterminate::-moz-progress-bar { background: transparent; }
+
+/* Regiekamer primitives (spec of 12 Nov 2026): tags, posters, steps, pipeline, health line, rows, now playing. */
+
+.ds-tag {
+  display: inline-flex; align-items: center; gap: var(--ds-space-1);
+  height: 22px; padding: 0 var(--ds-space-2);
+  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  color: var(--ds-text-subtle);
+  font: var(--ds-weight-regular) var(--ds-text-xs) / 1 var(--ds-font); white-space: nowrap;
+}
+.ds-tag--ok { color: var(--ds-ok); }
+.ds-tag--warning { color: var(--ds-warning); }
+.ds-tag--danger { color: var(--ds-danger); }
+.ds-tag--info, .ds-tag--accent { color: var(--ds-accent); }
+.ds-tag--unknown { color: var(--ds-unknown); }
+
+.ds-poster {
+  position: relative; display: flex; flex: none; align-items: flex-end; overflow: hidden;
+  aspect-ratio: var(--ds-poster-ratio);
+  border-radius: var(--ds-radius-sm); background: var(--ds-overlay);
+  /* Keeps an empty poster visible on a selected or raised row. */
+  box-shadow: inset 0 0 0 1px var(--ds-line);
+}
+.ds-poster--thumb { width: var(--ds-thumb); }
+.ds-poster--grid { width: 100%; }
+.ds-poster--hero { width: 124px; }
+.ds-poster > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ds-poster > span:not(.ds-poster__badge) {
+  padding: var(--ds-space-2); color: var(--ds-text-muted);
+  font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font);
+  overflow-wrap: anywhere;
+}
+/* The title is text next to the poster: an empty one shows a centred glyph, not the title again. */
+.ds-poster--titled > span:not(.ds-poster__badge) { display: flex; margin: auto; padding: 0; color: var(--ds-text-subtle); }
+.ds-poster__badge {
+  position: absolute; top: var(--ds-space-1); left: var(--ds-space-1);
+  padding: 2px var(--ds-space-1); border-radius: var(--ds-radius-sm);
+  background: var(--ds-canvas); color: var(--ds-text);
+  font: var(--ds-weight-regular) var(--ds-text-xs) / 1 var(--ds-font); font-variant-numeric: tabular-nums;
+}
+@media (max-width: 780px) {
+  .ds-poster--hero { width: 92px; }
+}
+
+.ds-steps {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--ds-space-1);
+  margin: 0; padding: 0; list-style: none;
+}
+.ds-steps__step { min-width: 0; color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-sm) / var(--ds-leading-tight) var(--ds-font); }
+.ds-steps__bar { display: block; height: 6px; margin-bottom: var(--ds-space-1); background: var(--ds-line); }
+.ds-steps__label { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ds-steps__detail { display: block; font-size: var(--ds-text-xs); }
+.ds-steps__step--done { color: var(--ds-text); }
+.ds-steps__step--done .ds-steps__bar { background: var(--ds-ok); }
+.ds-steps__step--current { color: var(--ds-text); }
+.ds-steps__step--current .ds-steps__bar {
+  background: linear-gradient(90deg, var(--ds-accent) var(--ds-step-fill, 100%), var(--ds-line) var(--ds-step-fill, 100%));
+}
+.ds-steps__step--stopped .ds-steps__label { color: var(--ds-warning); }
+.ds-steps__step--stopped .ds-steps__bar { background: var(--ds-warning); }
+@media (max-width: 780px) {
+  .ds-steps { grid-auto-flow: row; }
+  /* With a current or stopped step, only that one is shown; the others stay in the accessibility tree. */
+  .ds-steps--focus .ds-steps__step--done, .ds-steps--focus .ds-steps__step--todo {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+}
+
+.ds-pipeline { border-block: 1px solid var(--ds-line); }
+.ds-pipeline ol {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
+  margin: 0; padding: 0; list-style: none;
+}
+/* A cell is as tall as the tallest stage of the row; its link fills it, so the accent and the hover reach the bottom. */
+.ds-pipeline li { display: grid; min-width: 0; }
+.ds-pipeline li + li { border-left: 1px solid var(--ds-line); }
+.ds-pipeline__stage {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; align-content: start; gap: 0 var(--ds-space-2);
+  padding: var(--ds-space-2) var(--ds-space-5) var(--ds-space-3);
+  color: var(--ds-text); text-decoration: none; font-family: var(--ds-font);
+}
+.ds-pipeline__stage:hover { background: var(--ds-raised); }
+.ds-pipeline__stage:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: -3px; }
+.ds-pipeline__label { grid-column: 1 / -1; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); }
+.ds-pipeline__value { font-size: var(--ds-text-lg); font-weight: var(--ds-weight-regular); font-variant-numeric: tabular-nums; }
+/* The note can be the reason a stage is blocked: it wraps between words, it is never cut off. Only a single word
+   wider than the whole stage may break. */
+.ds-pipeline__note { min-width: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-tight); overflow-wrap: break-word; }
+.ds-pipeline__stage--current, .ds-pipeline__stage--current:hover { background: var(--ds-accent-soft); }
+.ds-pipeline__stage--current .ds-pipeline__value { color: var(--ds-accent); }
+/* Five stages between phone and wide leave little room beside the value: the note gets its own line under it. */
+@media (max-width: 1180px) {
+  .ds-pipeline__note { grid-column: 1 / -1; }
+}
+@media (max-width: 780px) {
+  .ds-pipeline ol { grid-auto-flow: row; }
+  .ds-pipeline li + li { border-left: 0; border-top: 1px solid var(--ds-line); }
+  .ds-pipeline__stage {
+    grid-template-columns: minmax(max-content, 1fr) auto minmax(0, auto); align-items: center; align-content: center;
+    min-height: var(--ds-tap-target); padding: var(--ds-space-2) var(--ds-space-4);
+  }
+  .ds-pipeline__label { grid-column: auto; }
+  .ds-pipeline__note { grid-column: auto; text-align: right; }
+  .ds-pipeline__value { font-size: var(--ds-text-md); }
+}
+
+.ds-health {
+  display: flex; flex-wrap: wrap; gap: var(--ds-space-2) var(--ds-space-5);
+  margin: 0; padding: 0; list-style: none;
+  font: var(--ds-weight-regular) var(--ds-text-base) / var(--ds-leading-tight) var(--ds-font); font-variant-numeric: tabular-nums;
+}
+.ds-health__item { display: inline-flex; align-items: center; gap: var(--ds-space-2); min-width: 0; color: var(--ds-text-subtle); }
+.ds-health__item a { color: inherit; text-decoration: none; }
+.ds-health__item a:hover, .ds-health__item a:focus-visible { text-decoration: underline; }
+.ds-health__item a:focus-visible { outline: none; box-shadow: var(--ds-focus); border-radius: var(--ds-radius-sm); }
+.ds-health__item--ok .ds-icon { color: var(--ds-ok); }
+.ds-health__item--warning { color: var(--ds-warning); }
+.ds-health__item--danger { color: var(--ds-danger); }
+
+.ds-rows { width: 100%; border-collapse: collapse; color: var(--ds-text); font: var(--ds-weight-regular) var(--ds-text-base) / var(--ds-leading-tight) var(--ds-font); }
+.ds-rows__head, .ds-rows__cell { padding: var(--ds-space-2) var(--ds-space-3) var(--ds-space-2) 0; text-align: left; vertical-align: middle; }
+.ds-rows__head:last-child, .ds-rows__cell:last-child { padding-right: 0; }
+.ds-rows__head { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); }
+.ds-rows__cell { height: var(--ds-row); border-top: 1px solid var(--ds-line); }
+.ds-rows__cell--end { text-align: right; font-variant-numeric: tabular-nums; }
+.ds-rows__group th { padding: var(--ds-space-4) 0 var(--ds-space-2); text-align: left; font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); }
+/* A row that opens details is clickable as a whole (Rust, spec 8b). */
+.ds-rows__row[data-row-opens] { cursor: pointer; }
+.ds-rows__row[data-row-opens]:hover { background: var(--ds-raised); }
+.ds-rows__row--selected, .ds-rows__row--selected:hover { background: var(--ds-accent-soft); }
+.ds-rows__select {
+  display: flex; align-items: center; gap: var(--ds-space-3); width: 100%; min-height: var(--ds-control-height);
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.ds-rows__select:focus-visible { outline: none; box-shadow: var(--ds-focus); border-radius: var(--ds-radius-sm); }
+/* Details that open in place: a row of their own under the chosen row, over the full width, never over the list. */
+.ds-rows__detail-cell { padding: var(--ds-space-3) 0 var(--ds-space-5); border-top: 1px solid var(--ds-line); text-align: left; vertical-align: top; }
+@media (max-width: 780px) {
+  .ds-rows__detail, .ds-rows__detail-cell { display: block; }
+  .ds-rows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ds-rows, .ds-rows tbody, .ds-rows__group, .ds-rows__group th { display: block; }
+  .ds-rows__row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--ds-space-2);
+    min-height: var(--ds-tap-target); padding: var(--ds-space-2) 0; border-top: 1px solid var(--ds-line);
+  }
+  .ds-rows__cell { height: auto; padding: 0; border-top: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); text-align: left; }
+  .ds-rows__cell:first-child { flex: 1 0 100%; color: var(--ds-text); font-size: var(--ds-text-base); }
+}
+
+.ds-now {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--ds-space-5);
+  padding: var(--ds-space-5); color: var(--ds-text); font-family: var(--ds-font);
+}
+.ds-now--idle { grid-template-columns: minmax(0, 1fr) auto; }
+.ds-now__body { min-width: 0; }
+.ds-now__eyebrow { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); }
+.ds-now h2 { margin: var(--ds-space-1) 0; font-size: var(--ds-text-xl); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); overflow-wrap: anywhere; }
+.ds-now__meta { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-base); font-variant-numeric: tabular-nums; }
+.ds-now .ds-steps { margin-top: var(--ds-space-4); }
+@media (max-width: 780px) {
+  .ds-now { grid-template-columns: auto minmax(0, 1fr); gap: var(--ds-space-3); padding: var(--ds-space-4); }
+  .ds-now--idle { grid-template-columns: minmax(0, 1fr); }
+  .ds-now h2 { font-size: var(--ds-text-md); }
+  .ds-now__aside { grid-column: 1 / -1; }
+}
+
+/* Amber for estimates and attention, sky for what runs now. */
+@keyframes ds-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.7); } }
+@keyframes ds-shimmer { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+
+/* The hero meter: measured speed as a glowing line, the progress in figures, then a bar that glows. */
+.ds-meter { display: grid; gap: var(--ds-space-2); width: 100%; min-width: 0; }
+.ds-meter__top { display: flex; align-items: flex-end; gap: var(--ds-space-3); min-width: 0; font-variant-numeric: tabular-nums; }
+.ds-spark { flex: 1 1 auto; min-width: 0; max-width: 300px; height: 34px; color: var(--ds-accent); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ds-accent) 55%, transparent)); overflow: visible; }
+.ds-spark--empty { display: block; align-self: center; height: 1px; background: linear-gradient(90deg, transparent, var(--ds-line) 20%, var(--ds-line) 80%, transparent); filter: none; }
+/* The line draws itself from the left by a wipe of the whole graph: a dash pattern of a fixed length cut a long line
+   (non-scaling stroke on a stretched graph) short. */
+svg.ds-spark { animation: ds-draw 1.2s ease-out both; }
+@keyframes ds-draw { from { clip-path: inset(-12px 100% -12px -12px); } to { clip-path: inset(-12px -12px -12px -12px); } }
+.ds-meter__pct { flex: none; font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: 1; }
+.ds-meter__sizes { flex: none; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: 1; }
+.ds-meter__bar { position: relative; display: block; }
+.ds-meter__fill { position: absolute; inset: 0 auto 0 0; width: var(--meter-progress); border-radius: inherit; transition: width 1s linear; }
+.ds-meter__fill::after { content: ""; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, var(--ds-sheen-strong), transparent); animation: ds-shimmer 2.4s ease-in-out infinite; }
+.ds-meter__bar--unknown .ds-meter__fill { width: 30%; animation: ds-shimmer 1.8s ease-in-out infinite; }
+html[data-motion="reduced"] :is(.ds-meter__fill, .ds-meter__fill::after, svg.ds-spark) { animation: none; transition: none; }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) :is(.ds-meter__fill, .ds-meter__fill::after, svg.ds-spark) { animation: none; transition: none; } }
+.ds-meter__caption { color: var(--ds-text-muted); font-size: var(--ds-text-xs); font-variant-numeric: tabular-nums; }
+
+/* The speed line runs the full width of the hero in Overzicht; the meter fills slowly. */
+.ov-lead .ds-meter__top .ds-spark { max-width: none; }
+.ov-lead .ds-meter__top .ds-spark:not(.ds-spark--empty) { height: 30px; }
+/* Every fold-out carries the same chevron before its title: right when closed, down when open. */
+.app-shell summary { list-style: none; cursor: pointer; }
+.app-shell summary::-webkit-details-marker { display: none; }
+.app-shell summary::before {
+  content: ""; display: inline-block; flex: none; width: 7px; height: 7px; margin: 0 10px 0 2px; vertical-align: 2px;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg);
+}
+.app-shell details[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
+.app-shell summary > :first-child:not(:last-child) { margin-right: auto; }
+
+/* Page tabs: the parts of one page, in one look on Bibliotheek, Verwerking and Resultaten. The open part is ink with a
+   green line under it, so it does not depend on colour alone; a focused one shows a ring inside the row. */
+.app-shell :is(.gs-tabs, .bib-lead .bib-seg, .pw-tabs .detail-tabs) { display: flex; gap: var(--ds-space-5); margin: 0; padding: 0; border: 0; background: none; }
+.app-shell .gs-tabs.gs-tabs.gs-tabs { border-bottom: 1px solid var(--ds-line); }
+.app-shell :is(.gs-tabs > a, .bib-lead .bib-seg > a, .pw-tabs .detail-tab) {
+  display: inline-flex; align-items: center; gap: var(--ds-space-2); min-height: 42px; padding: 0; border: 0; border-radius: 0; background: none;
+  color: var(--ds-text-muted); font: var(--ds-weight-regular) var(--ds-text-base) / 1 var(--ds-font); text-decoration: none; white-space: nowrap;
+}
+.app-shell :is(.gs-tabs > a, .bib-lead .bib-seg > a, .pw-tabs .detail-tab):hover { color: var(--ds-text); }
+.app-shell :is(.gs-tabs > a, .bib-lead .bib-seg > a, .pw-tabs .detail-tab):is([aria-current="page"], [aria-selected="true"]) { color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
+.app-shell :is(.gs-tabs > a, .bib-lead .bib-seg > a, .pw-tabs .detail-tab):focus-visible,
+.app-shell :is(.gs-tabs > a, .bib-lead .bib-seg > a, .pw-tabs .detail-tab):is([aria-current="page"], [aria-selected="true"]):focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--ds-accent); }
+@media (max-width: 780px) {
+  .app-shell :is(.gs-tabs, .bib-lead .bib-seg, .pw-tabs .detail-tabs) { gap: 20px; overflow-x: auto; }
+  .app-shell :is(.gs-tabs > a, .bib-lead .bib-seg > a, .pw-tabs .detail-tab) { flex: none; min-height: var(--ds-tap-target); }
+}
+/* Key figures in a row, the same everywhere: a hairline, the name, the number. `--text` holds words instead of a number. */
+.ds-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--ds-space-4); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.ds-figures > * { display: grid; align-content: start; gap: var(--ds-space-1); min-width: 0; padding-left: var(--ds-space-3); border-left: 1px solid var(--ds-line-soft); overflow-wrap: anywhere; }
+.app-shell .ds-figures :is(dt, small) { order: -1; margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-xs); font-weight: var(--ds-weight-regular); }
+.app-shell .ds-figures :is(dd, strong) { margin: 0; color: var(--ds-text); font-size: var(--ds-text-lg); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); font-variant-numeric: tabular-nums; }
+.app-shell .ds-figures--text dd { font-size: var(--ds-text-base); font-weight: var(--ds-weight-regular); }
+/* Tabs: the line under a chosen tab opens from its middle. */
+.detail-tab[aria-selected="true"] { animation: ds-tab-in 0.32s cubic-bezier(.22, 1, .36, 1); }
+@keyframes ds-tab-in { from { box-shadow: inset 0 0 0 var(--ds-accent); } }
+html[data-motion="reduced"] .detail-tab[aria-selected="true"] { animation: none; }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) .detail-tab[aria-selected="true"] { animation: none; } }
+
+/* The bar is a rod in a groove, with a bright head where it stands now. */
+.ds-meter__bar { height: 7px; border-radius: 4px; background: color-mix(in srgb, var(--ds-text) 9%, transparent); box-shadow: inset 0 1px 2px var(--ds-black); overflow: visible; }
+.ds-meter__fill { overflow: hidden; background: linear-gradient(90deg, color-mix(in srgb, var(--ds-accent) 55%, var(--ds-black)), var(--ds-accent) 70%, color-mix(in srgb, var(--ds-accent) 70%, var(--ds-text))); box-shadow: 0 0 14px color-mix(in srgb, var(--ds-accent) 55%, transparent), 0 0 3px var(--ds-accent); }
+
+/* One search field for every page: a visible well with a magnifier, so it reads as the place to type. */
+:is(.bib-field--search, .kw-field--search) { position: relative; }
+:is(.bib-field--search, .kw-field--search) > .ds-icon { position: absolute; top: 50%; left: 10px; color: var(--ds-text-muted); transform: translateY(-50%); pointer-events: none; }
+.bib .bib-filters .bib-field--search input, .kw .kw-filters .kw-field--search input { min-height: 36px; padding-left: 34px; border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-sm); background: var(--ds-raised); color: var(--ds-text); }
+.bib .bib-filters .bib-field--search input:hover, .kw .kw-filters .kw-field--search input:hover { border-color: var(--ds-text-muted); }
+:is(.bib-field--search, .kw-field--search) input::placeholder { color: var(--ds-text-muted); }

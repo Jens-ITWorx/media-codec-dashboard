@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { PosterThumb } from "./PosterThumb";
 import { StepBar, type Step } from "./StepBar";
-import "./regiekamer.css";
+import "./ui.css";
 
 export type NowPlayingTask = { meta?: string; posterSrc: string | null; steps: Step[]; subtitle?: string; title: string };
 

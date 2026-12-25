@@ -131,6 +131,13 @@ export function createWebhookEventRepository(database: DatabaseConnection) {
       }
     },
 
+    /** Ends events still waiting from before `before`: a restart cut their processing off, and a full read of the source has caught up. */
+    finishInterrupted(source: WebhookEventInput["source"], before: string, processedAt: string): number {
+      return database.prepare(`
+        UPDATE webhook_events SET status = 'processed', processed_at = ? WHERE status = 'pending' AND source = ? AND received_at < ?
+      `).run(processedAt, source, before).changes;
+    },
+
     listAll(): WebhookEventRecord[] {
       return listStatement.all().map((row) => mapRow(row as WebhookEventRow));
     },

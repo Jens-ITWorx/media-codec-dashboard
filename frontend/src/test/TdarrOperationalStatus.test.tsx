@@ -48,6 +48,31 @@ describe("Tdarr operational state", () => {
     expect(screen.getByText(/meer dan twintig minuten geen verse status/)).toBeInTheDocument();
   });
 
+  it("shows a wait for the graphics card as a wait, not as something to act on", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        configured: true,
+        reachable: true,
+        status: "good",
+        version: "2.86.01",
+        checkedAt: "2026-12-24T23:00:00.000Z",
+        libraries: [],
+        nodes: [{ id: "gpu", name: "GPU", paused: false, workers: 1, activeWorkers: 0, gpuWorkers: 1, cpuWorkers: 0, healthCheckWorkers: 0 }],
+        qualityReporting: { ready: true, configuredFlows: 1, requiredFlows: 1, missingLibraries: [], error: null },
+        queue: [],
+        error: null,
+        operationalStatus: "healthy",
+        automation: { enabled: true, status: "attention", lastError: "Nieuwe omzettingen wachten", lastErrorCode: "gpu", active: 0, maxActive: 1, pendingReady: 2, storage: { availableBytes: null, totalBytes: null, minimumFreeBytes: 0, reservedForBatchBytes: 0, safe: true } },
+      }),
+    } as Response);
+
+    render(<TdarrControlPanel ready={[]} />);
+
+    expect(await screen.findByText("Omzettingen wachten op de grafische kaart")).toBeInTheDocument();
+    expect(screen.queryByText("Actie nodig")).not.toBeInTheDocument();
+  });
+
   it("states explicitly when automatic admission is intentionally blocked", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
       ok: true,

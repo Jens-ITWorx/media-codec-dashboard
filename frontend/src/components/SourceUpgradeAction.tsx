@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import type { QualityAuditItem } from "../lib/types";
 import { apiFetch, readApiJson } from "../lib/auth";
 
-export function SourceUpgradeAction({ item }: { item: QualityAuditItem }) {
+/** Asks Sonarr/Radarr for a better source, after a confirmation; then the signal is read again (`onMutated`). */
+export function SourceUpgradeAction({ item, onMutated }: { item: QualityAuditItem; onMutated?: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -15,6 +16,7 @@ export function SourceUpgradeAction({ item }: { item: QualityAuditItem }) {
       if (!response.ok) throw new Error(payload.error ?? "De bronzoekopdracht kon niet worden gestart");
       setMessage(payload.detail ?? "Sonarr/Radarr zoekt nu naar een betere bron. Een nieuwe import wordt automatisch herkend.");
       setConfirming(false);
+      onMutated?.();
     } catch (error) { setMessage(error instanceof Error ? error.message : "De bronzoekopdracht is mislukt"); }
     finally { setBusy(false); }
   };

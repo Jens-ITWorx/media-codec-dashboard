@@ -121,7 +121,7 @@ describe("ledger workspace", () => {
     expect(within(nativeRow as HTMLElement).getByRole("button", { hidden: true, name: "Bewijs bekijken: Native Film" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { hidden: true, name: "Bewijs bekijken: Converted Film · S03E05" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByText("Was al AV1 bij binnenkomst; nooit door dit platform omgezet.")).toBeInTheDocument();
-    expect(screen.getByRole("dialog", { name: "Native Film" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Native Film" })).toBeInTheDocument();
   });
 
   it("explains an empty result instead of showing a bare table", () => {
@@ -327,7 +327,7 @@ describe("ledger workspace", () => {
     const button = screen.getByRole("button", { name: "Bewijs bekijken: Grens" });
     expect(button).toHaveAccessibleDescription(`Mislukt ${full}`);
     fireEvent.click(button);
-    expect(within(screen.getByRole("dialog")).getByText(full)).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Grens" })).getByText(full)).toBeInTheDocument();
   });
 
   it("marks a row whose only line moved above the list instead of leaving it empty", () => {
@@ -367,9 +367,9 @@ describe("ledger workspace", () => {
   it("keeps the summary of the whole selection with its numbers", () => {
     const summary = { verifiedConversions: 1234, savedBytes: 2_500_000_000_000, sourceBytes: 5_000_000_000_000, savingPercent: 50.5 };
     const { rerender } = render(<LedgerWorkspace data={{ ...payload, summary }} error={null} loading={false} filters={{}} onFiltersChange={() => undefined} onNextPage={() => undefined} />);
-    expect(screen.getByText("Deze volledige selectie: 1.234 geverifieerde conversies met bekende bron- en uitvoergrootte · 2,5 TB bewezen ruimtewinst · 50,5% gewogen besparing.")).toBeInTheDocument();
+    expect(screen.getByText(/^Deze volledige selectie/)).toHaveTextContent("Deze volledige selectie: 1.234 geverifieerde conversies met bekende bron- en uitvoergrootte · 2,5 TB bewezen ruimtewinst · 50,5% gewogen besparing.");
     rerender(<LedgerWorkspace data={{ ...payload, summary: { ...summary, savingPercent: null } }} error={null} loading={false} filters={{}} onFiltersChange={() => undefined} onNextPage={() => undefined} />);
-    expect(screen.getByText("Deze volledige selectie: 1.234 geverifieerde conversies met bekende bron- en uitvoergrootte · 2,5 TB bewezen ruimtewinst.")).toBeInTheDocument();
+    expect(screen.getByText(/^Deze volledige selectie/)).toHaveTextContent("Deze volledige selectie: 1.234 geverifieerde conversies met bekende bron- en uitvoergrootte · 2,5 TB bewezen ruimtewinst.");
     expect(screen.queryByText(/deze pagina:/i)).not.toBeInTheDocument();
   });
 
@@ -428,10 +428,10 @@ describe("ledger workspace", () => {
 
   it("follows the chosen row through a refresh and keeps the dossier open when that file leaves the list", () => {
     const props = { error: null, loading: false, filters: {}, onFiltersChange: () => undefined, onNextPage: () => undefined };
-    const gone = "Dit bestand staat niet meer in de lijst hieronder; het dossier blijft open.";
+    const gone = "Een vernieuwing haalde dit bestand uit de lijst; de rij en het dossier blijven staan tot je sluit.";
     const { rerender } = render(<LedgerWorkspace {...props} data={payload} />);
     fireEvent.click(screen.getByRole("button", { name: "Bewijs bekijken: Converted Film · S03E05" }));
-    const dialog = screen.getByRole("dialog", { name: "Converted Film" });
+    const dialog = screen.getByRole("region", { name: "Converted Film" });
     expect(within(dialog).getByText("Omgezet door dit platform")).toBeInTheDocument();
     expect(within(dialog).getByText("/movies/a.mkv")).toBeInTheDocument();
     expect(within(dialog).queryByText(gone)).not.toBeInTheDocument();
@@ -439,10 +439,10 @@ describe("ledger workspace", () => {
     expect(evidence).not.toBeNull();
     // A poll brings a new verdict for the same file: the drawer shows it, it does not keep the old snapshot.
     rerender(<LedgerWorkspace {...props} data={{ ...payload, items: [{ ...payload.items[0]!, reason: "Nieuwe uitleg na controle." }, payload.items[1]!] }} />);
-    expect(within(screen.getByRole("dialog", { name: "Converted Film" })).getByText("Nieuwe uitleg na controle.")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Converted Film" })).getByText("Nieuwe uitleg na controle.")).toBeInTheDocument();
     // A poll moves the file off this page while the operator is reading: the dossier stays, with one plain line.
     rerender(<LedgerWorkspace {...props} data={{ ...payload, items: [payload.items[1]!] }} />);
-    const kept = screen.getByRole("dialog", { name: "Converted Film" });
+    const kept = screen.getByRole("region", { name: "Converted Film" });
     expect(within(kept).getByText(gone)).toBeInTheDocument();
     // Still the same file, as the list last had it, and the same mounted evidence (no remount, no new request).
     expect(within(kept).getByText("S03E05")).toBeInTheDocument();
@@ -452,13 +452,13 @@ describe("ledger workspace", () => {
     expect(screen.getByRole("button", { hidden: true, name: "Bewijs bekijken: Native Film" })).toHaveAttribute("aria-pressed", "false");
     // The file comes back: the line goes, the row is marked again, the evidence is still the same mount.
     rerender(<LedgerWorkspace {...props} data={payload} />);
-    const back = screen.getByRole("dialog", { name: "Converted Film" });
+    const back = screen.getByRole("region", { name: "Converted Film" });
     expect(within(back).queryByText(gone)).not.toBeInTheDocument();
     expect(back.querySelector(".ledger-evidence")).toBe(evidence);
     expect(screen.getByRole("button", { hidden: true, name: "Bewijs bekijken: Converted Film · S03E05" })).toHaveAttribute("aria-pressed", "true");
     // Only the operator closes it.
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /Film/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Bewijs bekijken: Converted Film · S03E05" })).toHaveAttribute("aria-pressed", "false");
   });
 
@@ -466,10 +466,11 @@ describe("ledger workspace", () => {
     render(<LedgerWorkspace data={payload} error={null} loading={false} filters={{}} onFiltersChange={() => undefined} onNextPage={() => undefined} />);
     // Safari does not focus a button on click or tap; fireEvent.click does not either.
     fireEvent.click(screen.getByRole("button", { name: "Bewijs bekijken: Native Film" }));
-    const close = within(screen.getByRole("dialog", { name: "Native Film" })).getByRole("button", { name: "Sluiten" });
-    expect(close).toHaveFocus();
-    fireEvent.click(close);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // De plank: the dossier opens under its row; the focus stays where the operator is.
+    const dossier = screen.getByRole("region", { name: "Native Film" });
+    expect(dossier).not.toContainElement(document.activeElement as HTMLElement);
+    fireEvent.click(within(dossier).getByRole("button", { name: "Sluiten" }));
+    expect(screen.queryByRole("region", { name: /Film/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Bewijs bekijken: Native Film" })).toHaveFocus();
   });
 
@@ -478,8 +479,8 @@ describe("ledger workspace", () => {
     const { rerender } = render(<LedgerWorkspace {...props} data={payload} />);
     fireEvent.click(screen.getByRole("button", { name: "Bewijs bekijken: Converted Film · S03E05" }));
     rerender(<LedgerWorkspace {...props} data={{ ...payload, items: [payload.items[1]!] }} />);
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Converted Film" })).getByRole("button", { name: "Sluiten" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("region", { name: "Converted Film" })).getByRole("button", { name: "Sluiten" }));
+    expect(screen.queryByRole("region", { name: /Film/ })).not.toBeInTheDocument();
     // The first row that is there, not <body>.
     expect(screen.getByRole("button", { name: "Bewijs bekijken: Native Film" })).toHaveFocus();
 
@@ -488,17 +489,76 @@ describe("ledger workspace", () => {
     const second = render(<LedgerWorkspace {...props} data={payload} />);
     fireEvent.click(screen.getByRole("button", { name: "Bewijs bekijken: Native Film" }));
     second.rerender(<LedgerWorkspace {...props} data={{ ...payload, items: [] }} />);
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Native Film" })).getByRole("button", { name: "Sluiten" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("region", { name: "Native Film" })).getByRole("button", { name: "Sluiten" }));
+    expect(screen.queryByRole("region", { name: /Film/ })).not.toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Uitkomst" })).getByRole("button", { name: "Alle uitkomsten" })).toHaveFocus();
+  });
+
+  it("opens the dossier from anywhere in the row and marks the chosen row as selected (Rust)", () => {
+    render(<LedgerWorkspace data={payload} error={null} loading={false} filters={{}} onFiltersChange={() => undefined} onNextPage={() => undefined} />);
+    const row = screen.getByText("Native Film").closest("tr")!;
+    expect(row).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(row.querySelectorAll("td")[2]!);
+    expect(screen.getByRole("region", { name: "Native Film" })).toBeInTheDocument();
+    expect(row).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("Converted Film").closest("tr")).toHaveAttribute("aria-selected", "false");
   });
 
   it("closes the drawer with its button and marks no row afterwards", () => {
     render(<LedgerWorkspace data={payload} error={null} loading={false} filters={{}} onFiltersChange={() => undefined} onNextPage={() => undefined} />);
     fireEvent.click(screen.getByRole("button", { name: "Bewijs bekijken: Native Film" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Native Film" })).getByRole("button", { name: "Sluiten" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("region", { name: "Native Film" })).getByRole("button", { name: "Sluiten" }));
+    expect(screen.queryByRole("region", { name: /Film/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Bewijs bekijken: Native Film" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("opens the dossier in place under its own row, and Escape closes it and returns to the row", () => {
+    render(<LedgerWorkspace data={payload} error={null} loading={false} filters={{}} onFiltersChange={() => undefined} onNextPage={() => undefined} />);
+    const button = screen.getByRole("button", { name: "Bewijs bekijken: Converted Film · S03E05" });
+    fireEvent.click(button);
+    const row = button.closest("tr")!;
+    const dossier = screen.getByRole("region", { name: "Converted Film" });
+    // The next table row holds the dossier, over the full width of the table; nothing opens beside the page.
+    expect(row.nextElementSibling).toContainElement(dossier);
+    expect(row.nextElementSibling!.querySelector("td")).toHaveAttribute("colspan", "5");
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(button).toHaveAttribute("aria-controls", dossier.id);
+    // A second click on the same row closes it again.
+    fireEvent.click(button);
+    expect(screen.queryByRole("region", { name: "Converted Film" })).not.toBeInTheDocument();
+    fireEvent.click(button);
+    // A search field keeps its own Escape.
+    fireEvent.keyDown(screen.getByRole("searchbox", { name: "Zoeken" }), { key: "Escape" });
+    expect(screen.getByRole("region", { name: "Converted Film" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Converted Film" })).not.toBeInTheDocument();
+    expect(button).toHaveFocus();
+  });
+
+  it("draws the source as an outline and the output as its fill, on one scale per page", () => {
+    const item = payload.items[0]!;
+    const half = { ...item, mediaId: 71, title: "Half", secondaryTitle: null, sourceSizeBytes: 2000, outputSizeBytes: 1500, savingPercent: 25 };
+    const kept = { ...item, mediaId: 72, title: "Bewaard", secondaryTitle: null, outcome: "retained" as const, origin: "not-converted" as const, sourceSizeBytes: 3000, outputSizeBytes: null, savingPercent: null, reason: "Bewust behouden (quality-size-tradeoff)" };
+    const grown = { ...item, mediaId: 73, title: "Groter", secondaryTitle: null, sourceSizeBytes: 1000, outputSizeBytes: 1200, savingPercent: null };
+    const failed = { ...item, mediaId: 74, title: "Kapot", secondaryTitle: null, outcome: "failed" as const, origin: "not-converted" as const, reason: "Mislukt (encode-command-failed) in fase encode: Encoder kon niet starten" };
+    render(<LedgerWorkspace data={{ ...payload, items: [item, half, kept, grown, failed, payload.items[1]!] }} error={null} loading={false} filters={{}} onFiltersChange={() => undefined} onNextPage={() => undefined} />);
+    const measure = (title: string) => screen.getByText(title).closest("tr")!.querySelector<HTMLElement>(".gs-measure");
+    // The largest source on this page is the full width; every other source is drawn on that same scale.
+    expect(measure("Converted Film")).toHaveStyle({ width: "100%" });
+    expect(measure("Converted Film")!.firstElementChild).toHaveStyle({ width: "25%" });
+    expect(measure("Converted Film")).toHaveAccessibleName("Bron 4 KB, nu 1 KB");
+    expect(measure("Half")).toHaveStyle({ width: "50%" });
+    expect(measure("Half")!.firstElementChild).toHaveStyle({ width: "75%" });
+    // Kept: the source stays, so the outline is full. A larger output is a full outline, never a negative gain.
+    expect(measure("Bewaard")).toHaveStyle({ width: "75%" });
+    expect(measure("Bewaard")!.firstElementChild).toHaveStyle({ width: "100%" });
+    expect(measure("Bewaard")).toHaveAccessibleName("Bron 3 KB, behouden");
+    expect(measure("Groter")!.firstElementChild).toHaveStyle({ width: "100%" });
+    // A failure shows its reason, not a size; a file that was never offered has nothing to measure.
+    expect(measure("Kapot")).toBeNull();
+    expect(within(screen.getByText("Kapot").closest("tr")!).getByText("Encoder kon niet starten")).toBeVisible();
+    expect(measure("Native Film")).toBeNull();
   });
 
   it("offers the export only for the current results and switches to all attempts with the same call as before", () => {

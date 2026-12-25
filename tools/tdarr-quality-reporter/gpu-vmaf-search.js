@@ -3,7 +3,7 @@
 // libvmaf_cuda when AB_AV1_VMAF_CUDA_FFMPEG names an ffmpeg built with it
 // (see tools/ab-av1). Frames are still decoded and converted on the CPU and
 // uploaded just before the comparison, so frame pairing and pixel format do
-// not change. Calibrated on Tower against the CPU path (see README).
+// not change. Calibrated on the server against the CPU path (see README).
 // 2026.36 used ab-av1-mfc 0.11.7.2, which also sent 10-bit comparisons to
 // libvmaf_cuda; FFmpeg 8.1 rejects yuv420p10le there, so every 10-bit search
 // failed. 2026.37 uses 0.11.7.3: only 8-bit 4:2:0 comparisons run on the GPU,

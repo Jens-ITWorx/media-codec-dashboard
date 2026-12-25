@@ -32,7 +32,6 @@ function RouteHeaderContent({
   displaySummary,
   displaySyncState,
   displayWarnings,
-  error,
   isHydrating,
   isRefreshing,
   mediaExportUrl,
@@ -45,7 +44,6 @@ function RouteHeaderContent({
   displaySummary: DashboardShellSnapshot["summary"] | undefined;
   displaySyncState: DashboardSyncState;
   displayWarnings: string[];
-  error: string | null;
   isHydrating: boolean;
   isRefreshing: boolean;
   mediaExportUrl: string | null;
@@ -58,9 +56,12 @@ function RouteHeaderContent({
   const pageCopy = getPageCopy(route);
   const isOverviewRoute = route === "overview";
   const isCodecLabRoute = route === "codecLab";
-  const syncNeedsAttention = Boolean(error) || displayWarnings.length > 0 || ["degraded", "error"].includes(displaySyncState.status);
+  // Only the sources and their sync: a read error of the dashboard's own data is named once, in the workspace.
+  const syncNeedsAttention = displayWarnings.length > 0 || ["degraded", "error"].includes(displaySyncState.status);
   const showSyncBanner = !isCodecLabRoute && syncNeedsAttention && (!isOverviewRoute || displayWarnings.length === 0);
   const isReadOnly = route === "priorities";
+  // Films, Series and Besparing are parts of one page: the eye reads its name, the open tab says which part it is.
+  const isLibraryView = route === "films" || route === "series" || route === "priorities";
   const syncedAt = displaySyncState.lastSuccessfulUpdateAt ?? displayFetchedAt ?? null;
   const freshness = formatFreshness(syncedAt, now);
   const freshnessText = isOverviewRoute && displaySummary && syncedAt ? freshness.label.replace(/^Bijgewerkt/, "bijgewerkt") : freshness.label;
@@ -71,7 +72,7 @@ function RouteHeaderContent({
     : stamp;
 
   return (
-    <section className="route-header">
+    <section className="route-header ds-reveal-host">
       <PageHeader
         actions={<>
           <span className="route-header__phone-status"><HealthChip health={platformHealth} /></span>
@@ -80,9 +81,9 @@ function RouteHeaderContent({
           {mediaExportUrl ? <a className="ds-button" href={mediaExportUrl}><Icon icon={Download} /><span className="ds-button__label">CSV exporteren</span></a> : null}
         </>}
         description={isCodecLabRoute ? undefined : description}
-        title={pageCopy.heading}
+        title={isLibraryView ? <><span aria-hidden="true">Bibliotheek</span><span className="ds-visually-hidden">{pageCopy.heading}</span></> : pageCopy.heading}
       />
-      {showSyncBanner ? <SyncBanner compact syncState={displaySyncState} error={error} fetchedAt={displayFetchedAt ?? null} loading={isHydrating} warnings={displayWarnings} /> : null}
+      {showSyncBanner ? <SyncBanner compact syncState={displaySyncState} fetchedAt={displayFetchedAt ?? null} loading={isHydrating} warnings={displayWarnings} /> : null}
     </section>
   );
 }

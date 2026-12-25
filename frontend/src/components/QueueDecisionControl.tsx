@@ -8,7 +8,8 @@ type ConversionEligibility = { eligible: boolean; reason: string; state: string 
 
 const DISPOSITION_LABELS: Record<Disposition, string> = { planned: "Inplannen", deferred: "Uitstellen", ignored: "Uitsluiten" };
 
-export function QueueDecisionControl({ mediaId }: { mediaId: number }) {
+/** `onSaved` asks the library, the priorities and the signal to read again once a decision is stored. */
+export function QueueDecisionControl({ mediaId, onSaved }: { mediaId: number; onSaved?: () => void }) {
   const [value, setValue] = useState<Disposition | null>(null);
   const [saving, setSaving] = useState(false);
   const [conversionIntegration, setConversionIntegration] = useState<"tdarr" | "webhook" | "none">("none");
@@ -66,6 +67,7 @@ export function QueueDecisionControl({ mediaId }: { mediaId: number }) {
         throw new Error(await readApiError(response, "De lokale beslissing kon niet worden opgeslagen"));
       }
       if (activeMediaIdRef.current === requestMediaId) setValue(next);
+      onSaved?.();
     } catch (error) {
       if (activeMediaIdRef.current === requestMediaId) setMessage(error instanceof Error ? error.message : "De lokale beslissing kon niet worden opgeslagen.");
     } finally {

@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { baseCss, globalCss, PART_SHEETS, part, partsCss } from "./globalStylesheet";
 
 describe("global stylesheet token ownership", () => {
-  it("keeps one root block in the legacy base, with the native dark scheme and the two layout variables", () => {
+  it("keeps one root block in the legacy base, with the two layout variables; the tokens own the colour scheme", () => {
     const roots = [...globalCss.matchAll(/^:root\s*\{([\s\S]*?)^\}/gm)].map((match) => match[1]!);
     expect(roots).toHaveLength(1);
-    expect(roots[0]).toContain("color-scheme: dark;");
+    expect(globalCss).not.toContain("color-scheme");
     expect(roots[0]).toContain("font-family: var(--ds-font);");
     // Slice 9: the `--mf-*` aliases and the palette of the old light theme are gone; nothing read them any more.
     expect([...roots[0]!.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1])).toEqual(["--mf-sidebar-width", "--mf-topbar-height"]);

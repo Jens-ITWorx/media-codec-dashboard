@@ -21,11 +21,12 @@ const deployedLegacyRetryHook = fs.readFileSync(path.join(__dirname, "fixtures",
 const qualitySearchLegacyRetryHook = fs.readFileSync(path.join(__dirname, "fixtures", "adaptive-retry-hook-2026.18-quality-search.js"), "utf8");
 const previousRetryHook = fs.readFileSync(path.join(__dirname, "fixtures", "adaptive-retry-hook-2026.23.js"), "utf8");
 const passRetryHook = fs.readFileSync(path.join(__dirname, "fixtures", "adaptive-retry-hook-2026.31.js"), "utf8");
+const rawSecretRetryHook = fs.readFileSync(path.join(__dirname, "fixtures", "adaptive-retry-hook-2026.32-raw-secret.js"), "utf8");
 
 test("replaces every released legacy retry hook instead of appending a duplicate wrapper", () => {
   const base = "module.exports = async (args) => ({ outputNumber: 1, variables: args.variables });";
 
-  for (const hook of [legacyRetryHook, deployedLegacyRetryHook, qualitySearchLegacyRetryHook, previousRetryHook, passRetryHook]) {
+  for (const hook of [legacyRetryHook, deployedLegacyRetryHook, qualitySearchLegacyRetryHook, previousRetryHook, passRetryHook, rawSecretRetryHook]) {
     const upgraded = installAdaptiveRetryHook(`${base}\n${hook}`, "legacy flow");
 
     assert.equal((upgraded.match(/media-fidelity-quality-retry-2026\.32/g) || []).length, 1);
@@ -196,6 +197,88 @@ test("a low sample is re-measured one frame earlier and later, and only a better
   assert.deepEqual(await qualityReporter.bestAlignedSample(runFor({ 0: 60.0 }), 95), { score: 60.0, shift: 0 });
   // Without a target (direct callers), nothing is re-measured.
   assert.deepEqual(await qualityReporter.bestAlignedSample(runFor({ 0: 10 }), NaN), { score: 10, shift: 0 });
+});
+
+test("a local block after the retry hook survives an upgrade, unchanged and only once", () => {
+  const { installedLocalBlock } = require("./install-preservation-flow");
+  const base = "module.exports = async (args) => ({ outputNumber: 1, variables: args.variables });";
+  const block = fs.readFileSync(path.join(__dirname, "fixtures", "adaptive-local-block-20261128.js"), "utf8").trim();
+  const upgraded = installAdaptiveRetryHook(`${base}\n${rawSecretRetryHook}\n\n${block}`, "live flow");
+  assert.ok(upgraded.startsWith(base) && upgraded.endsWith(`\n${currentRetryHook.trimEnd()}\n\n${block}\n`));
+  assert.equal(upgraded.split("// media-fidelity-quality-retry-").length, 2);
+  assert.equal(installAdaptiveRetryHook(upgraded, "live flow"), upgraded);
+  assert.equal(installedLocalBlock(upgraded), block);
+  assert.equal(installedLocalBlock(`${base}\n${currentRetryHook}`), "");
+  // Anything else after the hook is still unknown code.
+  assert.throws(() => installAdaptiveRetryHook(`${base}\n${rawSecretRetryHook}\n// other`, "live flow"), /does not match supported/);
+});
+
+test("interlaced sources reported at field rate decode to half the frames on both sides", () => {
+  const frames = (count) => Array.from({ length: count }, (_, index) => index);
+  assert.doesNotThrow(() => qualityReporter.validateComparisonFrames({ ref: frames(200), dist: frames(200) }, 400, true));
+  assert.throws(() => qualityReporter.validateComparisonFrames({ ref: frames(200), dist: frames(200) }, 400), /Unreliable/);
+  assert.throws(() => qualityReporter.validateComparisonFrames({ ref: frames(400), dist: frames(200) }, 400, true), /Unreliable dist/);
+  const video = { avg_frame_rate: "50/1", r_frame_rate: "50/1", start_time: "0" };
+  assert.equal(qualityReporter.comparisonTiming({ ...video, field_order: "tt" }, video).interlaced, true);
+  assert.equal("interlaced" in qualityReporter.comparisonTiming({ ...video, field_order: "progressive" }, video), false);
+});
+
+test("a variable frame-rate mode set in Tdarr is kept: it also never invents or duplicates frames", () => {
+  const { alignNvencFrameCadence, hasAlignedNvencFrameCadence } = require("./install-preservation-flow");
+  const outputArguments = "-cq {{{args.variables.user.qual}}} -fps_mode:v vfr";
+  const flow = { name: "test flow", flowPlugins: [{ id: "nvenc", pluginName: "ffmpegCommandCustomArguments", inputsDB: { outputArguments } }] };
+  alignNvencFrameCadence(flow);
+  assert.equal(flow.flowPlugins[0].inputsDB.outputArguments, outputArguments);
+  assert.equal(hasAlignedNvencFrameCadence(flow), true);
+});
+
+test("a replacement that fails reports the approved run as failed instead of leaving it open", () => {
+  const { reportFailedReplacement, hasFailedReplacementReport } = require("./install-preservation-flow");
+  const flow = { name: "test flow", flowEdges: [
+    { id: "a", source: "xG56Of7cp", sourceHandle: "1", target: "reportMediaFidelityCompletion" },
+    { id: "b", source: "xG56Of7cp", sourceHandle: "err1", target: "elsewhere" },
+    { id: "c", source: "encode", sourceHandle: "err1", target: "fallback" },
+  ] };
+  assert.equal(hasFailedReplacementReport(flow), false);
+  reportFailedReplacement(flow);
+  reportFailedReplacement(flow);
+  assert.equal(hasFailedReplacementReport(flow), true);
+  assert.deepEqual(flow.flowEdges.filter((edge) => edge.sourceHandle === "err1").map((edge) => [edge.source, edge.target]),
+    [["encode", "fallback"], ["xG56Of7cp", "reportMediaFidelityFailure"]]);
+  assert.equal(flow.flowEdges.filter((edge) => edge.source === "xG56Of7cp" && edge.sourceHandle === "1").length, 1);
+});
+
+test("an identical (black) sample never lifts the mean of the samples that show a difference", () => {
+  // XPSNR of identical frames is infinite and is stored as 100: one black sample used to turn 40.5 into 52.4.
+  assert.equal(qualityReporter.meanMeasuredScore("xpsnr", [40, 41, 100, 40, 41]), 40.5);
+  assert.equal(qualityReporter.meanMeasuredScore("xpsnr", [100, 100, 100]), 100);
+  // VMAF has no infinite score: 100 is an ordinary measurement there.
+  assert.equal(qualityReporter.meanMeasuredScore("vmaf", [94, 100]), 97);
+});
+
+test("video that stops before the end of its source is not accepted, whatever the container duration says", async () => {
+  const ends = (source, output) => async (input, from) => {
+    const last = input === "source" ? source : output;
+    return last !== null && last >= from ? last : null;
+  };
+  const files = { source: { path: "source", index: 0, start: 0 }, output: { path: "output", index: 1, start: 0.021 }, duration: 2700 };
+  assert.deepEqual(await qualityReporter.compareVideoEnds({ ...files, readLast: ends(2699.9, 2699.96) }), { passed: true, sourceEnd: 2699.9, outputEnd: 2699.939 });
+  // The samples end at about 91%; the last 8% of the picture is missing while audio keeps the duration intact.
+  assert.equal((await qualityReporter.compareVideoEnds({ ...files, readLast: ends(2699.9, 2480) })).passed, false);
+  assert.equal((await qualityReporter.compareVideoEnds({ ...files, readLast: ends(2699.9, 2697.5) })).passed, false);
+  assert.equal((await qualityReporter.compareVideoEnds({ ...files, readLast: ends(2699.9, 2698.2) })).passed, true);
+  // A source whose own picture ends early (long audio tail) is compared at that point.
+  const from = [];
+  const early = ends(2200, 2200.02);
+  assert.equal((await qualityReporter.compareVideoEnds({ ...files, readLast: async (input, start) => { from.push([input, start]); return early(input, start); } })).passed, true);
+  assert.deepEqual(from, [["source", 2670], ["source", 2100], ["output", 2100]]);
+  await assert.rejects(qualityReporter.compareVideoEnds({ ...files, readLast: async () => null }), /video end.*source preserved/i);
+});
+
+test("the last video timestamp is the highest one, also with reordered frames and missing pts", () => {
+  assert.equal(qualityReporter.highestTimestamp("10.0,9.9\n10.2,10.0\n10.1,10.1\n"), 10.2);
+  assert.equal(qualityReporter.highestTimestamp("N/A,9.9\nN/A,10.0\n"), 10);
+  assert.equal(qualityReporter.highestTimestamp("\n"), null);
 });
 
 test("the output window shift moves only the distorted stream by exactly one frame", () => {

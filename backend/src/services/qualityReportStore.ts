@@ -1,5 +1,7 @@
 import { existsSync, promises as fs, readFileSync, statSync } from "node:fs";
-import { Worker } from "node:worker_threads";
+import { setImmediate as nextEventLoopTurn } from "node:timers";
+import { IsolatedTask } from "./isolatedTask";
+import { createReportItemCompactor } from "./reportItemCompactor";
 import { type PlaybackCompatibility } from "../domain/playbackCompatibility";
 import { type PreservationEvidence } from "../domain/preservation";
 import { escapeCsvCell as escapeCsv } from "../domain/csv";
@@ -188,6 +190,8 @@ export type QualityReportWorkspace = {
     limit: number;
     returned: number;
     total: number;
+    /** Titles and files per urgency group over every filtered title, so a group heading never counts only one page. */
+    groups?: Partial<Record<CollectionUrgency, { titles: number; files: number }>>;
   };
   summary: {
     candidates: number;
@@ -210,24 +214,56 @@ export type QualityReportWorkspace = {
   selectedItem: QualityAuditItem | null;
 };
 
+const MAX_COLLECTIONS = 240;
 const MAX_REPORT_BYTES = 256 * 1024 * 1024;
+// The worker parses the report and hands the items over in portions: receiving all ~36k items in one message cost
+// the HTTP thread over a second of structured-clone work. A report whose bytes did not change (the reporter rewrites
+// it every few minutes) is recognised by its content hash and not handed over at all.
+const REPORT_CHUNK_ITEMS = 2_000;
 const REPORT_WORKER_SOURCE = String.raw`
-  const { parentPort, workerData } = require("node:worker_threads");
   const fs = require("node:fs");
+  const { createHash } = require("node:crypto");
   try {
     const before = fs.statSync(workerData.path);
     if (!before.isFile()) throw new Error("Quality report path is not a regular file");
     if (before.size > workerData.maxBytes) throw new Error("Quality report exceeds the 256 MB safety limit");
-    const decoded = JSON.parse(fs.readFileSync(workerData.path, "utf8"));
-    const rawItems = Array.isArray(decoded) ? decoded : decoded && Array.isArray(decoded.items) ? decoded.items : null;
+    const text = fs.readFileSync(workerData.path, "utf8");
+    const contentHash = createHash("sha256").update(text).digest("hex");
+    const unchanged = contentHash === workerData.previousContentHash;
+    const decoded = unchanged ? null : JSON.parse(text);
+    const rawItems = unchanged ? [] : Array.isArray(decoded) ? decoded : decoded && Array.isArray(decoded.items) ? decoded.items : null;
     if (!rawItems) throw new Error("Quality report must contain a JSON array of audit results");
     const after = fs.statSync(workerData.path);
     if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) throw new Error("Quality report changed while it was being loaded");
-    parentPort.postMessage({ signature: before.size + ":" + before.mtimeMs, generatedAt: before.mtime.toISOString(), rawItems });
+    // One portion at a time: the next goes out only after the main thread asks for it. Queued messages would be
+    // delivered to the main thread in one go and block it as long as a single message.
+    let offset = 0;
+    const send = () => {
+      if (offset < rawItems.length) {
+        parentPort.postMessage({ chunk: rawItems.slice(offset, offset + workerData.chunkItems) });
+        offset += workerData.chunkItems;
+        return;
+      }
+      parentPort.off("message", send);
+      parentPort.postMessage({ signature: before.size + ":" + before.mtimeMs, generatedAt: before.mtime.toISOString(), contentHash, unchanged, count: rawItems.length });
+    };
+    parentPort.on("message", send);
+    send();
   } catch (error) {
     parentPort.postMessage({ error: error instanceof Error ? error.message : "Quality report load failed" });
   }
 `;
+export type CollectionUrgency = "proven-playback" | "source-required" | "review" | "optional" | "other";
+
+/** The urgency group of a title; the same rule as `collectionUrgency` in the frontend's qualityAuditPresentation. */
+export function collectionUrgency(codes: MediaDecisionCode[], playback: QualityReportQuery["playback"]): CollectionUrgency {
+  if (playback === "dolby-vision-only") return "proven-playback";
+  if (codes.includes("replace-source")) return "source-required";
+  if (codes.includes("manual-review") || codes.includes("verification-pending")) return "review";
+  if (codes.includes("source-upgrade-optional")) return "optional";
+  return "other";
+}
+
 export function createQualityReportStore(reportPath: string, options: {
   getProcessingOutcomes?: () => QualityProcessingOutcome[];
   getProcessingOutcomesAsync?: () => Promise<QualityProcessingOutcome[]>;
@@ -238,6 +274,8 @@ export function createQualityReportStore(reportPath: string, options: {
   let cachedSignature: string | null = null;
   let cachedGeneratedAt: string | null = null;
   let cachedItems: QualityAuditItem[] = [];
+  // Hash of the report bytes behind cachedItems, when they came from the worker.
+  let cachedContentHash: string | null = null;
   let warmPromise: Promise<boolean> | null = null;
   let outcomesCache: { expiresAt: number; items: QualityProcessingOutcome[] } | null = null;
   let outcomesRevision = 0;
@@ -253,7 +291,7 @@ export function createQualityReportStore(reportPath: string, options: {
   // The page view to rebuild after a background refresh, only while it is in use.
   let lastView: { query: QualityReportQuery; at: number } | null = null;
   const PREWARM_WHILE_VIEWED_MS = 120_000;
-  const filteredCache = new Map<string, { items: QualityAuditItem[]; collections: QualityCollection[] }>();
+  const filteredCache = new Map<string, { items: QualityAuditItem[] } & ReturnType<typeof buildCollections>>();
   // Only the path string and fixed store configuration determine this key.
   // Keep unchanged paths across report reloads; prune paths no longer present.
   const mappedOutcomeKeys = new Map<string, string>();
@@ -274,6 +312,7 @@ export function createQualityReportStore(reportPath: string, options: {
   function loadSync(): { generatedAt: string; items: QualityAuditItem[] } | null {
     if (!existsSync(reportPath)) {
       cachedSignature = null;
+      cachedContentHash = null;
       cachedItems = [];
       mappedOutcomeKeys.clear();
       return null;
@@ -291,12 +330,15 @@ export function createQualityReportStore(reportPath: string, options: {
           ? (decoded as { items: unknown[] }).items
           : null;
       if (!rawItems) throw new Error("Quality report must contain a JSON array of audit results");
+      const compact = createReportItemCompactor();
       cachedItems = rawItems
         .filter((item): item is RawQualityItem => typeof item === "object" && item !== null)
         .map(normalizeItem)
-        .filter((item): item is QualityAuditItem => item !== null);
+        .filter((item): item is QualityAuditItem => item !== null)
+        .map(compact);
       pruneMappedOutcomeKeys();
       cachedSignature = signature;
+      cachedContentHash = null;
       cachedGeneratedAt = stat.mtime.toISOString();
       projectionCache = null;
       filteredCache.clear();
@@ -325,21 +367,29 @@ export function createQualityReportStore(reportPath: string, options: {
       const signature = `${stat.size}:${stat.mtimeMs}`;
       if (signature === cachedSignature) return false;
       return new Promise<boolean>((resolve, reject) => {
-      const worker = new Worker(REPORT_WORKER_SOURCE, { eval: true, workerData: { path: reportPath, maxBytes: MAX_REPORT_BYTES } });
+      const worker = new IsolatedTask(REPORT_WORKER_SOURCE, {
+        path: reportPath, maxBytes: MAX_REPORT_BYTES, chunkItems: REPORT_CHUNK_ITEMS, previousContentHash: cachedContentHash });
       let settled = false;
-      const finish = (error: Error | null, result?: { signature: string; generatedAt: string; rawItems: unknown[] }) => {
+      // Each portion is normalised as it arrives, one message (and one event-loop turn) at a time.
+      const received: QualityAuditItem[] = [];
+      // Shares identical labels and nested decisions across the whole load (about half the memory).
+      const compact = createReportItemCompactor();
+      type Done = { signature: string; generatedAt: string; contentHash: string; unchanged: boolean; count: number };
+      const finish = (error: Error | null, result?: Done) => {
         if (settled) return;
         settled = true;
+        void worker.terminate();
         if (error) reject(error);
         else if (result) {
           let changed = false;
           if (result.signature !== cachedSignature) {
-            cachedItems = result.rawItems
-              .filter((item): item is RawQualityItem => typeof item === "object" && item !== null)
-              .map(normalizeItem)
-              .filter((item): item is QualityAuditItem => item !== null);
-            pruneMappedOutcomeKeys();
+            // Same bytes under a new file time: keep the items, take the new report time.
+            if (!result.unchanged) {
+              cachedItems = received;
+              pruneMappedOutcomeKeys();
+            }
             cachedSignature = result.signature;
+            cachedContentHash = result.contentHash;
             cachedGeneratedAt = result.generatedAt;
             projectionCache = null;
             filteredCache.clear();
@@ -348,9 +398,19 @@ export function createQualityReportStore(reportPath: string, options: {
           resolve(changed);
         }
       };
-      worker.once("message", (message: { error?: string; signature?: string; generatedAt?: string; rawItems?: unknown[] }) => {
-        if (message.error) finish(new Error(message.error));
-        else if (message.signature && message.generatedAt && message.rawItems) finish(null, message as { signature: string; generatedAt: string; rawItems: unknown[] });
+      worker.on("message", (message: { chunk?: unknown[]; error?: string } & Partial<Done>) => {
+        if (settled) return;
+        if (message.chunk) {
+          for (const item of message.chunk) {
+            if (typeof item !== "object" || item === null) continue;
+            const normalized = normalizeItem(item as RawQualityItem);
+            if (normalized) received.push(compact(normalized));
+          }
+          // A real event-loop turn (not a clock timer, so fake test clocks cannot stall a load).
+          nextEventLoopTurn(() => { if (!settled) worker.postMessage("next"); });
+        } else if (message.error) finish(new Error(message.error));
+        else if (message.signature && message.generatedAt && message.contentHash && typeof message.count === "number"
+          && (message.unchanged ? cachedContentHash === message.contentHash : true)) finish(null, message as Done);
         else finish(new Error("Quality report worker returned an invalid result"));
       });
       worker.once("error", (error) => finish(error));
@@ -402,6 +462,10 @@ export function createQualityReportStore(reportPath: string, options: {
         }
       }
     }).finally(() => { outcomesRefresh = null; });
+    // A background caller gets an answer right away and never sees this promise. Without a
+    // handler of its own a failed refresh would be an unhandled rejection, which stops the
+    // server. Callers that do wait still receive the failure.
+    outcomesRefresh.catch(() => undefined);
     return mode.background && staleViewAllowed() ? Promise.resolve() : outcomesRefresh;
   }
 
@@ -573,25 +637,49 @@ export function createQualityReportStore(reportPath: string, options: {
     return selected.map(({ id, name, codec, hdrType, sourceTier, sizeBytes }) => ({ id, name, codec, hdrType, sourceTier, sizeBytes }));
   }
 
-  function buildCollections(items: QualityAuditItem[], query: QualityReportQuery): QualityCollection[] {
+  function buildCollections(items: QualityAuditItem[], query: QualityReportQuery) {
+    const urgencyTotals: Partial<Record<CollectionUrgency, { titles: number; files: number }>> = {};
     const groups = new Map<string, QualityAuditItem[]>();
-    const averageQuality = new Map<string, number>();
-    const incompatiblePlayback = new Set<string>();
     for (const item of items) {
       const group = groups.get(item.collectionId);
       if (group) group.push(item);
       else groups.set(item.collectionId, [item]);
     }
-    return Array.from(groups.values()).map((group) => {
+
+    // Rank every group, but retain detailed summaries only for the largest
+    // possible first page. Item selection still uses the entire filtered list.
+    const direction = query.direction === "asc" ? 1 : -1;
+    const sort = query.sort ?? "priority";
+    const ranked = Array.from(groups.values(), group => {
+      const score = sort === "files" ? group.length
+        : sort === "size" ? group.reduce((sum, item) => sum + item.sizeBytes, 0)
+          : sort === "quality" ? group.reduce((sum, item) => sum + item.qualityScore, 0) / group.length
+            : sort === "name" ? 0 : group.reduce((max, item) => Math.max(max, item.redownloadPriority), 0);
+      const incompatible = sort === "priority" && group.some(item => item.playbackCompatibility?.status === "dolby-vision-only");
+      return { group, score, incompatible };
+    });
+    ranked.sort((left, right) => {
+      const a = left.group[0]!;
+      const b = right.group[0]!;
+      const comparison = sort === "name" ? a.collectionTitle.localeCompare(b.collectionTitle)
+        : Number(left.incompatible) - Number(right.incompatible) || left.score - right.score;
+      return comparison * direction || a.collectionTitle.localeCompare(b.collectionTitle) || a.collectionId.localeCompare(b.collectionId);
+    });
+
+    // Keep only references to the first sorted item per visible group. Resolve
+    // mutable library identities on every request, even on a filter cache hit.
+    const visible = ranked.slice(0, MAX_COLLECTIONS);
+    const representatives = visible.map(({ group }) => group[0]!);
+    const collections = visible.map(({ group }) => {
       const first = group[0]!;
-      averageQuality.set(first.collectionId, group.reduce((sum, item) => sum + item.qualityScore, 0) / group.length);
-      if (group.some((item) => item.playbackCompatibility?.status === "dolby-vision-only")) incompatiblePlayback.add(first.collectionId);
       const codecs = new Map<string, number>();
-      const decisions = new Map<MediaDecisionCode, QualityDecisionCount>();
+      // Per label, not per code: one code can carry different words (a weak AV1 file, a Dolby Vision file without HDR10).
+      const decisions = new Map<string, QualityDecisionCount>();
       for (const item of group) codecs.set(item.codec.toUpperCase(), (codecs.get(item.codec.toUpperCase()) ?? 0) + 1);
       for (const item of group) {
-        const current = decisions.get(item.decision.code);
-        decisions.set(item.decision.code, current
+        const key = `${item.decision.code}|${item.decision.label}`;
+        const current = decisions.get(key);
+        decisions.set(key, current
           ? { ...current, count: current.count + 1 }
           : { code: item.decision.code, label: item.decision.label, tone: item.decision.tone, count: 1 });
       }
@@ -610,16 +698,13 @@ export function createQualityReportStore(reportPath: string, options: {
         decisions: Array.from(decisions.values()).sort((left, right) => right.count - left.count || left.label.localeCompare(right.label)),
         pilotItems: pickPilotItems(group),
       };
-    }).sort((left, right) => {
-      const direction = query.direction === "asc" ? 1 : -1;
-      const sort = query.sort ?? "priority";
-      const comparison = sort === "name" ? left.title.localeCompare(right.title)
-        : sort === "files" ? left.total - right.total
-        : sort === "size" ? left.sizeBytes - right.sizeBytes
-          : sort === "quality" ? (averageQuality.get(left.id) ?? 0) - (averageQuality.get(right.id) ?? 0)
-            : Number(incompatiblePlayback.has(left.id)) - Number(incompatiblePlayback.has(right.id)) || left.maxPriority - right.maxPriority;
-      return comparison * direction || left.title.localeCompare(right.title) || left.id.localeCompare(right.id);
     });
+    for (const group of groups.values()) {
+      const urgency = collectionUrgency(group.map((item) => item.decision.code), query.playback);
+      const total = urgencyTotals[urgency] ?? { titles: 0, files: 0 };
+      urgencyTotals[urgency] = { titles: total.titles + 1, files: total.files + group.length };
+    }
+    return { collections, representatives, collectionTotal: groups.size, urgencyTotals };
   }
 
   function list(query: QualityReportQuery = {}, internal: { prewarm?: boolean } = {}): QualityReportWorkspace {
@@ -627,7 +712,7 @@ export function createQualityReportStore(reportPath: string, options: {
     if (!loaded) void warm().catch(() => undefined);
     else if (!internal.prewarm) lastView = { query, at: Date.now() };
     const limit = Math.max(1, Math.min(250, query.limit ?? 100));
-    const collectionLimit = Math.max(1, Math.min(240, query.collectionLimit ?? 60));
+    const collectionLimit = Math.max(1, Math.min(MAX_COLLECTIONS, query.collectionLimit ?? 60));
     const offset = Math.max(0, query.offset ?? 0);
     if (!loaded) {
       return {
@@ -663,7 +748,7 @@ export function createQualityReportStore(reportPath: string, options: {
     let filtered = filteredCache.get(filterKey);
     if (!filtered) {
       const items = filterAndSort([...projection.items], { ...query, collection: undefined });
-      filtered = { items, collections: buildCollections(items, query) };
+      filtered = { items, ...buildCollections(items, query) };
       filteredCache.set(filterKey, filtered);
       if (filteredCache.size > 24) filteredCache.delete(filteredCache.keys().next().value!);
     }
@@ -672,13 +757,10 @@ export function createQualityReportStore(reportPath: string, options: {
     const collections = allCollections.slice(0, collectionLimit);
     const sorted = query.collection ? collectionItems.filter((item) => item.collectionId === query.collection) : collectionItems;
     const pageItems = sorted.slice(offset, offset + limit);
-    const selectedItem = sorted.find((item) => item.id === query.selectedId) ?? pageItems[0] ?? null;
-    const representatives = new Map<string, QualityAuditItem>();
-    const visibleCollections = new Set(collections.map((collection) => collection.id));
-    for (const item of collectionItems) {
-      if (visibleCollections.has(item.collectionId) && !representatives.has(item.collectionId)) representatives.set(item.collectionId, item);
-    }
-    const visibleItems = [...pageItems, ...representatives.values(), ...(selectedItem ? [selectedItem] : [])];
+    const selected = query.selectedId ? sorted.find(item => item.id === query.selectedId) : undefined;
+    const selectedItem = selected ?? pageItems[0] ?? null;
+    const representatives = filtered.representatives.slice(0, collectionLimit);
+    const visibleItems = [...pageItems, ...representatives, ...(selectedItem ? [selectedItem] : [])];
     const mappedKey = mappedOutcomeKey;
     const identities = options.getLibraryIdentities?.([...new Set(visibleItems.map(mappedKey))]);
     const enrichItem = (item: QualityAuditItem): QualityAuditItem => {
@@ -696,11 +778,11 @@ export function createQualityReportStore(reportPath: string, options: {
         returned: pageItems.length,
         total: sorted.length,
       },
-      collectionPage: { hasMore: collections.length < allCollections.length, limit: collectionLimit, returned: collections.length, total: allCollections.length },
+      collectionPage: { hasMore: collections.length < filtered.collectionTotal, limit: collectionLimit, returned: collections.length, total: filtered.collectionTotal, groups: filtered.urgencyTotals },
       summary: projection.summary,
       items: pageItems.map(enrichItem),
-      collections: collections.map((collection) => {
-        const representative = representatives.get(collection.id);
+      collections: collections.map((collection, index) => {
+        const representative = representatives[index];
         const library = representative ? identities?.get(mappedKey(representative)) : null;
         return library ? { ...collection, library: { mediaId: library.mediaId, posterUrl: library.posterUrl } } : collection;
       }),

@@ -1,4 +1,4 @@
-import { formatBinaryBytes, formatBytes } from "./formatters";
+import { formatBinaryBytes, formatBytes, formatFreeStorage } from "./formatters";
 import { getProcessingProjection } from "./processingProjection";
 import { getProcessingReadiness } from "./processingReadiness";
 import type { DashboardShellSnapshot, LiveOperations, QualityControlWorkspace } from "./types";
@@ -52,10 +52,10 @@ export function getOverviewAlerts(
     addOnce({
       id: "storage-safety",
       severity: "critical",
-      title: "Veilige opslagbuffer ontbreekt",
-      message: available == null
+      title: storage.blocker ? "Geen plaats voor nieuwe omzettingen" : "Veilige opslagbuffer ontbreekt",
+      message: storage.blocker ? storage.blocker : available == null
         ? `De vrije ruimte kon niet veilig worden bevestigd; vereist: ${requirement}.`
-        : `${formatBytes(available)} vrij; vereist: ${requirement}.${shortage}`,
+        : `${formatFreeStorage({ availableBytes: available, filesystemFreeBytes: storage.filesystemFreeBytes })}; vereist: ${requirement}.${shortage}`,
       action: "Maak voldoende doelopslag vrij en controleer daarna Verwerking",
     });
   }
@@ -84,7 +84,8 @@ export function getOverviewAlerts(
       id: "worker-unavailable",
       severity: "critical",
       title: workerGate.detail.includes("GPU") ? "NVIDIA-GPU niet beschikbaar" : workerGate.detail.includes("gepauzeerd") ? "Tdarr-node staat gepauzeerd" : "Geen verwerkingsworker beschikbaar",
-      message: workerGate.detail,
+      // Paused: the title already says so; the line under it says what the pause does, not the same words again.
+      message: workerGate.detail.includes("gepauzeerd") ? "Nieuwe taken starten pas na hervatten; wat al loopt, rondt af." : workerGate.detail,
       action: workerGate.detail.includes("gepauzeerd")
         ? "Hervat de bedoelde Tdarr-node wanneer de onderhoudspauze voorbij is"
         : "Controleer de Tdarr-node en de geconfigureerde verwerkingsworkers",
@@ -97,10 +98,6 @@ export function getOverviewAlerts(
 export function isProcessingAlert(alertId: string): boolean {
   return alertId === "quality-reporting" || alertId === "storage-safety" || alertId === "worker-unavailable" || alertId === "tdarr-unknown" || alertId === "tdarr-unreachable" || alertId === "platform-pause" || alertId === "platform-pause-unknown"
     || alertId.startsWith("alert:") || alertId.startsWith("problem:") || alertId.startsWith("queue:") || alertId.startsWith("group:");
-}
-
-export function getQualityActionCount(data: QualityControlWorkspace): number {
-  return Math.max(data.summary.needsAttention ?? 0, data.review.length);
 }
 
 export function getOverviewActionCount(data: QualityControlWorkspace, live: LiveOperations | null | undefined, shell?: DashboardShellSnapshot): number {

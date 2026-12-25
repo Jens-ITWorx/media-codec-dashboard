@@ -43,16 +43,17 @@ function fixture() {
   const getMediaItems = vi.fn((selector?: { ids?: readonly number[] }) => selector?.ids
     ? mediaRepository.listByIds(selector.ids)
     : mediaRepository.listAll());
+  const clock = { now: "2026-08-26T12:00:00.000Z" };
   const service = createSourceAutopilotService({
     operationsRepository,
     qualityControlRepository,
     reportStore,
     getMediaItems,
     searchSourceMedia,
-    now: () => "2026-08-26T12:00:00.000Z",
+    now: () => clock.now,
   });
   cleanup.push(() => database.close(), () => rmSync(directory, { recursive: true, force: true }));
-  return { getMediaItems, mediaRepository, operationsRepository, qualityControlRepository, reportStore, searchSourceMedia, service };
+  return { clock, getMediaItems, mediaRepository, operationsRepository, qualityControlRepository, reportStore, searchSourceMedia, service };
 }
 
 describe("source autopilot", () => {
@@ -79,6 +80,42 @@ describe("source autopilot", () => {
     expect(searchSourceMedia).toHaveBeenCalledTimes(2);
     expect(operationsRepository.listSourceUpgradeRequests()).toHaveLength(2);
     expect(third.dailyUsed).toBe(2);
+  });
+
+  it("searches a title again once its search ended without a new source", async () => {
+    const { clock, operationsRepository, reportStore, searchSourceMedia, service } = fixture();
+    service.updateSettings({ enabled: true, minimumPriority: 88, maxSearchesPerRun: 1, maxSearchesPerDay: 5, cooldownDays: 14 });
+    await service.run();
+    expect(searchSourceMedia).toHaveBeenCalledTimes(1);
+
+    // The report is made anew every day; only the search stays without a result.
+    const snapshot = reportStore.readSnapshot()!;
+    vi.spyOn(reportStore, "readSnapshot").mockImplementation(() => ({ ...snapshot, generatedAt: clock.now }));
+    clock.now = "2026-09-09T11:00:00.000Z";
+    await service.run();
+    expect(searchSourceMedia).toHaveBeenCalledTimes(1);
+    clock.now = "2026-09-09T13:00:00.000Z";
+    await service.run();
+    expect(searchSourceMedia).toHaveBeenCalledTimes(2);
+    expect(operationsRepository.listSourceUpgradeRequests().map((item) => item.status)).toEqual(["searching", "cancelled"]);
+  });
+
+  it("tries a failed Arr call again the next day instead of after the cooldown", async () => {
+    const { clock, reportStore, searchSourceMedia, service } = fixture();
+    const snapshot = reportStore.readSnapshot()!;
+    vi.spyOn(reportStore, "readSnapshot").mockImplementation(() => ({ ...snapshot, generatedAt: clock.now }));
+    service.updateSettings({ enabled: true, minimumPriority: 88, maxSearchesPerRun: 1, maxSearchesPerDay: 5, cooldownDays: 14 });
+    searchSourceMedia.mockRejectedValueOnce(new Error("Radarr niet bereikbaar"));
+    expect((await service.run()).lastSearched).toBe(0);
+    clock.now = "2026-08-27T11:00:00.000Z";
+    await service.run();
+    expect(searchSourceMedia).toHaveBeenCalledTimes(1);
+    clock.now = "2026-08-27T13:00:00.000Z";
+    expect((await service.run()).lastSearched).toBe(1);
+    // The search runs now, so the cooldown counts from here.
+    clock.now = "2026-08-29T13:00:00.000Z";
+    await service.run();
+    expect(searchSourceMedia).toHaveBeenCalledTimes(2);
   });
 
   it("never reads the whole library while evaluating candidates", async () => {

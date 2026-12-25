@@ -62,13 +62,19 @@ const openMainTab = (name: string) => fireEvent.click(within(screen.getByRole("t
 const follows = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 describe("Verwerking (Regiekamer spec 6.4)", () => {
-  it("shows one compact conditions line when every gate is ready, above the running task and the tabs", () => {
+  it("anchors the one compact conditions line to the spine and its steps when every gate is ready, under the tabs", () => {
     render(<ProcessingWorkspace data={workspaceData()} error={null} live={live(tdarr())} loading={false} />);
     const conditions = screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" });
     expect(within(conditions).getByText("Nieuwe taken kunnen starten · 6 van 6 voorwaarden in orde")).toBeVisible();
-    expect(conditions.querySelector("details")).not.toHaveAttribute("open");
-    expect(follows(conditions, screen.getByRole("region", { name: "Lopende taak" }))).toBe(true);
-    expect(follows(screen.getByRole("region", { name: "Lopende taak" }), screen.getByRole("tablist", { name: "Verwerkingsoverzicht" }))).toBe(true);
+    expect(conditions.querySelector("details")).toBeNull();
+    // Hybride v3: under the (empty) band and the idle lead, beside what comes next; never on its own beside the task.
+    expect(conditions.closest(".pw-under")?.previousElementSibling).toBe(screen.getByRole("region", { name: "Lopende taak" }).closest(".pw-head"));
+    expect(conditions.closest(".pw-head")).toBeNull();
+    expect(follows(screen.getByRole("region", { name: "Omzetting" }), screen.getByRole("region", { name: "Lopende taak" }))).toBe(true);
+    expect(follows(screen.getByRole("region", { name: "Lopende taak" }), conditions)).toBe(true);
+    // Hybride v3: the tabs stand right under the title; the conditions stay above every tab panel.
+    expect(follows(screen.getByRole("tablist", { name: "Verwerking" }), conditions)).toBe(true);
+    expect(conditions.closest("[role=tabpanel]")).toBeNull();
   });
 
   it("expands the conditions without interaction as soon as one gate is blocked", () => {
@@ -77,7 +83,8 @@ describe("Verwerking (Regiekamer spec 6.4)", () => {
     expect(line.closest("details")).toBeNull();
     expect(within(line).getAllByRole("listitem")[0]).toHaveTextContent("Worker: Tdarr-node is gepauzeerd");
     expect(screen.queryByText(/van \d+ voorwaarden in orde/)).not.toBeInTheDocument();
-    expect(follows(line, screen.getByRole("region", { name: "Lopende taak" }))).toBe(true);
+    expect(follows(screen.getByRole("tablist", { name: "Verwerking" }), line)).toBe(true);
+    expect(line.closest("[role=tabpanel]")).toBeNull();
   });
 
   it("expands the conditions without interaction while the live state is unknown and never claims that nothing runs", () => {
@@ -91,13 +98,13 @@ describe("Verwerking (Regiekamer spec 6.4)", () => {
     const now = screen.getByRole("region", { name: "Lopende taak" });
     expect(within(now).getByRole("heading", { name: "Lopende taak nog niet bevestigd" })).toBeVisible();
     expect(screen.queryByText("Er loopt nu niets")).not.toBeInTheDocument();
-    // Unknown key facts are named, not left out and not shown as zero.
-    for (const term of ["Plaatsen", "Opslag", "Tijdvenster"]) expect(within(now).getByText(term).nextElementSibling).toHaveTextContent("Onbekend");
+    // An unknown time window is not shown as if it were open or closed.
+    expect(within(now).queryByText(/Tijdvenster/)).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Actief/ })).toHaveTextContent("Actief —");
     expect(screen.getByRole("tab", { name: /Wachtrij/ })).toHaveTextContent("Wachtrij —");
   });
 
-  it("shows the running conversion with identity from the one matching task and the three key facts from the payload", () => {
+  it("shows the running conversion with identity from the one matching task", () => {
     const item = queueItem(43, "processing", "Queue title", "/mnt/media/movies/verified.mkv");
     render(<ProcessingWorkspace data={workspaceData([qualityItem({ workflowState: "processing" })])} error={null} loading={false}
       live={live(tdarr({ queue: [item], nodes: [{ ...node, activeWorkers: 2, active: [worker("w1", "/mnt/media/movies/verified.mkv"), worker("w2", "/mnt/media/Series/Other.S01E02.mkv")] }] }))} />);
@@ -105,9 +112,9 @@ describe("Verwerking (Regiekamer spec 6.4)", () => {
     expect(within(now).getByRole("heading", { name: "Queue title" })).toBeVisible();
     expect(within(now).getByText("Nu bezig · RTX 4080 Super")).toBeVisible();
     expect(within(now).getByText(/58\s%/)).toBeInTheDocument();
-    expect(within(now).getByText("Plaatsen").nextElementSibling).toHaveTextContent("1 van 2 toegelaten");
-    expect(within(now).getByText("Opslag").nextElementSibling).toHaveTextContent("600 GB vrij");
-    expect(within(now).getByText("Tijdvenster").nextElementSibling).toHaveTextContent("01:00–07:00 · open");
+    // Places and storage are in the conditions; nothing in this region waits for a pointer to be seen.
+    expect(within(screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" })).getByText(/600 GB vrij/)).toBeInTheDocument();
+    expect(now.querySelector(".ds-reveal-row")).toBeNull();
     // Remaining time is not shown as a stable figure.
     expect(within(now).queryByText(/12m/)).not.toBeInTheDocument();
     // The other worker stays visible in the active list.
@@ -146,7 +153,8 @@ describe("Verwerking (Regiekamer spec 6.4)", () => {
     const now = screen.getByRole("region", { name: "Lopende taak" });
     expect(within(now).getByRole("heading", { name: "Er loopt nu niets" })).toBeVisible();
     expect(within(now).getByText("Wacht op het verwerkingstijdvenster")).toBeVisible();
-    expect(within(now).getByText("Tijdvenster").nextElementSibling).toHaveTextContent("01:00–07:00 · gesloten");
+    expect(within(now).getByText("Tijdvenster 01:00–07:00 · gesloten")).toBeVisible();
+    expect(now.querySelector(".ds-reveal-row")).toBeNull();
   });
 
   it("keeps the four main tabs and, under Nu, the sub-views in the order active, queue, verification, recent", () => {
@@ -173,7 +181,19 @@ describe("Verwerking (Regiekamer spec 6.4)", () => {
     expect(within(admin).getByRole("region", { name: "Tdarr-nodes bedienen" })).toBeVisible();
     expect(follows(tabs, screen.getByRole("region", { name: "Omzettingen bedienen" }))).toBe(true);
     expect(follows(tabs, screen.getByRole("region", { name: "Tdarr-nodes bedienen" }))).toBe(true);
-    expect(follows(screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" }), screen.getByRole("region", { name: "Omzettingen bedienen" }))).toBe(true);
+  });
+
+  it("starts the other tabs with their own content: what runs and conditions that are in order stand under Nu", () => {
+    render(<ProcessingWorkspace data={workspaceData()} error={null} live={live(tdarr({ queue: [queueItem(43, "processing", "Loopt", "/mnt/media/loopt.mkv")], nodes: [{ ...node, active: [worker("w1", "/mnt/media/loopt.mkv")] }] }))} loading={false} />);
+    for (const name of ["Problemen", "Volgende", "Beheer"]) {
+      openMainTab(name);
+      expect(screen.queryByRole("region", { name: "Lopende taak" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Omzetting" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Voorwaarden voor automatische verwerking" })).toBeNull();
+    }
+    openMainTab("Nu");
+    expect(screen.getByRole("region", { name: "Lopende taak" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" })).toBeVisible();
   });
 
   it("shows the queue as rows that keep handoff, waiting and processing apart and imply no position", () => {
@@ -257,9 +277,24 @@ describe("Verwerking (Regiekamer spec 6.4)", () => {
 
   it("shows skeletons in the final layout while the first load runs", () => {
     render(<ProcessingWorkspace data={null} error={null} loading />);
-    expect(screen.getByRole("status")).toHaveTextContent("Verwerkingsgeschiedenis laden…");
+    // The blocker's live region is mounted too (silent here); the skeleton's status is the one with text.
+    expect(screen.getByText("Verwerkingsgeschiedenis laden…")).toHaveAttribute("role", "status");
     expect(document.querySelector(".pw--loading")).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    // Audit of De plank: the empty band on its shelf and the step line, as the page will stand; no bars.
+    const ghost = document.querySelector(".pw-lying--ghost")!;
+    expect(ghost.closest('[aria-hidden="true"]')).not.toBeNull();
+    expect(ghost.querySelector(".pw-lying__band")).not.toBeNull();
+    expect(document.querySelectorAll(".pw-steps--ghost > li")).toHaveLength(6);
+    // Only the heading bar of the status skeleton remains, no blocks of bars.
+    expect(document.querySelectorAll(".pw--loading .ds-skeleton")).toHaveLength(1);
+  });
+
+  it("keeps the blocker visible above the quiet loading page", () => {
+    render(<ProcessingWorkspace data={null} error={null} event={{ key: "storage", title: "Te weinig vrije ruimte", detail: "Er start niets tot dat is opgelost.", route: "processing" }} loading />);
+    const block = screen.getByRole("region", { name: "Blokkade" });
+    expect(within(block).getByRole("heading", { name: "Te weinig vrije ruimte" })).toBeVisible();
+    expect(follows(block, document.querySelector(".pw-lying--ghost")!)).toBe(true);
   });
 
   it("shows a failed first load at its block with a retry", () => {
@@ -289,3 +324,131 @@ describe("Verwerking (Regiekamer spec 6.4)", () => {
     expect(follows(region, screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" }))).toBe(true);
   });
 });
+
+describe("Verwerking as a lying spine (De plank)", () => {
+  const encoding = (overrides: Partial<ReturnType<typeof worker>> = {}) => ({ ...node, activeWorkers: 1, active: [{ ...worker("w1", "/mnt/media/movies/verified.mkv"), stage: "Execute", sourceSizeBytes: 40_000_000_000, outputSizeBytes: 10_000_000_000, ...overrides }] });
+  const storageEvent = { key: "storage", title: "Te weinig vrije ruimte", detail: "Er start niets tot dat is opgelost.", route: "processing" as const };
+
+  it("lays the running conversion on its side, with the six steps under it and no remaining time anywhere", () => {
+    const item = queueItem(43, "processing", "Queue title", "/mnt/media/movies/verified.mkv");
+    render(<ProcessingWorkspace data={workspaceData([qualityItem({ workflowState: "processing", latestRun: { ...run, state: "processing", comparisonCount: 0, streamValidationPassed: null } })])} error={null} loading={false}
+      live={live(tdarr({ queue: [item], nodes: [encoding()] }))} />);
+    const spine = screen.getByRole("region", { name: "Omzetting" });
+    const bar = within(spine).getByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", "58.4");
+    // Definitieve encode from 5 %: the half-written 10 GB at 58,4 % is an estimate, striped.
+    expect(spine.querySelector(".pw-lying__done--estimated")).not.toBeNull();
+    expect(spine).toHaveTextContent("40 GB");
+    const steps = screen.getByRole("list", { name: "Stappen van de omzetting" });
+    expect(within(steps).getAllByRole("listitem")).toHaveLength(6);
+    expect(within(steps).getByText("Omzetten naar AV1").closest("li")).toHaveAttribute("aria-current", "step");
+    // Hybride v3: one hero; the title of what runs, the band and the steps stand beside the cover.
+    expect(spine).toContainElement(screen.getByRole("region", { name: "Lopende taak" }));
+    expect(spine).toContainElement(steps);
+    // Every gate is ready: the one-line state of the conditions belongs to the hero, right under it.
+    expect(spine.nextElementSibling).toContainElement(screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" }));
+    // Tdarr's eta (12m) is not trusted: no remaining time on the whole screen.
+    expect(document.body).not.toHaveTextContent(/12m|Resterend circa/);
+  });
+
+  it("lets the raw file name wrap at its separators over the whole width of the task, never inside a word", () => {
+    const path = "/mnt/media/Films/Home Alone 2 Lost in New York (1992)/Home Alone 2 Lost in New York (1992) - Bluray-2160p h265 DTS-HD MA 5.1.mkv";
+    const item = queueItem(43, "processing", "Home Alone 2: Lost in New York", path);
+    render(<ProcessingWorkspace data={workspaceData([qualityItem({ path, title: "Home Alone 2: Lost in New York", workflowState: "processing", latestRun: { ...run, state: "processing", comparisonCount: 0, streamValidationPassed: null } })])} error={null} loading={false}
+      live={live(tdarr({ queue: [item], nodes: [encoding({ file: path })] }))} />);
+    const file = document.querySelector<HTMLElement>(".pw-now__file")!;
+    expect(file).toHaveTextContent("Home Alone 2 Lost in New York (1992) - Bluray-2160p h265 DTS-HD MA 5.1.mkv");
+    // A break may fall after a hyphen or a dot: "Bluray-" | "2160p", "DTS-" | "HD", "5." | "1".
+    expect(file.querySelectorAll("wbr").length).toBeGreaterThanOrEqual(3);
+    expect(file.innerHTML).toContain("DTS-<wbr>HD");
+  });
+
+  it("shows no running spine and no steps while nothing runs", () => {
+    render(<ProcessingWorkspace data={workspaceData()} error={null} live={live(tdarr())} loading={false} />);
+    expect(within(screen.getByRole("region", { name: "Omzetting" })).queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Stappen van de omzetting" })).toBeNull();
+  });
+
+  it("makes the blocker the heading, on every tab, announced once and never folded away", () => {
+    const view = render(<ProcessingWorkspace data={workspaceData()} error={null} event={storageEvent} live={live(tdarr())} loading={false} />);
+    for (const name of ["Problemen", "Volgende", "Beheer", "Nu"]) {
+      openMainTab(name);
+      const block = screen.getByRole("region", { name: "Blokkade" });
+      expect(within(block).getByRole("heading", { level: 2, name: "Te weinig vrije ruimte" })).toBeVisible();
+      expect(block).toHaveTextContent("Er start niets tot dat is opgelost.");
+      expect(block.closest("details")).toBeNull();
+      expect(follows(block, screen.getByRole("tablist", { name: "Verwerking" }))).toBe(true);
+    }
+    const status = screen.getAllByRole("status").find((element) => element.textContent?.includes("Te weinig vrije ruimte"))!;
+    expect(status).toHaveTextContent("Te weinig vrije ruimte. Er start niets tot dat is opgelost.");
+    // A poll with the same blocker does not change the live region, so nothing is announced again.
+    view.rerender(<ProcessingWorkspace data={{ ...workspaceData() }} error={null} event={{ ...storageEvent }} live={live(tdarr())} loading={false} />);
+    expect(status).toBeInTheDocument();
+    expect(status).toHaveTextContent("Te weinig vrije ruimte. Er start niets tot dat is opgelost.");
+  });
+
+  // The shell leaves its blocker line out on Verwerking, so the screen says what blocks even before its data is there.
+  it.each([
+    ["while the first load runs", { error: null, loading: true }],
+    ["when the first load fails", { error: "Kwaliteitsdata niet beschikbaar", loading: false }],
+  ])("keeps the blocker heading, its stale time and its announcement %s", (_case, state) => {
+    const freshness = { lastSuccessfulAt: new Date(2026, 11, 14, 14, 1).getTime(), stale: true };
+    render(<ProcessingWorkspace data={null} event={storageEvent} freshness={freshness} {...state} />);
+    const block = screen.getByRole("region", { name: "Blokkade" });
+    expect(within(block).getByRole("heading", { level: 2, name: "Te weinig vrije ruimte" })).toBeVisible();
+    expect(block).toHaveTextContent("Er start niets tot dat is opgelost.");
+    expect(block).toHaveTextContent("Laatst bijgewerkt om 14:01. Wat van Tdarr komt, is onbekend.");
+    const status = screen.getAllByRole("status").find((element) => element.textContent?.includes("Te weinig vrije ruimte"));
+    // Outside the busy skeleton, so the announcement is not held back.
+    expect(block.closest("[aria-busy='true']")).toBeNull();
+    expect(status!.closest("[aria-busy='true']")).toBeNull();
+    expect(status).toHaveTextContent("Te weinig vrije ruimte. Er start niets tot dat is opgelost. Laatst bijgewerkt om 14:01");
+  });
+
+  it("names an unreachable Tdarr as the heading while the first load runs", () => {
+    render(<ProcessingWorkspace data={null} error={null} loading statusKind="unreachable" />);
+    expect(within(screen.getByRole("region", { name: "Blokkade" })).getByRole("heading", { level: 2, name: "Tdarr antwoordt niet" })).toBeVisible();
+  });
+
+  it("keeps a silent live region and no blocker heading while nothing blocks", () => {
+    render(<ProcessingWorkspace data={workspaceData()} error={null} freshness={{ lastSuccessfulAt: Date.now(), stale: false }} live={live(tdarr())} loading={false} />);
+    expect(screen.queryByRole("region", { name: "Blokkade" })).toBeNull();
+    expect(screen.getAllByRole("status").some((element) => element.classList.contains("sr-only") && element.textContent === "")).toBe(true);
+  });
+
+  it("says how old the data is when the live read is stale", () => {
+    render(<ProcessingWorkspace data={workspaceData()} error={null} freshness={{ lastSuccessfulAt: new Date(2026, 11, 14, 14, 1).getTime(), stale: true }} live={live(tdarr())} loading={false} tdarrStale />);
+    const block = screen.getByRole("region", { name: "Blokkade" });
+    expect(within(block).getByRole("heading", { level: 2, name: "Tdarr antwoordt niet" })).toBeVisible();
+    expect(block).toHaveTextContent("Laatst bijgewerkt om 14:01. Wat van Tdarr komt, is onbekend.");
+    // The last snapshot puts nothing on the spine.
+    openMainTab("Nu");
+    expect(within(screen.getByRole("region", { name: "Omzetting" })).queryByRole("progressbar")).toBeNull();
+  });
+
+  it("names an unreachable Tdarr as the heading, keeps Problemen unknown and turns the controls off", () => {
+    render(<ProcessingWorkspace data={workspaceData()} error={null} live={live(tdarr({ reachable: false, error: "Connector time-out", automation: { ...tdarr().automation!, enabled: false } }))} loading={false} />);
+    expect(within(screen.getByRole("region", { name: "Blokkade" })).getByRole("heading", { name: "Tdarr antwoordt niet" })).toBeVisible();
+    expect(within(screen.getByRole("tablist", { name: "Verwerking" })).getByRole("tab", { name: /^Problemen/ })).toHaveAccessibleName("Problemen onbekend");
+    openMainTab("Beheer");
+    expect(screen.getByRole("button", { name: "Start omzettingen" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Pauzeer node" })).toBeNull();
+  });
+
+  it("opens Handmatig beheer in place, not beside the page, and closes it with Escape", () => {
+    render(<ProcessingWorkspace data={workspaceData()} error={null} live={live(tdarr())} loading={false} />);
+    openMainTab("Beheer");
+    const admin = screen.getByRole("tabpanel", { name: /^Beheer/ });
+    const manage = within(admin).getByRole("button", { name: "Beheren" });
+    fireEvent.click(manage);
+    expect(manage).toHaveAttribute("aria-expanded", "true");
+    const panel = within(admin).getByRole("region", { name: "Automatisering en uitzonderingen" });
+    expect(manage).toHaveAttribute("aria-controls", panel.id);
+    expect(within(panel).getByText("Handmatige tussenkomst")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    fireEvent.keyDown(within(panel).getByRole("link", { name: "Automatisering instellen" }), { key: "Escape" });
+    expect(within(admin).queryByRole("region", { name: "Automatisering en uitzonderingen" })).toBeNull();
+    expect(manage).toHaveFocus();
+  });
+});
+

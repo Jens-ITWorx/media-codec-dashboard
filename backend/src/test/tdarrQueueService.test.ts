@@ -28,6 +28,51 @@ describe("Tdarr queue reconciliation", () => {
     }));
   });
 
+  it("joins an overlapping refresh instead of checking the same rows twice, so a late failure cannot roll back a finished item", async () => {
+    const item = {
+      id: 9, batchId: "batch", mediaId: 9, externalRunId: "tdarr:batch:9", title: "Source",
+      sourcePath: "/movies/source.mkv", tdarrPath: "/mnt/media/movies/source.mkv",
+      tdarrLibraryId: "movies", tdarrLibraryName: "Movies", status: "processing" as const,
+      sourceSizeBytes: 1_000, sourceCodec: "h265",
+      terminalOutcome: null, tdarrStatus: "Processing", submittedAt: "2026-08-27T10:00:00.000Z",
+      lastCheckedAt: "2026-08-27T10:05:00.000Z", error: null,
+    };
+    const updateTdarrQueueItem = vi.fn();
+    const operationsRepository = { listActiveTdarrQueueItems: vi.fn(() => [item]), updateTdarrQueueItem } as unknown as ReturnType<typeof createOperationsRepository>;
+    let finish!: () => void;
+    const getFileStatus = vi.fn(() => new Promise(resolve => { finish = () => resolve({ status: "completed", detail: "Transcode success" }); }));
+    const client = { getFileStatus } as unknown as TdarrClient;
+    const qualityControlRepository = { recordTranscodeResult: vi.fn() } as unknown as QualityControlRepository;
+    const service = createTdarrQueueService({ client, operationsRepository, qualityControlRepository });
+    const first = service.refreshActive();
+    const second = service.refreshActive();
+    await vi.waitFor(() => expect(getFileStatus).toHaveBeenCalled());
+    finish();
+    expect(await second).toEqual(await first);
+    expect(getFileStatus).toHaveBeenCalledOnce();
+    expect(updateTdarrQueueItem).toHaveBeenCalledOnce();
+    expect(updateTdarrQueueItem).toHaveBeenCalledWith(expect.objectContaining({ status: "completed", terminalOutcome: "completed" }));
+  });
+
+  it("settles stale run records after every refresh, also when nothing is active", async () => {
+    const settleStaleRuns = vi.fn(() => ({ superseded: 0, unconfirmed: 0 }));
+    const operationsRepository = { listActiveTdarrQueueItems: vi.fn(() => []) } as unknown as ReturnType<typeof createOperationsRepository>;
+    const qualityControlRepository = { settleStaleRuns } as unknown as QualityControlRepository;
+    await createTdarrQueueService({ client: {} as TdarrClient, operationsRepository, qualityControlRepository }).refreshActive();
+    expect(settleStaleRuns).toHaveBeenCalledOnce();
+  });
+
+  it("reports settled runs so the statistics can refresh, and stays quiet when nothing changed", async () => {
+    const operationsRepository = { listActiveTdarrQueueItems: vi.fn(() => []) } as unknown as ReturnType<typeof createOperationsRepository>;
+    const onRunsSettled = vi.fn();
+    const settleStaleRuns = vi.fn().mockReturnValueOnce({ superseded: 0, unconfirmed: 2 }).mockReturnValueOnce({ superseded: 0, unconfirmed: 0 });
+    const service = createTdarrQueueService({ client: {} as TdarrClient, operationsRepository,
+      qualityControlRepository: { settleStaleRuns } as unknown as QualityControlRepository, onRunsSettled });
+    await service.refreshActive();
+    await service.refreshActive();
+    expect(onRunsSettled).toHaveBeenCalledOnce();
+  });
+
   it("copies exact preservation evidence into the dashboard-managed run", async () => {
     const item: TdarrQueueItem = {
       id: 7,

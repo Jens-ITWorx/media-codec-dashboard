@@ -2,7 +2,7 @@
 // decisions, dispositions and counters. No I/O; the store owns loading and caching.
 import { createHash } from "node:crypto";
 import { classifyPlaybackCompatibility, type PlaybackCompatibility } from "../domain/playbackCompatibility";
-import { classifyPreservation } from "../domain/preservation";
+import { classifyPreservation, PRESERVATION_VERDICT } from "../domain/preservation";
 import { normalizeVolatileProbeText } from "../domain/volatileProbeText";
 import type { QualityProcessingOutcome } from "../repositories/qualityControlRepository";
 import type { QualityPriorityLabel, QualityWorkflowLane, QualityCollectionKind, MediaDecisionCode, SourceDispositionCode, CodecDispositionCode, Av1HealthStatus, QualityEvidenceKind, Av1Health, QualityDisposition, MediaDecision, QualityAuditItem } from "./qualityReportStore";
@@ -108,7 +108,6 @@ export function mediaDecision(item: Pick<QualityAuditItem, "playbackCompatibilit
   if (playback?.status === "review") return { ...DECISION_META["manual-review"], summary: playback.summary, nextAction: "Controleer Dolby Vision-profiel en HDR10-basislaag" };
   let code: MediaDecisionCode;
   if (item.probeError || item.codec.toLocaleLowerCase() === "unknown") code = "manual-review";
-  else if (item.sourceConfidence === "low") code = "manual-review";
   else if (outcome?.status === "processing") code = "processing";
   else if (outcome?.status === "failed") code = "manual-review";
   else if (outcome?.status === "preserved") {
@@ -121,16 +120,16 @@ export function mediaDecision(item: Pick<QualityAuditItem, "playbackCompatibilit
       recommendation: item.recommendation,
       probeError: item.probeError,
     });
-    code = disposition.code === "replace-required" ? "replace-source"
-      : disposition.code === "upgrade-recommended" ? "source-upgrade-optional"
-        : disposition.code === "manual-review" ? "manual-review"
-          : "retained";
+    code = PRESERVATION_VERDICT[disposition.code].decision;
   } else if (outcome?.status === "verified") code = "av1-verified";
   else if (outcome?.status === "verification-pending") code = "verification-pending";
+  // After the outcome of a run: that was measured on the file itself and does not lean on its metadata.
+  else if (item.sourceConfidence === "low") code = "manual-review";
   else if (item.codec.toLocaleLowerCase() === "av1" && item.av1Health.status === "probable-loss") code = "replace-source";
   else if (item.codec.toLocaleLowerCase() === "av1" && item.av1Health.status === "technical-failure") code = "manual-review";
-  else if (item.codec.toLocaleLowerCase() === "av1" && item.av1Health.status === "inspect") code = "source-upgrade-optional";
+  // Before the suspect samples: those alone make an upgrade optional, but never soften a source risk of 60 or more.
   else if (item.redownloadPriority >= 60) code = "replace-source";
+  else if (item.codec.toLocaleLowerCase() === "av1" && item.av1Health.status === "inspect") code = "source-upgrade-optional";
   else if (item.codec.toLocaleLowerCase() === "av1") code = item.redownloadPriority >= 40 ? "source-upgrade-optional" : "av1-present";
   else if (item.redownloadPriority >= 50) code = "manual-review";
   else code = "ready-for-av1";
@@ -182,12 +181,10 @@ export function sourceDisposition(
       recommendation: item.recommendation,
       probeError: item.probeError,
     });
-    const base = classification.code === "replace-required" ? SOURCE_DISPOSITION_META["replace-required"]
-      : classification.code === "upgrade-recommended" ? SOURCE_DISPOSITION_META["upgrade-optional"]
-        : classification.code === "manual-review" ? SOURCE_DISPOSITION_META.invalid
-          : SOURCE_DISPOSITION_META.accepted;
-    return { ...base, reasonCode: classification.reasonCode, reasonLabel: classification.reasonLabel };
+    return { ...SOURCE_DISPOSITION_META[PRESERVATION_VERDICT[classification.code].source], reasonCode: classification.reasonCode, reasonLabel: classification.reasonLabel };
   }
+  // The score below judges the bitrate of the output. This output was measured against its own source, and that source was admitted.
+  if (decision.code === "av1-verified") return { ...SOURCE_DISPOSITION_META.accepted, reasonCode: "conversion-verified", reasonLabel: "De omzetting is gemeten tegen de eigen bron en haalde het kwaliteitsdoel" };
   if (item.sourceConfidence === "low") return { ...SOURCE_DISPOSITION_META.invalid, reasonCode: "source-evidence-incomplete", reasonLabel: "Essentiële bronmetadata of betrouwbare metingen ontbreken" };
   if (item.redownloadPriority >= 60) {
     const reason = { reasonCode: "source-risk-60-plus", reasonLabel: `Bronrisico ${item.redownloadPriority}/100 overschrijdt de vervangingsgrens 60` };
@@ -202,7 +199,8 @@ export function sourceDisposition(
     return { ...SOURCE_DISPOSITION_META["replace-required"], ...reason };
   }
   if (decision.code === "replace-source") return { ...SOURCE_DISPOSITION_META["replace-required"], reasonCode: "source-replacement-signal", reasonLabel: "De deterministische broncontrole blokkeert een extra lossy encode" };
-  if (item.redownloadPriority >= 40 || decision.code === "source-upgrade-optional") return { ...SOURCE_DISPOSITION_META["upgrade-optional"], reasonCode: "source-risk-40-59", reasonLabel: `Bronrisico ${item.redownloadPriority}/100 ligt in de optionele upgradezone 40–59` };
+  if (item.redownloadPriority < 40 && decision.code === "source-upgrade-optional") return { ...SOURCE_DISPOSITION_META["upgrade-optional"], reasonCode: "av1-samples-suspect", reasonLabel: "Beeldsteekproeven tonen mogelijk blokvorming of zachtheid" };
+  if (item.redownloadPriority >= 40) return { ...SOURCE_DISPOSITION_META["upgrade-optional"], reasonCode: "source-risk-40-59", reasonLabel: `Bronrisico ${item.redownloadPriority}/100 ligt in de optionele upgradezone 40–59` };
   return { ...SOURCE_DISPOSITION_META.accepted, reasonCode: "no-source-alarm", reasonLabel: `Bronrisico ${item.redownloadPriority}/100, voldoende bronzekerheid en geen blokkerend signaal` };
 }
 

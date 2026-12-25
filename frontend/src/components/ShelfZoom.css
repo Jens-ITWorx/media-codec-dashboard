@@ -1,0 +1,59 @@
+/* One shelf up close (sketch v8). ShelfZoom.tsx sets per spine --zoom-w, --zoom-h, --zoom-fs, --zoom-spine, --zoom-ink
+   and --zoom-cap, and per mini shelf --zoom-todo. The cabinet stays dark in the light theme. */
+.zoom{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--ds-space-3);min-width:0}
+.zoom-head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--ds-space-3) 28px}
+.zoom-title{margin:0;font-size:60px;line-height:.82;font-weight:var(--ds-weight-strong);font-stretch:62%;white-space:nowrap}
+.zoom-title small,.zoom-facts,.zoom-foot,.zoom-pick__kind,.zoom-pick__size small,.zoom-pick__status--done{color:var(--ds-text-muted)}
+.zoom-title small{margin-left:8px;font-size:22px}
+.zoom-facts{margin:0;line-height:var(--ds-leading-dense)}
+.zoom-facts span{display:block}
+.zoom-facts b{color:var(--ds-text);font-weight:var(--ds-weight-strong)}
+.zoom-step{display:flex;gap:6px;margin-left:auto}
+.zoom-step .ds-button{width:40px;font-size:18px}
+.zoom-mini{display:grid;grid-template-columns:repeat(var(--zoom-columns),minmax(0,1fr));gap:3px 6px;width:168px;padding:6px;align-self:center;background:var(--ds-cabinet)}
+.zoom-mini__shelf{position:relative;box-sizing:border-box;height:12px;padding:3px 0 4px;margin:-3px 0 -4px;border:0;overflow:hidden;background:var(--ds-cabinet-niche);background-clip:content-box;cursor:pointer}
+.zoom-mini__shelf::after{content:"";position:absolute;inset:3px auto 4px 0;width:var(--zoom-todo);background:repeating-linear-gradient(135deg,var(--ds-todo-hevc) 0 2px,transparent 2px 3px)}
+.zoom-mini__shelf[aria-current]{background:var(--ds-cabinet-ink)}
+.zoom-cabinet{padding:14px 14px 0;background:linear-gradient(var(--ds-cabinet),var(--ds-cabinet-deep));box-shadow:0 40px 80px -40px var(--ds-cabinet-niche-deep)}
+.zoom-rail{overflow-x:auto;overflow-y:hidden;scrollbar-color:var(--ds-cabinet-board) transparent}
+.zoom-niche{display:flex;align-items:flex-end;height:clamp(240px,40vh,340px);min-width:100%;width:max-content;padding:20px 10px 0;box-sizing:border-box;background:radial-gradient(80% 120% at 50% -30%,color-mix(in srgb,var(--ds-cabinet-ink) 16%,transparent),transparent 70%),linear-gradient(var(--ds-cabinet-niche),var(--ds-cabinet-niche-deep))}
+.zoom-board{height:14px;background:linear-gradient(var(--ds-cabinet-board),var(--ds-cabinet-board-deep))}
+/* A spine: poster colour and its readable ink, the title standing up; the striped cap marks what is not AV1 yet. */
+.zoom-spine{--zoom-cap-color:var(--ds-todo-hevc);position:relative;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:space-between;width:var(--zoom-w);height:var(--zoom-h);padding:14px 0 10px;border:0;border-right:1px solid var(--ds-cabinet-niche-deep);overflow:hidden;background:var(--zoom-spine);color:var(--zoom-ink);font:inherit;cursor:pointer}
+.zoom-spine::before{content:"";position:absolute;inset:0 0 auto;height:var(--zoom-cap,0);background:repeating-linear-gradient(135deg,var(--zoom-cap-color) 0 4px,var(--ds-cabinet-niche) 4px 7px)}
+.zoom-spine--h264{--zoom-cap-color:var(--ds-todo-h264)}
+.zoom-spine--unknown{background:none;box-shadow:inset 0 0 0 1px var(--ds-cabinet-ink);color:var(--ds-cabinet-ink)}
+.zoom-spine span{position:relative;writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zoom-spine__title{margin-top:var(--zoom-cap,0);max-height:calc(var(--zoom-h) - 64px);font-size:var(--zoom-fs);line-height:1;font-weight:var(--ds-weight-strong);font-stretch:62%}
+.zoom-spine__sub{font-size:var(--ds-text-xs);font-variant-numeric:tabular-nums}
+.zoom-spine--wide{align-items:flex-start;justify-content:flex-end;padding:0 18px 16px;text-align:left}
+.zoom-spine--wide span{writing-mode:horizontal-tb;transform:none;max-height:none;white-space:normal}
+.zoom-spine--wide .zoom-spine__title{margin:0 0 8px;line-height:.95}
+.zoom-spine:hover{transform:translateY(-10px);filter:brightness(1.12)}
+.zoom-spine[aria-pressed="true"]{z-index:1;transform:translateY(-16px);box-shadow:0 0 0 2px var(--ds-cabinet-ink)}
+.zoom-spine:focus-visible{z-index:2;outline:none;transform:translateY(-10px);box-shadow:var(--ds-focus)}
+.zoom-spine--dim,.zoom-spine--dim:hover{filter:brightness(.3) saturate(.15)}
+.zoom--moving .zoom-spine{transition:transform 180ms ease,filter 180ms}
+.zoom--moving .zoom-rail{scroll-behavior:smooth}
+.zoom-foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--ds-space-2);margin:0;font-size:var(--ds-text-xs)}
+/* The chosen title, in the flow under the shelf. */
+.zoom-pick{display:grid;grid-template-columns:132px minmax(0,1fr) auto;gap:28px;align-items:end;min-height:230px;padding:10px 0 40px}
+.zoom-pick:empty{display:block}
+.zoom-pick__poster{width:132px;aspect-ratio:2/3;object-fit:cover;background:var(--ds-cabinet-niche)}
+.zoom-pick p{margin:0}
+.zoom-pick__title{margin:4px 0 10px;font-size:56px;line-height:.86;font-weight:var(--ds-weight-strong);font-stretch:62%}
+.zoom-pick__facts{display:flex;flex-wrap:wrap;gap:var(--ds-space-2) 30px;align-items:baseline}
+.zoom-pick__size{font-size:44px;line-height:.85;font-weight:var(--ds-weight-strong);font-stretch:62%;font-variant-numeric:tabular-nums}
+.zoom-pick__size small{font-size:18px}
+.zoom-pick__status{font-weight:var(--ds-weight-strong)}
+.zoom-pick__open{background:var(--ds-action);color:var(--ds-on-action)}
+@media (max-width: 780px){
+.zoom-title{font-size:44px}
+.zoom-mini{display:none}
+.zoom-back{min-height:var(--ds-tap-target)}
+.zoom-step .ds-button{width:var(--ds-tap-target);min-height:var(--ds-tap-target)}
+.zoom-pick{grid-template-columns:88px minmax(0,1fr);gap:var(--ds-space-3)}
+.zoom-pick__poster{width:88px}
+.zoom-pick__title{font-size:36px}
+.zoom-pick__open{grid-column:1/-1;min-height:var(--ds-tap-target)}
+}

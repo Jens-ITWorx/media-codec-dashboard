@@ -5,7 +5,7 @@ import { runMigrations } from "../db/migrate";
 import type { TdarrClient, TdarrQueueTarget } from "../integrations/tdarrClient";
 import { createOperationsRepository } from "../repositories/operationsRepository";
 import type { QualityControlRepository } from "../repositories/qualityControlRepository";
-import { createTdarrAutomationService } from "../services/tdarrAutomationService";
+import { createTdarrAutomationService, inMaintenanceWindow } from "../services/tdarrAutomationService";
 import type { TdarrQueueService } from "../services/tdarrQueueService";
 import type { QualityRetryService } from "../services/qualityRetryService";
 
@@ -95,6 +95,33 @@ describe("automatic Tdarr work buffer", () => {
     expect(client.queue).toHaveBeenCalledExactlyOnceWith([targets[2]]);
   });
 
+  it("tells a manual handoff to wait for the storage floor plus a double reserve, an unknown size and the global pause", async () => {
+    const database = createDatabaseConnection(":memory:");
+    runMigrations(database);
+    cleanup.push(() => database.close());
+    const client = tdarrClient([]);
+    let paused = false;
+    client.getGlobalPause = vi.fn(async () => ({ paused, reason: paused ? "manual" : null })) as never;
+    let availableBytes = 139;
+    const service = createTdarrAutomationService({
+      enabled: false, intervalMs: 60_000, batchSize: 1, maxActive: 1, client,
+      operationsRepository: createOperationsRepository(database), qualityControlRepository: qualityRepository(0),
+      queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
+      getMediaItems: () => [], minimumFreeBytes: 100, singleJobStorageReserve: true,
+      getStorageCapacity: () => ({ availableBytes, totalBytes: 1000 }),
+    });
+    // 100 floor + 2 x 20 reserve = 140 needed.
+    expect(await service.manualAdmissionBlocker!([{ id: 1, sizeBytes: 20 }])).toMatch(/^Handmatige overdracht geweigerd/);
+    expect(await service.manualAdmissionBlocker!([{ id: 1, sizeBytes: null }])).toMatch(/betrouwbare brongrootte/);
+    availableBytes = 140;
+    expect(await service.manualAdmissionBlocker!([{ id: 1, sizeBytes: 20 }])).toBeNull();
+    paused = true;
+    expect(await service.manualAdmissionBlocker!([{ id: 1, sizeBytes: 20 }])).toMatch(/algemene Tdarr-pauze/);
+    // Tdarr unreachable is a reason to wait, not a server error.
+    client.getGlobalPause = vi.fn(async () => { throw new Error("connect ECONNREFUSED 192.0.2.1:8265"); }) as never;
+    expect(await service.manualAdmissionBlocker!([{ id: 1, sizeBytes: 20 }])).toBe("Tdarr antwoordt nu niet, dus de pauzestand is onbekend. Probeer de overdracht zo opnieuw; er is niets verstuurd.");
+  });
+
   it("honours an explicit stop while a start readiness probe is awaiting Tdarr", async () => {
     const database = createDatabaseConnection(":memory:");
     runMigrations(database);
@@ -170,8 +197,9 @@ describe("automatic Tdarr work buffer", () => {
     const service = createTdarrAutomationService({ enabled: true, intervalMs: 60_000, batchSize: 1, maxActive: 1, client,
       queueService: { recordSubmission: vi.fn(), refreshActive, list: vi.fn(() => []) },
       operationsRepository, qualityControlRepository: quality, getQualityWorkspace: () => workspace,
-      qualityRetries: { candidates: retryCandidates } as unknown as QualityRetryService,
+      qualityRetries: { candidates: retryCandidates, offerFailedReplacements: () => 0 } as unknown as QualityRetryService,
       getMediaItems: () => items, getStorageCapacity: () => ({ availableBytes: 1000 * 1024 ** 3, totalBytes: 2000 * 1024 ** 3 }),
+      postersFor: (ids) => new Map(ids.filter(id => id === 3).map(id => [id, "https://img.test/3.jpg"])),
       now: () => "2026-10-11T10:00:00Z",
     });
     const changesBefore = database.prepare("SELECT total_changes() AS total").get();
@@ -181,6 +209,8 @@ describe("automatic Tdarr work buffer", () => {
     expect(preview.excludedUncertain).toBe(2);
     expect(preview.items[0]).toMatchObject({ codec: "h264", sourceTier: "BluRay Remux", sizeBytes: 10 * 1024 ** 3, rank: 1 });
     expect(preview.items[0]!.secondaryTitle).toBeNull();
+    // Display only: the library poster rides along; a file without one gets null.
+    expect(preview.items.map(item => item.posterUrl)).toEqual(["https://img.test/3.jpg", null, null, null, null]);
     expect(await service.getCandidatePreview()).toEqual(preview);
     expect(database.prepare("SELECT total_changes() AS total").get()).toEqual(changesBefore);
     expect(refreshActive).not.toHaveBeenCalled();
@@ -203,7 +233,7 @@ describe("automatic Tdarr work buffer", () => {
     const preview = async (priority: boolean) => createTdarrAutomationService({ enabled: true, intervalMs: 60_000, batchSize: 1, maxActive: 1,
       client: tdarrClient(targets), queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
       operationsRepository: createOperationsRepository(database), qualityControlRepository: qualityRepository(4),
-      qualityRetries: { candidates: () => [{ external_run_id: "pass:1", media_id: 4, source_path: targets[3]!.path, sourceTier: "", encoderPass: "svt-av1", encoderPassPriority: priority }] } as unknown as QualityRetryService,
+      qualityRetries: { offerFailedReplacements: () => 0, candidates: () => [{ external_run_id: "pass:1", media_id: 4, source_path: targets[3]!.path, sourceTier: "", encoderPass: "svt-av1", encoderPassPriority: priority }] } as unknown as QualityRetryService,
       getMediaItems: () => items, getStorageCapacity: () => ({ availableBytes: 1000 * 1024 ** 3, totalBytes: 2000 * 1024 ** 3 }),
       now: () => "2026-10-25T02:00:00Z",
     }).getCandidatePreview();
@@ -337,6 +367,80 @@ describe("automatic Tdarr work buffer", () => {
     expect(repository.getUnresolvedConversionTargets().mediaIds.size).toBe(0);
   });
 
+  describe("stale uncertain handoffs", () => {
+    const target = { id: 1, title: "Media 1", path: "/Films/Media 1.mkv", tdarrPath: "/mnt/media/Films/Media 1.mkv",
+      libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: null };
+    function setup(updatedAt: string, probe: () => Promise<{ confirmed: typeof target[]; unresolved: []; failedChecks: number }>, status = "non-av1") {
+      const database = createDatabaseConnection(":memory:");
+      runMigrations(database);
+      cleanup.push(() => database.close());
+      const operationsRepository = createOperationsRepository(database);
+      database.prepare("INSERT INTO conversion_batches (batch_id,selection_hash,media_ids_json,status,created_at,updated_at,payload_json,idempotency_key) VALUES (?,?,?,'indeterminate',?,?,?,'conversion-batch:uncertain')")
+        .run("uncertain", "unknown", "[1]", updatedAt, updatedAt, JSON.stringify({ items: [{ id: 1, path: target.path, tdarrPath: target.tdarrPath }] }));
+      const client = tdarrClient([target]);
+      const probeDelivery = vi.fn(probe);
+      const service = createTdarrAutomationService({ enabled: true, intervalMs: 60_000, batchSize: 1, maxActive: 1, client,
+        queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []), probeDelivery },
+        operationsRepository, qualityControlRepository: qualityRepository(1), now: () => "2026-12-19T12:00:00.000Z",
+        getMediaItems: () => [{ id: 1, title: target.title, path: target.path, source: "radarr", status, codecNormalized: "h264" }],
+        getStorageCapacity: () => ({ availableBytes: 100_000, totalBytes: 200_000 }),
+      } as Parameters<typeof createTdarrAutomationService>[0]);
+      const batchStatus = () => (database.prepare("SELECT status, detail FROM conversion_batches WHERE batch_id='uncertain'").get() as { status: string; detail: string });
+      return { service, client, probeDelivery, batchStatus };
+    }
+
+    it("returns a source to the ordinary preflight when Tdarr has nothing queued for it after twelve hours", async () => {
+      const { service, client, batchStatus } = setup("2026-12-18T20:00:00.000Z", async () => ({ confirmed: [], unresolved: [], failedChecks: 0 }));
+      await service.run();
+      expect(batchStatus()).toMatchObject({ status: "failed", detail: expect.stringContaining("geen doel in de Tdarr-wachtrij") });
+      // The source passes the full preflight again before the one new queue write.
+      expect(client.preflight).toHaveBeenCalled();
+      expect(client.queue).toHaveBeenCalledOnce();
+    });
+
+    it("records delivery when Tdarr has the target queued or processing", async () => {
+      const { service, client, batchStatus } = setup("2026-12-18T20:00:00.000Z", async () => ({ confirmed: [target], unresolved: [], failedChecks: 0 }));
+      // As the real client does: a file that is queued or processing never passes preflight.
+      vi.mocked(client.preflight).mockRejectedValue(new Error("Media 1 is already queued or processing in Tdarr"));
+      await service.run();
+      expect(batchStatus().status).toBe("submitted");
+      expect(client.queue).not.toHaveBeenCalled();
+    });
+
+    it("leaves a young handoff and a failed status check alone", async () => {
+      const young = setup("2026-12-19T06:00:00.000Z", async () => ({ confirmed: [], unresolved: [], failedChecks: 0 }));
+      await young.service.run();
+      expect(young.probeDelivery).not.toHaveBeenCalled();
+      expect(young.batchStatus().status).toBe("indeterminate");
+      expect(young.client.queue).not.toHaveBeenCalled();
+      const unreachable = setup("2026-12-18T20:00:00.000Z", async () => ({ confirmed: [], unresolved: [], failedChecks: 1 }));
+      await unreachable.service.run();
+      expect(unreachable.batchStatus().status).toBe("indeterminate");
+      expect(unreachable.client.queue).not.toHaveBeenCalled();
+    });
+  });
+
+  it("marks a handoff uncertain instead of leaving it submitting when recording fails after Tdarr accepted it", async () => {
+    const database = createDatabaseConnection(":memory:");
+    runMigrations(database);
+    cleanup.push(() => database.close());
+    const target = { id: 1, title: "Media 1", path: "/Films/Media 1.mkv", tdarrPath: "/mnt/media/Films/Media 1.mkv",
+      libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: null };
+    const client = tdarrClient([target]);
+    const recordSubmission = vi.fn(() => { throw new Error("SQLITE_BUSY: database is locked"); });
+    const service = createTdarrAutomationService({ enabled: true, intervalMs: 60_000, batchSize: 1, maxActive: 1, client,
+      queueService: { recordSubmission, refreshActive: vi.fn(), list: vi.fn(() => []),
+        probeDelivery: vi.fn(async () => ({ confirmed: [target], unresolved: [], failedChecks: 0 })) },
+      operationsRepository: createOperationsRepository(database), qualityControlRepository: qualityRepository(1),
+      getMediaItems: () => [{ id: 1, title: target.title, path: target.path, source: "radarr", status: "non-av1", codecNormalized: "h264", sizeBytes: 10 }],
+      getStorageCapacity: () => ({ availableBytes: 100_000, totalBytes: 200_000 }),
+    } as Parameters<typeof createTdarrAutomationService>[0]);
+    await service.run();
+    expect(client.queue).toHaveBeenCalledOnce();
+    const batches = database.prepare("SELECT status, detail FROM conversion_batches").all() as Array<{ status: string; detail: string | null }>;
+    expect(batches).toEqual([expect.objectContaining({ status: "indeterminate", detail: expect.stringContaining("SQLITE_BUSY") })]);
+  });
+
   it("does not claim or submit a source quarantined while preflight was awaiting Tdarr", async () => {
     const database = createDatabaseConnection(":memory:");
     runMigrations(database);
@@ -393,6 +497,38 @@ describe("automatic Tdarr work buffer", () => {
     });
     await expect(service.run()).resolves.toMatchObject({ status: "idle", lastSubmitted: 1 });
     expect(operationsRepository.findConversionBatch(service.getState().lastBatchId!)).toMatchObject({ status: "submitted" });
+  });
+
+  it.each([
+    ["waits while other programs fill the graphics card", { used: 14_682, total: 16_376 }, {}, 0],
+    ["goes on once a 4K encode fits", { used: 13_300, total: 16_376 }, {}, 1],
+    ["asks a small card for no more than half its memory", { used: 2_000, total: 4_096 }, {}, 1],
+    ["does not block on a reading without a size", { used: 0, total: 0 }, {}, 1],
+    ["does not hold its own running encode against the card", { used: 14_682, total: 16_376 },
+      { workers: 2, gpuWorkers: 2, activeWorkers: 1, active: [{ id: "w1", type: "transcodegpu", file: "/mnt/media/Films/Other.mkv", progress: 50, fps: null, eta: null, stage: "Encoding", startedAt: null, sourceSizeBytes: null, outputSizeBytes: null }] }, 1],
+  ])("%s", async (_name, memory, node, submitted) => {
+    const database = createDatabaseConnection(":memory:");
+    runMigrations(database);
+    cleanup.push(() => database.close());
+    const operationsRepository = createOperationsRepository(database);
+    const target: TdarrQueueTarget = { id: 1, title: "Media 1", path: "/Films/Media 1.mkv", tdarrPath: "/mnt/media/Films/Media 1.mkv", libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: null };
+    const client = tdarrClient([target]);
+    const healthy = await client.checkConnection();
+    vi.mocked(client.checkConnection).mockResolvedValue({ ...healthy, nodes: [{ ...healthy.nodes[0]!, ...node }],
+      gpu: { configured: true, available: true, updatedAt: new Date().toISOString(), error: null,
+        devices: [{ id: "gpu-1", name: "Test GPU", utilization: 0, memoryUsedMb: memory.used, memoryTotalMb: memory.total,
+          temperatureC: 40, powerDrawW: 20, powerLimitW: 320, encoderUtilization: 0, decoderUtilization: 0, fanSpeed: 0 }] } });
+    const service = createTdarrAutomationService({
+      enabled: true, intervalMs: 60_000, batchSize: 1, maxActive: 2, client,
+      queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
+      operationsRepository, qualityControlRepository: qualityRepository(1),
+      getMediaItems: () => [{ id: 1, title: "Media 1", path: target.path, source: "radarr", status: "non-av1", codecNormalized: "h264", sizeBytes: 1000 }],
+      getStorageCapacity: () => ({ availableBytes: 100_000, totalBytes: 200_000 }),
+    });
+    const state = await service.run();
+    expect(state.lastSubmitted).toBe(submitted);
+    expect(state).toMatchObject(submitted === 1 ? { status: "idle", lastErrorCode: null } : { status: "attention", lastErrorCode: "gpu", lastError: expect.stringContaining("grafische kaart") });
+    if (submitted === 0) expect(client.queue).not.toHaveBeenCalled();
   });
 
   it("awaits the current quality projection before selecting candidates", async () => {
@@ -787,6 +923,43 @@ describe("automatic Tdarr work buffer", () => {
     expect(client.queue).toHaveBeenCalledWith(targets.slice(0, 2));
   });
 
+  it("measures the storage before its first run, so a restart shows no unknown-storage blocker", async () => {
+    const database = createDatabaseConnection(":memory:");
+    runMigrations(database);
+    cleanup.push(() => database.close());
+    const service = createTdarrAutomationService({
+      enabled: true, intervalMs: 60_000, batchSize: 1, maxActive: 1, client: tdarrClient([]),
+      queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
+      operationsRepository: createOperationsRepository(database), qualityControlRepository: qualityRepository(0),
+      getMediaItems: () => [],
+      minimumFreeBytes: 100,
+      getStorageCapacity: () => ({ availableBytes: 500, totalBytes: 1_000 }),
+    });
+    expect(service.getState()).toMatchObject({ lastRunAt: null, storage: { availableBytes: 500, minimumFreeBytes: 100, safe: true } });
+  });
+
+  it("stays idle without an error when every ready item waits on reassessment instead of automation", async () => {
+    const database = createDatabaseConnection(":memory:");
+    runMigrations(database);
+    cleanup.push(() => database.close());
+    const operationsRepository = createOperationsRepository(database);
+    const repository = qualityRepository(3);
+    const workspace = repository.getWorkspace();
+    workspace.automationReady = [];
+    vi.mocked(repository.getWorkspace).mockReturnValue(workspace);
+    const client = tdarrClient([]);
+    const service = createTdarrAutomationService({
+      ...{ getStorageCapacity: () => ({ availableBytes: 10 * 1024 ** 4, totalBytes: 12 * 1024 ** 4 }) },
+      enabled: true, intervalMs: 60_000, batchSize: 1, maxActive: 1, client,
+      queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
+      operationsRepository, qualityControlRepository: repository,
+      getMediaItems: () => [1, 2, 3].map((id) => ({ id, title: `Media ${id}`, path: `/Films/Media ${id}.mkv`, source: "radarr", status: "non-av1", codecNormalized: "h265" })),
+    });
+
+    await expect(service.run()).resolves.toMatchObject({ status: "idle", pendingReady: 0, lastError: null });
+    expect(client.queue).not.toHaveBeenCalled();
+  });
+
   it("selects eligible candidates outside the UI workspace preview", async () => {
     const database = createDatabaseConnection(":memory:");
     runMigrations(database);
@@ -929,7 +1102,7 @@ it('admits bounded quality retries through the same queue and storage gates', as
   const database = createDatabaseConnection(':memory:'); runMigrations(database); cleanup.push(() => database.close());
   const target: TdarrQueueTarget = { id: 1, title: 'Retry', path: '/Films/Retry.mkv', tdarrPath: '/mnt/media/Films/Retry.mkv', libraryId: 'movies', libraryName: 'Movies', indexed: true, tdarrDecision: 'Transcode error' };
   const client = tdarrClient([target]);
-  const retries = { candidates: vi.fn(() => [{ media_id: 1, external_run_id: 'failed-run' }]), dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]['qualityRetries']>;
+  const retries = { offerFailedReplacements: () => 0, candidates: vi.fn(() => [{ media_id: 1, external_run_id: 'failed-run' }]), dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]['qualityRetries']>;
   const updatedAt = '2026-09-23T12:34:56.000Z';
   const service = createTdarrAutomationService({ enabled: false, intervalMs: 60000, batchSize: 1, maxActive: 1, client,
     queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
@@ -944,6 +1117,29 @@ it('admits bounded quality retries through the same queue and storage gates', as
   expect(service.getState()).toMatchObject({ enabled: true, settings: { enabled: true, updatedAt } });
   expect(next.lastSubmitted).toBe(1); expect(retries.dispatch).toHaveBeenCalledWith('failed-run');
   expect(retries.delivery).toHaveBeenCalledWith('failed-run', 'submitted'); expect(client.queue).toHaveBeenCalledWith([target]);
+});
+
+it("offers a failed replacement again by itself, in the same run and on the record", async () => {
+  const database = createDatabaseConnection(":memory:"); runMigrations(database); cleanup.push(() => database.close());
+  const target: TdarrQueueTarget = { id: 1, title: "Retry", path: "/Films/Retry.mkv", tdarrPath: "/mnt/media/Films/Retry.mkv", libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: "Transcode error" };
+  const client = tdarrClient([target]);
+  const waiting: Array<{ media_id: number; external_run_id: string }> = [];
+  const offerFailedReplacements = vi.fn(() => waiting.length > 0 ? 0 : waiting.push({ media_id: 1, external_run_id: "recovery:one" }));
+  const retries = { offerFailedReplacements, candidates: vi.fn(() => [...waiting]), dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]["qualityRetries"]>;
+  let blocker: string | null = "De ssd-pool is vol.";
+  const service = createTdarrAutomationService({ enabled: true, intervalMs: 60_000, batchSize: 1, maxActive: 1, client,
+    queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
+    operationsRepository: createOperationsRepository(database), qualityControlRepository: qualityRepository(0), qualityRetries: retries,
+    getMediaItems: () => [{ id: 1, title: "Retry", path: target.path, source: "radarr", status: "non-av1", codecNormalized: "h264", sizeBytes: 1000 }],
+    getStorageCapacity: () => ({ availableBytes: 100000, totalBytes: 1000000, blocker }),
+    now: () => "2026-12-24T19:00:00.000Z",
+  });
+  await service.run();
+  expect(offerFailedReplacements).not.toHaveBeenCalled();
+  blocker = null;
+  expect((await service.run()).lastSubmitted).toBe(1);
+  expect(retries.dispatch).toHaveBeenCalledWith("recovery:one");
+  expect(database.prepare("SELECT action, item_count FROM integration_audit WHERE action = 'offer-again'").all()).toEqual([{ action: "offer-again", item_count: 1 }]);
 });
 
 it("returns disabled automation settings coherently before the next tick", async () => {
@@ -987,7 +1183,7 @@ describe("native capacity and bounded retry admission", () => {
       path: `/Films/Retry ${index + 1}.mkv`, tdarrPath: `/mnt/media/Films/Retry ${index + 1}.mkv`,
       libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: "Transcode error" }));
     const client = tdarrClient(targets);
-    const retries = { candidates: vi.fn(() => targets.map(target => ({ media_id: target.id, external_run_id: `failed-${target.id}` }))),
+    const retries = { offerFailedReplacements: () => 0, candidates: vi.fn(() => targets.map(target => ({ media_id: target.id, external_run_id: `failed-${target.id}` }))),
       dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]["qualityRetries"]>;
     const operationsRepository = createOperationsRepository(database);
     const storage = vi.fn(() => ({ availableBytes: 100000, totalBytes: 1000000 }));
@@ -1095,7 +1291,7 @@ it("keeps fresh H.264 ahead of explicit HEVC recovery and preserves the one-job 
     tdarrPath: `/mnt/media/Films/Source ${id}.mkv`, libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: id === 100 ? "Transcode error" : null }));
   const client = tdarrClient(targets);
   const operationsRepository = createOperationsRepository(database);
-  const retries = { candidates: vi.fn(() => [{ media_id: 100, external_run_id: "recovery:one" }]),
+  const retries = { offerFailedReplacements: () => 0, candidates: vi.fn(() => [{ media_id: 100, external_run_id: "recovery:one" }]),
     dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]["qualityRetries"]>;
   const service = createTdarrAutomationService({ enabled: true, intervalMs: 60000, batchSize: 1, maxActive: 1, client,
     queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
@@ -1118,7 +1314,7 @@ it("hands a requeued second pass off as new work instead of matching its interru
   const client = tdarrClient(targets);
   const operationsRepository = createOperationsRepository(database);
   let handoffKey: string | undefined = undefined;
-  const retries = { candidates: vi.fn(() => operationsRepository.getUnresolvedConversionTargets().mediaIds.has(1) ? [] : [{ media_id: 1, external_run_id: "pass:1", source_path: targets[0]!.path, sourceTier: "",
+  const retries = { offerFailedReplacements: () => 0, candidates: vi.fn(() => operationsRepository.getUnresolvedConversionTargets().mediaIds.has(1) ? [] : [{ media_id: 1, external_run_id: "pass:1", source_path: targets[0]!.path, sourceTier: "",
     encoderPass: "svt-av1", encoderPassPriority: true, handoffKey }]), dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]["qualityRetries"]>;
   const service = createTdarrAutomationService({ enabled: true, intervalMs: 60000, batchSize: 1, maxActive: 1, client,
     queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
@@ -1139,7 +1335,7 @@ it("ranks a larger fresh source ahead of a smaller explicit recovery in the same
   const targets = [1, 100].map(id => ({ id, title: `Source ${id}`, path: `/Films/Source ${id}.mkv`,
     tdarrPath: `/mnt/media/Films/Source ${id}.mkv`, libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: id === 100 ? "Transcode error" : null }));
   const client = tdarrClient(targets);
-  const retries = { candidates: vi.fn(() => [{ media_id: 100, external_run_id: "recovery:small", sourceTier: "WEB-DL" }]),
+  const retries = { offerFailedReplacements: () => 0, candidates: vi.fn(() => [{ media_id: 100, external_run_id: "recovery:small", sourceTier: "WEB-DL" }]),
     dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]["qualityRetries"]>;
   const service = createTdarrAutomationService({ enabled: true, intervalMs: 60000, batchSize: 1, maxActive: 1, client,
     queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
@@ -1157,7 +1353,7 @@ it.each(["recovery:remux", "quality-remux"])("uses approved source-tier evidence
   const targets = [1, 100].map(id => ({ id, title: `Source ${id}`, path: `/Films/Source ${id}.mkv`,
     tdarrPath: `/mnt/media/Films/Source ${id}.mkv`, libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: id === 100 ? "Transcode error" : null }));
   const client = tdarrClient(targets);
-  const retries = { candidates: vi.fn(() => [{ media_id: 100, external_run_id: runId, sourceTier: "REMUX" }]),
+  const retries = { offerFailedReplacements: () => 0, candidates: vi.fn(() => [{ media_id: 100, external_run_id: runId, sourceTier: "REMUX" }]),
     dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]["qualityRetries"]>;
   const service = createTdarrAutomationService({ enabled: true, intervalMs: 60000, batchSize: 1, maxActive: 1, client,
     queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
@@ -1191,7 +1387,7 @@ it("admits higher-potential fresh H.264 work ahead of a lower-priority HEVC retr
     tdarrPath: "/mnt/media/Films/Batman.mkv", libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: "Transcode error" };
   const freshTarget: TdarrQueueTarget = { id: 1, title: "Fresh 0", path: "/Films/Fresh 0.mkv", tdarrPath: "/mnt/media/Films/Fresh 0.mkv", libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: null };
   const client = tdarrClient([freshTarget, target]);
-  const retries = { candidates: vi.fn(() => [{ media_id: 100, external_run_id: "batman-failed" }]),
+  const retries = { offerFailedReplacements: () => 0, candidates: vi.fn(() => [{ media_id: 100, external_run_id: "batman-failed" }]),
     dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]["qualityRetries"]>;
   const service = createTdarrAutomationService({ enabled: true, intervalMs: 60000, batchSize: 1, maxActive: 1, client,
     queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
@@ -1219,7 +1415,7 @@ it("shares the collection limit while higher-potential fresh candidates can disp
     tdarrPath: `/mnt/media/Series/Episode ${id}.mkv`, libraryId: "series", libraryName: "Series",
     indexed: true, tdarrDecision: id === 1 ? "Transcode error" : null }));
   const client = tdarrClient(targets);
-  const retries = { candidates: vi.fn(() => [{ media_id: 1, external_run_id: "retry-one" }]),
+  const retries = { offerFailedReplacements: () => 0, candidates: vi.fn(() => [{ media_id: 1, external_run_id: "retry-one" }]),
     dispatch: vi.fn(() => true), delivery: vi.fn() } as unknown as NonNullable<Parameters<typeof createTdarrAutomationService>[0]["qualityRetries"]>;
   const service = createTdarrAutomationService({ enabled: true, intervalMs: 60000, batchSize: 2, maxActive: 2, client,
     queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) },
@@ -1331,8 +1527,27 @@ it("stops a no-worker tick before projecting workspace candidates or heavy metri
   });
   getMetrics.mockClear();
 
-  await expect(service.run()).resolves.toMatchObject({ status: "attention", lastError: expect.stringMatching(/geen actieve verwerkingsworker/i) });
+  // Every node paused: the refusal carries the "paused" code, so the pause stays the one alert.
+  await expect(service.run()).resolves.toMatchObject({ status: "attention", lastError: expect.stringMatching(/geen actieve verwerkingsworker/i), lastErrorCode: "paused" });
   expect(getWorkspace).not.toHaveBeenCalled();
   expect(getMediaItems).not.toHaveBeenCalled();
   expect(getMetrics).not.toHaveBeenCalled();
+});
+
+describe("processing window", () => {
+  it("reads the window in Brussels time, also when the container clock runs in UTC", () => {
+    const previous = process.env.TZ;
+    process.env.TZ = "UTC";
+    try {
+      const window = { maintenanceStart: "01:00", maintenanceEnd: "07:00" };
+      // 00:30 UTC in winter is 01:30 in Brussels: inside the window.
+      expect(inMaintenanceWindow(window, new Date("2026-12-24T00:30:00Z"))).toBe(true);
+      // 06:30 UTC is 07:30 in Brussels: already closed.
+      expect(inMaintenanceWindow(window, new Date("2026-12-24T06:30:00Z"))).toBe(false);
+      // Summer time: 23:30 UTC on 30 June is 01:30 on 1 July in Brussels.
+      expect(inMaintenanceWindow(window, new Date("2026-06-30T23:30:00Z"))).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous;
+    }
+  });
 });

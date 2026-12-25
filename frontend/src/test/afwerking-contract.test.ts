@@ -61,7 +61,7 @@ describe("afwerking: layout contracts", () => {
   });
 
   it("wraps the note of a pipeline stage instead of cutting off a blocker reason", () => {
-    const css = read("src/components/ui/regiekamer.css");
+    const css = read("src/components/ui/ui.css");
     const note = bodies(css, ".ds-pipeline__note").join(" ");
     // "Geen verwerkingsworker beschikbaar" under "Klaar" was cut with an ellipsis at 1440 px.
     expect(note).not.toMatch(/text-overflow|white-space:\s*nowrap|overflow:\s*hidden|line-clamp/);
@@ -78,7 +78,7 @@ describe("afwerking: layout contracts", () => {
   });
 
   it("lets a pipeline stage fill its cell when the note of another stage wraps", () => {
-    const css = read("src/components/ui/regiekamer.css");
+    const css = read("src/components/ui/ui.css");
     // The cells of one row are equally tall; the link is the only child of its cell and stretches with it, so the
     // accent of the current stage and the hover background reach the bottom of the row.
     expect(last(bodies(css, ".ds-pipeline li"))).toMatch(/display:\s*grid/);
@@ -87,39 +87,29 @@ describe("afwerking: layout contracts", () => {
     expect(last(bodies(css, ".ds-pipeline__stage", "(max-width: 780px)"))).toMatch(/align-content:\s*center/);
   });
 
-  it("has no Meer details on Overzicht any more, and keeps posters at their size on a wide page", () => {
+  it("has no Meer details on Overzicht any more", () => {
     // Afwerking slice 5: the figures of "Meer details" moved to their own screens; its layout rules went with it.
+    // De plank (task 5) replaced the poster row of Net binnen by the shelf, so its rule is gone.
     const css = read("src/components/OverviewWorkspace.css");
     expect(css).not.toMatch(/\.ov-more|overview-context-grid/);
     expect(read("src/components/OverviewPartsRegie.css").trim()).toBe("");
-    // The poster row fills from the left instead of stretching each poster across a 1600 px page.
-    expect(last(bodies(css, ".ov-shelf"))).toMatch(/grid-template-columns:\s*repeat\(auto-fill, minmax\(92px, 128px\)\)/);
     // A Te doen line is one line on a wide screen: the title is cut with an ellipsis, it may wrap on a phone.
     expect(last(bodies(css, ".ov-todo__title"))).toMatch(/white-space:\s*nowrap/);
     expect(last(bodies(css, ".ov-todo__title", "(max-width: 780px)"))).toMatch(/white-space:\s*normal/);
   });
 
   it("shows the tabs of Verwerking on a phone as one row that scrolls inside its own container", () => {
-    const css = read("src/components/ProcessingWorkspace.css");
-    const phone = "(max-width: 780px)";
-    const list = last(bodies(css, ".processing-workspace-tabs .detail-tabs", phone));
-    // Five tabs were a bare two-column list with one odd one out.
+    const css = read("src/components/SharedPartsRegie.css");
+    const list = last(bodies(css, ".detail-tabs"));
     expect(list).toMatch(/display:\s*flex;[^}]*flex-wrap:\s*nowrap/);
     expect(list).toMatch(/max-width:\s*100%;[^}]*overflow-x:\s*auto/);
-    expect(list).toMatch(/border:\s*1px solid var\(--ds-line\);[^}]*border-radius:\s*var\(--ds-radius-sm\)/);
-    expect(css).not.toMatch(/\.detail-tab:last-child|grid-template-columns:\s*repeat\(2/);
-    const tab = last(bodies(css, ".processing-workspace-tabs .detail-tab", phone));
-    expect(tab).toMatch(/flex:\s*0 0 auto;[^}]*min-height:\s*var\(--ds-tap-target\);[^}]*white-space:\s*nowrap/);
+    expect(last(bodies(css, ".app-shell .detail-tab"))).toMatch(/flex:\s*0 0 auto;[^}]*white-space:\s*nowrap/);
+    expect(last(bodies(css, ".app-shell .detail-tab", "(max-width: 780px)"))).toMatch(/min-height:\s*var\(--ds-tap-target\)/);
     expect(read("src/design/tokens.css")).toMatch(/--ds-tap-target:\s*44px/);
-    // The chosen tab as in the other segmented controls of the system: raised and underlined, not colour alone.
-    const chosen = last(bodies(css, ".processing-workspace-tabs .detail-tab[aria-selected=\"true\"]", phone));
-    const segment = last(bodies(read("src/components/LibraryWorkspaceRegie.css"), ":is(.bib-list, .bib-filters) .bib-seg :is(button[aria-pressed=\"true\"], a[aria-current=\"page\"])"));
-    for (const declaration of ["background: var(--ds-raised)", "color: var(--ds-text)", "box-shadow: inset 0 -2px 0 var(--ds-accent)"]) {
-      expect(segment).toContain(declaration);
-      expect(chosen).toContain(declaration);
-    }
+    // The chosen tab as every chosen filter of the app: ink words in an ink frame, not colour alone.
+    expect(last(bodies(css, ".app-shell .detail-tab[aria-selected=\"true\"]"))).toMatch(/color:\s*var\(--ds-text\);[^}]*box-shadow:\s*inset 0 0 0 1px var\(--ds-text\)/);
     // A focused tab draws its ring inside the row, where the scroll container cannot clip it.
-    expect(last(bodies(css, ".processing-workspace-tabs .detail-tab[aria-selected=\"true\"]:focus-visible", phone))).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--ds-accent\)/);
+    expect(last(bodies(css, ".app-shell .detail-tab:focus-visible"))).toMatch(/box-shadow:\s*inset 0 0 0 3px var\(--ds-accent\)/);
     // The tab list is the tablist of SegmentedTabs, which marks the chosen tab with aria-selected.
     expect(read("src/components/SegmentedTabs.tsx")).toMatch(/aria-selected=\{isActive\}/);
   });
@@ -152,12 +142,12 @@ describe("afwerking: layout contracts", () => {
     expect(bodies(css, ".route-header .ds-page-header")).toEqual([]);
   });
 
-  it("folds the library filters behind one button on a phone and changes nothing wider", () => {
+  it("keeps secondary filters behind a button and keeps mobile filtering available", () => {
     const css = read("src/components/LibraryWorkspaceRegie.css");
     const phone = "(max-width: 780px)";
-    // Wider than a phone the button does not exist and the wrappers give their controls to the row as before.
-    expect(last(bodies(css, ".bib-filters .bib-filters__toggle"))).toMatch(/display:\s*none/);
-    expect(last(bodies(css, ".bib-filters__more"))).toMatch(/display:\s*contents/);
+    // The filter drawer is available at every width, the sort controls keep their own layout.
+    expect(last(bodies(css, ".bib-filters .bib-filters__toggle"))).toMatch(/display:\s*inline-flex/);
+    expect(last(bodies(css, ".bib-filters__more:not(.bib-sort)"))).toMatch(/display:\s*contents/);
     expect(bodies(css, ".bib-filters__more", "(max-width: 1180px)").join(" ")).not.toMatch(/display/);
     // On a phone: the button shows, and while it is closed the filters, refinements, chips and reset are hidden.
     expect(last(bodies(css, ".bib-filters .bib-filters__toggle", phone))).toMatch(/display:\s*inline-flex/);
@@ -168,13 +158,13 @@ describe("afwerking: layout contracts", () => {
     expect(last(bodies(css, ".bib-field--search", phone))).not.toMatch(/flex-basis:\s*100%/);
   });
 
-  it("folds the Kwaliteit filters behind one button on a phone, keeps the decision tabs and search, and changes nothing wider", () => {
+  it("keeps the Kwaliteit search available and offers secondary views behind Filters at every width", () => {
     const css = read("src/components/QualityWorkspaceRegie.css");
     const phone = "(max-width: 780px)";
-    // One row wider than a phone: the button does not exist and the wrappers give their controls to the row.
-    expect(last(bodies(css, ".kw .kw-filters__toggle"))).toMatch(/display:\s*none/);
-    expect(last(bodies(css, ".kw-filters__more"))).toMatch(/display:\s*contents/);
-    expect(last(bodies(css, ".kw-filters__row"))).toMatch(/flex-wrap:\s*wrap;[^}]*align-items:\s*end/);
+    expect(last(bodies(css, ".kw .kw-filters__toggle"))).toMatch(/display:\s*inline-flex/);
+    expect(last(bodies(css, ".kw-filters__more"))).toMatch(/display:\s*flex;[^}]*flex-wrap:\s*wrap/);
+    expect(last(bodies(css, ".kw-filters__row"))).toMatch(/flex-wrap:\s*wrap;[^}]*align-items:\s*center/);
+    expect(last(bodies(css, ".kw-filters:not(.kw-filters--open) :is(.kw-filters__views, .kw-filters__more, .kw-filters__row > .kw-chips)"))).toMatch(/display:\s*none/);
     expect(bodies(css, ".kw-filters__more", "(max-width: 1180px)").join(" ")).not.toMatch(/display/);
     // On a phone: the button shows; while it is closed the segments, sorting, Meer filters and active filters are hidden.
     expect(last(bodies(css, ".kw .kw-filters__toggle", phone))).toMatch(/display:\s*inline-flex/);
@@ -185,7 +175,7 @@ describe("afwerking: layout contracts", () => {
     // with the button and grows without a literal width.
     expect(last(bodies(css, ".kw-filters__row > .kw-chips", phone))).toMatch(/overflow-x:\s*auto/);
     expect(last(bodies(css, ".kw-filters__views", phone))).toMatch(/flex:\s*1 1 100%;[^}]*overflow-x:\s*auto/);
-    expect(last(bodies(css, ".kw-filters__views"))).toMatch(/display:\s*contents/);
+    expect(bodies(css, ".kw-filters__views").join(" ")).toMatch(/display:\s*flex;[^}]*flex-wrap:\s*wrap/);
     expect(last(bodies(css, ".kw-field.kw-field--search", phone))).toMatch(/flex:\s*1 1 0/);
     // No compensation below the 44 px tap target on a phone.
     expect(bodies(css, ".kw .kw-filters .kw-seg button", phone).join(" ")).not.toMatch(/- 2px/);
@@ -219,19 +209,19 @@ describe("afwerking: layout contracts", () => {
     expect(last(bodies(read("src/components/QualityWorkspaceRegie.css"), ".kw .ds-rows .ds-tag"))).toMatch(/white-space:\s*normal;[^}]*overflow-wrap:\s*normal/);
   });
 
-  it("puts the three activity figures of Inzichten on one grid with the same gaps and the same edge", () => {
+  it("puts the two activity figures of Inzichten on one grid with the same gaps and the same edge", () => {
     const css = read("src/components/StatisticsPartsRegie.css");
-    // Afwerking slice 4: the saving, the conversions and the average are key figures only; three figures stay here.
-    expect(read("src/components/StatisticsWorkspace.tsx").match(/<Stat label=/g)).toHaveLength(3);
+    // Afwerking slice 4: the saving, the conversions and the average are key figures only. Since 2026-12-23 failed
+    // attempts are a note under Voltooid, so two figures stay here.
+    expect(read("src/components/StatisticsWorkspace.tsx").match(/<Stat label=/g)).toHaveLength(2);
     const row = last(bodies(css, ".stats-metric-row"));
-    expect(row).toMatch(/grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
+    expect(row).toMatch(/grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/);
     expect(row).toMatch(/gap:\s*var\(--ds-space-4\)/);
     // Every figure has the same padding and the same hairline: no rule for the first one or for the ones after it.
-    expect(last(bodies(css, ".stats-metric"))).toMatch(/padding:\s*0 0 0 var\(--ds-space-3\);[^}]*border-left:\s*1px solid var\(--ds-line-soft\)/);
-    expect(css).not.toMatch(/\.stats-metric:first-child|\.stats-metric \+ \.stats-metric/);
-    // On a phone: one column, each figure under a hairline.
-    expect(last(bodies(css, ".stats-metric-row", "(max-width: 780px)"))).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\);[^}]*gap:\s*0/);
-    expect(last(bodies(css, ".stats-metric", "(max-width: 780px)"))).toMatch(/padding:\s*var\(--ds-space-2\) 0;[^}]*border-left:\s*0;[^}]*border-top:\s*1px solid var\(--ds-line-soft\)/);
+    // One rule draws the key figures of every strip of Inzichten, on a phone too.
+    const figures = read("src/components/LedgerWorkspaceRegie.css");
+    expect(figures).toMatch(/\.gs-insights :is\(\.gs-tile, \.stats-metric, [^{]*\{[^}]*padding:\s*0 0 0 var\(--ds-space-3\);[^}]*border-left:\s*1px solid var\(--ds-line-soft\)/);
+    expect(css + figures).not.toMatch(/\.stats-metric:first-child|\.stats-metric \+ \.stats-metric/);
   });
 
   it("never leaves an orphan in the key figures or the funnel of Inzichten", () => {
@@ -265,6 +255,23 @@ describe("afwerking: layout contracts", () => {
     expect(css).not.toMatch(/\.stats-sections > \.stats-panel--evidence/);
   });
 
+  it("draws the freed space over the full width and an unmeasured day as a baseline, never as a bar", () => {
+    const css = read("src/components/StatisticsPartsRegie.css");
+    expect(last(bodies(css, ".stats-gain"))).toMatch(/grid-column:\s*1 \/ -1/);
+    // Hybride v3: the rest is a quiet raised fill in the text colour; what came free is marked by an emerald edge and
+    // stands on the canvas, never filled.
+    expect(last(bodies(css, ".stats-gain__rest"))).toMatch(/background:\s*var\(--ds-raised\);[^}]*color:\s*var\(--ds-text\)/);
+    expect(last(bodies(css, ".stats-gain__free"))).toMatch(/border-left:\s*2px solid var\(--ds-accent\)/);
+    expect(last(bodies(css, ".stats-gain__free"))).not.toMatch(/background:(?!\s*var\(--ds-canvas\);)/);
+    // Each day is a button over the full height of the chart, so a low day is as easy to hit as a high one.
+    expect(last(bodies(css, ".stats-day"))).toMatch(/height:\s*100%/);
+    expect(last(bodies(css, ".stats-day--unmeasured::after"))).toMatch(/height:\s*0;[^}]*border-top:\s*2px dashed/);
+    // Geschiedenis: the outline is the source and the fill what is left of it, on the same line.
+    const history = read("src/components/LedgerWorkspaceRegie.css");
+    expect(last(bodies(history, ".gs-measure"))).toMatch(/border:\s*1px solid var\(--ds-text-subtle\)/);
+    expect(last(bodies(history, ".gs-measure__fill"))).toMatch(/height:\s*100%;[^}]*background:\s*var\(--ds-text-subtle\)/);
+  });
+
   it("lays the sections of Inzichten out in two columns on a wide screen and one below", () => {
     const css = read("src/components/StatisticsPartsRegie.css");
     expect(last(bodies(css, ".stats-sections"))).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\)/);
@@ -276,11 +283,11 @@ describe("afwerking: layout contracts", () => {
 
   it("lays the four counters of a series out four across or two by two, never three and an orphan", () => {
     const css = read("src/components/LibraryWorkspaceRegie.css");
-    const rule = last(bodies(css, ":is(.bib-side, .bib-drawer) .bib-detail .detail-panel--series .series-stats"));
+    const rule = last(bodies(css, ".bib-drawer .bib-detail .detail-panel--series .series-stats"));
     // Behaviour, not the expression: the row has a fixed number of tracks and every counter spans a whole
     // number of them, so a row holds tracks / span counters at any width. The span changes at one width of
     // the row itself (a container query), never gradually.
-    const panel = ":is(.bib-side, .bib-drawer) .bib-detail .detail-panel--series";
+    const panel = ".bib-drawer .bib-detail .detail-panel--series";
     expect(rule).not.toMatch(/auto-fit|auto-fill|clamp\(/);
     expect(rule).toMatch(/container-type:\s*inline-size/);
     const tracks = Number(/grid-template-columns:\s*repeat\((\d+), minmax\(0, 1fr\)\)/.exec(rule)?.[1]);
@@ -307,14 +314,6 @@ describe("afwerking: layout contracts", () => {
   });
 });
 
-describe("review of the polish round", () => {
-  it("lets the step under a Net binnen poster wrap instead of cutting a label that asks for action", () => {
-    const css = read("src/components/OverviewWorkspace.css");
-    const rules = bodies(css, ".ov-shelf__state").join(" ");
-    expect(rules).toMatch(/white-space:\s*normal/);
-  });
-});
-
 describe("afwerking slice 1: page frame", () => {
   it("centres every page in one column of at most --ds-page-max and lines the top bar up with it", () => {
     expect(read("src/design/tokens.css")).toMatch(/--ds-page-max:\s*1600px;/);
@@ -338,18 +337,40 @@ describe("afwerking slice 1: page frame", () => {
 });
 
 describe("afwerking slice 6: seasons and recent events", () => {
-  it("keeps the old series row card out of a season row: no 58 px height, no hover background", () => {
-    const css = read("src/components/MediaDetailRegie.css");
-    const row = ".detail-panel--series .episode-season__rows .episode-list__row";
-    expect(last(bodies(css, row))).toMatch(/min-height:\s*0/);
-    expect(last(bodies(css, `${row}:hover`))).toMatch(/background:\s*transparent/);
-  });
+  // The season rows of a series gave way to a shelf per season (De plank, task 6); task 11 removed their styles.
 
   it("draws the recent-event groups with the fold marker and without the native one", () => {
     const css = read("src/components/SettingsWorkspaceRegie.css");
     expect(last(bodies(css, ".ins-recent__group > summary"))).toMatch(/list-style:\s*none/);
-    expect(css).toMatch(/:is\([^)]*\.ins-recent__group[^)]*\) > summary::before/);
-    expect(css).toMatch(/:is\([^)]*\.ins-recent__group[^)]*\)\[open\] > summary::before/);
-    expect(css).toMatch(/:is\([^)]*\.ins-recent__group[^)]*\) > summary::-webkit-details-marker/);
+    // One marker for every fold-out of the app: it turns when the group opens.
+    const ui = read("src/components/ui/ui.css");
+    expect(ui).toMatch(/\.app-shell summary::before \{[^}]*rotate\(-45deg\)/);
+    expect(ui).toMatch(/\.app-shell details\[open\] > summary::before \{[^}]*rotate\(45deg\)/);
+    expect(ui).toMatch(/\.app-shell summary::-webkit-details-marker \{ display: none; \}/);
+  });
+  it("draws a recommended decision under a title in the calmer amber, not in the red of a required one", () => {
+    const body = bodies(read("src/components/QualityWorkspaceRegie.css"), ".kw-next .ds-tag--warning").join(";");
+    // Mixed with the text colour so it stays readable as small text in the light and high-contrast themes too.
+    expect(body).toMatch(/color:\s*color-mix\(in srgb,\s*var\(--ds-amber\)\s*60%,\s*var\(--ds-text\)\)/);
+    expect(body).not.toMatch(/--ds-danger|--ds-warning/);
+  });
+
+  it("draws decision tags and the split as quiet text buttons with a focus ring, and keeps the shelf caption's tags in a row", () => {
+    const css = read("src/components/QualityWorkspaceRegie.css");
+    // Two classes and the element, so the legacy `.dashboard button` rule loaded later does not win.
+    const reset = bodies(css, ".kw :is(.kw-next, .kw-split) button").join(";");
+    expect(reset).toMatch(/all:\s*unset/);
+    expect(reset).toMatch(/cursor:\s*pointer/);
+    expect(bodies(css, ".kw :is(.kw-next, .kw-split) button:focus-visible").join(";")).toMatch(/box-shadow:\s*var\(--ds-focus\)/);
+    // Only the explanation takes the full width under the shelf; the tags inside it no longer do.
+    expect(bodies(css, ".kw-shelf__caption span")).toEqual([]);
+    expect(bodies(css, ".kw-shelf__caption > span").join(";")).toMatch(/flex:\s*1 0 100%/);
+  });
+
+  it("lets a long decision tag wrap inside its poster card instead of running over the edge", () => {
+    const css = read("src/components/QualityWorkspaceRegie.css");
+    expect(bodies(css, ".kw-next .ds-tag").join(";")).toMatch(/white-space:\s*normal[^}]*height:\s*auto/);
+    // A flex item does not shrink below its content without this.
+    expect(bodies(css, ".kw :is(.kw-next, .kw-split) button").join(";")).toMatch(/min-width:\s*0/);
   });
 });

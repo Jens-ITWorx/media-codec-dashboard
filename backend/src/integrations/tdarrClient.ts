@@ -3,6 +3,7 @@ import { z } from "zod";
 import { mapMediaPath, normalizeMediaPath, pathIsInside, type PathMapping } from "../domain/pathMappings";
 import type { PreservationReasonCode } from "../domain/preservation";
 import { tdarrFlowIdentity } from "../domain/tdarrFlowIdentity";
+import { explainRefusedRedirect } from "./redirectRefusal";
 
 const statusSchema = z.object({
   status: z.string(),
@@ -138,7 +139,7 @@ export type TdarrProblem = {
   startedAt: string;
   completedAt: string | null;
   durationSeconds: number | null;
-  reasonCode: "webhook-timeout" | "quality-threshold" | "quality-gate" | "source-changed" | "quality-analysis" | "arr-notify" | "encoder" | "source-damaged" | "source-irregular" | "cancelled" | "unknown";
+  reasonCode: "webhook-timeout" | "quality-threshold" | "quality-gate" | "source-changed" | "quality-analysis" | "arr-notify" | "encoder" | "source-damaged" | "source-irregular" | "storage-full" | "gpu-memory" | "cancelled" | "unknown";
   summary: string;
   technicalDetail: string | null;
   action: string;
@@ -202,7 +203,8 @@ export type TdarrClient = {
 
 // Raise when classifyProblem changes meaning, so stored causes are re-checked.
 // 5 (14 Nov 2026): only input-side decoder/demuxer lines count as source damage.
-export const FAILURE_CLASSIFIER_VERSION = 5;
+// 7 (24 Dec 2026): a full graphics card is no longer reported as an encoder failure.
+export const FAILURE_CLASSIFIER_VERSION = 7;
 
 export type TdarrFailureCause = Pick<TdarrProblem, "jobId" | "reasonCode" | "summary" | "technicalDetail" | "action"> & { startedAt: string };
 
@@ -287,6 +289,14 @@ export function createGpuTelemetryCache(
   };
 }
 
+/**
+ * How long the first GPU-Hot measurement may take. GPU-Hot starts its monitor loop and nvidia-smi only when a client
+ * connects; under encoder load that first sample was measured at up to 2.7 s (18 Dec 2026), which the former 2.5 s
+ * limit turned into a false "NVIDIA-GPU niet beschikbaar" blocker. A monitor that reports no valid device still blocks
+ * at once; only a slow answer gets more time.
+ */
+export const GPU_TELEMETRY_TIMEOUT_MS = 6_000;
+
 async function readGpuTelemetry(url: string | null | undefined): Promise<GpuTelemetry> {
   if (!url) return { configured: false, available: false, updatedAt: null, devices: [], error: null };
   return new Promise((resolve) => {
@@ -299,7 +309,7 @@ async function readGpuTelemetry(url: string | null | undefined): Promise<GpuTele
       resolve(value);
     };
     const socket = new WebSocket(url);
-    const timer = setTimeout(() => finish({ configured: true, available: false, updatedAt: null, devices: [], error: "GPU-telemetrie reageerde niet tijdig" }), 2_500);
+    const timer = setTimeout(() => finish({ configured: true, available: false, updatedAt: null, devices: [], error: "GPU-telemetrie reageerde niet tijdig" }), GPU_TELEMETRY_TIMEOUT_MS);
     socket.onerror = () => finish({ configured: true, available: false, updatedAt: null, devices: [], error: "GPU-telemetrie is niet bereikbaar" });
     socket.onmessage = (event) => {
       try {
@@ -455,6 +465,17 @@ function classifyProblem(status: string, reportText: string | null): Pick<TdarrP
     status: "cancelled", reasonCode: "cancelled", summary: "De verwerking werd geannuleerd voordat een veilig eindresultaat was bereikt.", technicalDetail,
     action: "Controleer of dit bewust gebeurde; bied het bestand anders opnieuw aan nadat de worker en vrije schijfruimte zijn nagekeken.",
   };
+  // Before every other cause: a full disk also breaks the encoder, the reporter and the replacement, and none of those is to blame.
+  // FFmpeg's own output lines start with a bracket ("[out#0/matroska @ ..]"), which the message filter above skips.
+  const outputLines = (reportText ?? "").split(/\r?\n/)
+    .map(line => line.replace(/^\S+\s+\S+:Node\[[^\]]*\]:Worker\[[^\]]*\]:/, "").replace(/^\S+Z\s+/, "").trim())
+    .filter(line => line.length < 1500 && /^\[(?:out#|[vas]ost#|matroska|mp4)/i.test(line));
+  const diskFull = [...messages, ...outputLines].find(line => /\bENOSPC: no space left on device|(?:^|[:\s])No space left on device\b/i.test(line));
+  if (diskFull) return {
+    status: "error", reasonCode: "storage-full", summary: "De schijf was vol; het origineel is niet vervangen.",
+    technicalDetail: redactSecrets(diskFull.replace(/^\S+Z\s+/, "").slice(0, 900)),
+    action: "Maak ruimte vrij op de pool of schijven van de mediamap. Daarna wordt het bestand vanzelf opnieuw aangeboden, hooguit twee keer.",
+  };
   if (lower.includes("webhook") && (lower.includes("timed out") || lower.includes("timeout"))) return {
     status: "error", reasonCode: "webhook-timeout", summary: "De encodeflow kon het kwaliteitsresultaat niet tijdig aan Media Fidelity melden.", technicalDetail,
     action: "Controleer de dashboardverbinding en webhookbereikbaarheid. Het bronbestand is veilig behouden en kan daarna opnieuw worden aangeboden.",
@@ -529,17 +550,39 @@ function classifyProblem(status: string, reportText: string | null): Pick<TdarrP
   // A flow that reaches the failure reporter without its own message after FFmpeg
   // itself failed is an encoder failure, not a quality decision.
   const ffmpegFailure = messages.filter(line => /Running FFmpeg failed|Error: FFmpeg failed|Conversion failed!|Empty output stream/i.test(line));
-  if (/Media Fidelity failure recorded: tdarr-flow-failed/i.test(errorText) && ffmpegFailure.length > 0) {
+  if (/failure recorded: ffmpeg-encode-failed/i.test(errorText) || (/failure recorded: tdarr-flow-failed/i.test(errorText) && ffmpegFailure.length > 0)) {
+    // Other programs share the graphics card. Only FFmpeg's own lines count ("[av1_nvenc @ ..] ..."), not plugin code.
+    const gpuMemoryFull = (reportText ?? "").split(/\r?\n/)
+      .map(line => line.replace(/^\S+\s+\S+:Node\[[^\]]*\]:Worker\[[^\]]*\]:/, "").replace(/^\S+Z\s+/, "").trim())
+      .find(line => line.length < 1500 && /^\[\w+ @ [^\]]+\].*(?:CUDA_ERROR_OUT_OF_MEMORY|(?:InitializeEncoder|OpenEncodeSession(?:Ex)?) failed: out of memory)/i.test(line));
+    if (gpuMemoryFull) return {
+      status: "error", reasonCode: "gpu-memory", summary: "Het geheugen van de grafische kaart was vol, dus de omzetting kon niet starten. Het origineel is niet vervangen.",
+      technicalDetail: redactSecrets(gpuMemoryFull.slice(0, 900)),
+      action: "Aan het bestand mankeert niets. Het wordt later vanzelf opnieuw aangeboden, hooguit zes keer. Gebeurt dit vaak, kijk dan welke programma's de grafische kaart bezet houden.",
+    };
     const emptyStreams = ffmpegFailure.filter(line => /Empty output stream/i.test(line)).length;
     return {
       status: "error", reasonCode: "encoder",
       summary: emptyStreams > 0
         ? "FFmpeg stopte omdat uitvoerstreams leeg bleven (zoals lettertype-bijlagen); het origineel is niet vervangen."
         : "De encoder of mediaverwerking is technisch mislukt.",
-      technicalDetail: redactSecrets(`${ffmpegFailure.filter(line => !/Empty output stream/i.test(line)).slice(-2).join(" · ")}${emptyStreams > 0 ? ` · ${emptyStreams}× Empty output stream` : ""}`.slice(0, 900)),
+      technicalDetail: ffmpegFailure.length === 0 ? technicalDetail
+        : redactSecrets(`${ffmpegFailure.filter(line => !/Empty output stream/i.test(line)).slice(-2).join(" · ")}${emptyStreams > 0 ? ` · ${emptyStreams}× Empty output stream` : ""}`.slice(0, 900)),
       action: "Dit is een technische encodefout, geen kwaliteitsoordeel. Controleer de streams van de bron voordat je opnieuw probeert.",
     };
   }
+  if (/failure recorded: source-corrupt/i.test(errorText)) return {
+    status: "error", reasonCode: "source-damaged", summary: "De bron is beschadigd: ffprobe kon het bestand niet foutloos lezen. Het origineel is niet vervangen.", technicalDetail, action: sourceAction,
+  };
+  const gpuUnavailable = messages.find(line => /webhook overgeslagen wegens GPU\/CUDA-infrastructuurfout/i.test(line));
+  if (gpuUnavailable) return {
+    status: "error", reasonCode: "encoder", summary: "De GPU was niet beschikbaar; er is niets omgezet en het bestand kan later opnieuw.", technicalDetail: gpuUnavailable.slice(0, 900),
+    action: "Controleer of de Tdarr-node de GPU ziet. Aan het bestand zelf mankeert niets.",
+  };
+  if (/Media Fidelity failure recorded: replacement-failed/i.test(errorText)) return {
+    status: "error", reasonCode: "unknown", summary: "De omzetting was goedgekeurd, maar het origineel kon niet worden vervangen; het is behouden.", technicalDetail,
+    action: "Controleer de vrije ruimte en de rechten van de mediamap. Daarna wordt het bestand vanzelf opnieuw aangeboden, hooguit twee keer.",
+  };
   if (/Media Fidelity failure recorded:/i.test(errorText)) return {
     status: "error", reasonCode: "quality-gate", summary: "De kwaliteitsbeveiliging heeft de flow bewust gestopt; het bronbestand is niet vervangen.", technicalDetail,
     action: "Open het kwaliteitsrapport en controleer de vastgelegde reden voordat je opnieuw probeert.",
@@ -574,6 +617,7 @@ export function createTdarrClient(options: TdarrClientOptions): TdarrClient {
     try {
       const response = await fetchImpl(`${baseUrl}${path}`, {
         ...init,
+        redirect: "error",
         signal: controller.signal,
         headers: {
           ...(init.body ? { "content-type": "application/json" } : {}),
@@ -585,7 +629,7 @@ export function createTdarrClient(options: TdarrClientOptions): TdarrClient {
       return await readBoundedResponse(response);
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") throw new Error("Tdarr request timed out", { cause: error });
-      throw error;
+      throw explainRefusedRedirect(error, "Tdarr");
     } finally {
       clearTimeout(timeout);
     }

@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
-import { apiFetch, readApiJson } from "../lib/auth";
+import { useAwaitingSignal } from "../hooks/useAwaitingSignal";
 import { countWords, formatCount } from "../lib/formatters";
+import { setTdarrNodePaused } from "../lib/tdarrNodePause";
 import { tdarrNodeLabel, tdarrNodeName } from "../lib/tdarrStatus";
 import type { TdarrWorkspace } from "../lib/types";
 
@@ -10,30 +11,26 @@ type Node = NonNullable<TdarrWorkspace["nodes"]>[number];
 // The rule for Tdarr's "Node Name" placeholder lives in lib/tdarrStatus.ts, shared with the running-task labels.
 export { tdarrNodeLabel };
 
-export function TdarrNodeControls({ tdarr }: { tdarr: TdarrWorkspace | null | undefined }) {
-  const [nodes, setNodes] = useState<Node[]>(tdarr?.nodes ?? []);
+/**
+ * Pauses or resumes a Tdarr node. The nodes shown are always those of the signal: after a confirmed change it asks
+ * the signal to be read again (`onMutated`), and that node's button waits until the next snapshot arrives.
+ */
+export function TdarrNodeControls({ onMutated, tdarr }: { onMutated?: () => void; tdarr: TdarrWorkspace | null | undefined }) {
+  const nodes = tdarr?.nodes ?? [];
   const [busyNodeId, setBusyNodeId] = useState<string | null>(null);
   const [confirmNodeId, setConfirmNodeId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
-
-  useEffect(() => { setNodes(tdarr?.nodes ?? []); }, [tdarr?.nodes]);
+  const awaiting = useAwaitingSignal(tdarr);
 
   async function setNodePaused(nodeId: string, paused: boolean) {
     setBusyNodeId(nodeId);
     setMessage(null);
     try {
-      const response = await apiFetch(`/api/operations/tdarr/nodes/${encodeURIComponent(nodeId)}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ paused }),
-      });
-      const payload = await readApiJson<{ node?: Node; error?: string }>(response, "Tdarr gaf geen bruikbare nodestatus terug");
-      if (!response.ok || !payload.node || payload.node.id !== nodeId || payload.node.paused !== paused) {
-        throw new Error(payload.error ?? "De nodestatus kon niet worden bevestigd.");
-      }
-      setNodes((current) => current.map((node) => node.id === nodeId ? payload.node! : node));
+      const node = await setTdarrNodePaused(nodeId, paused);
       setConfirmNodeId(null);
-      setMessage({ text: paused ? `${tdarrNodeLabel(payload.node)} is gepauzeerd. Lopende taken mogen afronden.` : `${tdarrNodeLabel(payload.node)} is hervat. Tdarr kan opnieuw taken starten.`, error: false });
+      awaiting.begin(nodeId);
+      onMutated?.();
+      setMessage({ text: paused ? `${tdarrNodeLabel(node)} is gepauzeerd. Lopende taken mogen afronden.` : `${tdarrNodeLabel(node)} is hervat. Tdarr kan opnieuw taken starten.`, error: false });
     } catch (error) {
       setMessage({ text: error instanceof Error ? error.message : "De Tdarr-node kon niet worden bijgewerkt.", error: true });
     } finally {
@@ -56,8 +53,8 @@ export function TdarrNodeControls({ tdarr }: { tdarr: TdarrWorkspace | null | un
               <button className="processing-manage-button" disabled={busyNodeId !== null} onClick={() => setConfirmNodeId(null)} type="button">Annuleer</button>
             </div>
           ) : (
-            <button className="processing-manage-button" disabled={busyNodeId !== null} onClick={() => setConfirmNodeId(node.id)} type="button">
-              {busyNodeId === node.id ? "Bijwerken…" : node.paused ? "Hervat node" : "Pauzeer node"}
+            <button className="processing-manage-button" disabled={busyNodeId !== null || awaiting.pendingKey === node.id} onClick={() => setConfirmNodeId(node.id)} type="button">
+              {busyNodeId === node.id || awaiting.pendingKey === node.id ? "Bijwerken…" : node.paused ? "Hervat node" : "Pauzeer node"}
             </button>
           )}
         </article>

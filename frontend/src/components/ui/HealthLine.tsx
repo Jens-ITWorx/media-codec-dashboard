@@ -2,7 +2,7 @@ import type { MouseEvent } from "react";
 import { Check, CircleAlert, TriangleAlert, type LucideIcon } from "lucide-react";
 
 import { Icon } from "./index";
-import "./regiekamer.css";
+import "./ui.css";
 
 export type HealthItem = { href?: string; key: string; label: string; tone: "ok" | "warning" | "danger" };
 

@@ -152,6 +152,41 @@ describe("Codec Lab", () => {
     expect(fetcher.mock.calls[0]![1].method ?? "GET").toBe("GET");
   });
 
+  it("puts only trials of the same sample on one shelf: equal height, the width is the output size", async () => {
+    const trial = (id: string, sha: string, codec: string, sizeBytes: number, sampleId = "open-sample-a") => ({
+      ...fixture, experimentId: id, sample: { ...fixture.sample, id: sampleId, sha256: sha.repeat(64) },
+      encoder: { ...fixture.encoder, codec }, output: { ...fixture.output, sizeBytes },
+    });
+    const experiments = [
+      trial("a-av1", "a", "av1", 125_000_000),
+      trial("c-av1", "c", "av1", 90_000_000, "sample-c"),
+      trial("a-hevc", "a", "hevc", 250_000_000),
+      // The same name, another source: not the same fragment, so not the same shelf.
+      trial("d-h264", "d", "h264", 400_000_000),
+    ];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ experiments })));
+    render(<CodecLabRoute />);
+    await screen.findAllByRole("article");
+    const shelves = screen.getAllByRole("list", { name: /^Fragment / });
+    expect(shelves).toHaveLength(3);
+    const trials = (shelf: HTMLElement) => within(shelf).getAllByRole("listitem");
+    const [first, second, third] = shelves as [HTMLElement, HTMLElement, HTMLElement];
+    expect(first).toHaveAccessibleName(`Fragment open-sample-a, SHA-256 ${"a".repeat(12)}: breedte is de bestandsgrootte`);
+    expect(trials(first).map((item) => item.textContent)).toEqual(["AV1125 MB", "HEVC250 MB"]);
+    const bar = (item: HTMLElement) => item.querySelector<HTMLElement>(".codec-lab__bar")!;
+    // One scale per shelf: the largest trial of this sample is the full width.
+    expect(bar(trials(first)[0]!)).toHaveStyle({ width: "50%" });
+    expect(bar(trials(first)[1]!)).toHaveStyle({ width: "100%" });
+    // The height is the same for every trial: only the width carries the size.
+    for (const item of [...trials(first), ...trials(second), ...trials(third)]) expect(bar(item).style.height).toBe("");
+    expect(trials(second)).toHaveLength(1);
+    expect(bar(trials(second)[0]!)).toHaveStyle({ width: "100%" });
+    expect(trials(third)).toHaveLength(1);
+    expect(third).toHaveAccessibleName(`Fragment open-sample-a, SHA-256 ${"d".repeat(12)}: breedte is de bestandsgrootte`);
+    // The trials themselves stay, each with all its measurements.
+    expect(screen.getAllByRole("article")).toHaveLength(4);
+  });
+
   it("treats request and malformed response failures as errors and can retry to the empty state", async () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 503 }))

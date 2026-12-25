@@ -235,6 +235,37 @@ describe("GET /api/platform/quality", () => {
     });
   });
 
+  it("counts a title's decisions per label, so an AV1 file and a plain source to replace are two tags, not one", () => {
+    const directory = mkdtempSync(join(tmpdir(), "media-quality-labels-"));
+    temporaryDirectories.push(directory);
+    const reportPath = join(directory, "quality.json");
+    writeFileSync(reportPath, JSON.stringify([
+      { path: "/media/series/Mixed/Season 01/Mixed.S01E01.mkv", codec: "av1", source_confidence: "high", redownload_priority: 10, av1_health_status: "probable-loss", av1_health_risk: 80 },
+      { path: "/media/series/Mixed/Season 01/Mixed.S01E02.mkv", codec: "h264", redownload_priority: 90 },
+      { path: "/media/series/Mixed/Season 01/Mixed.S01E03.mkv", codec: "h264", redownload_priority: 85 },
+    ]));
+    const [collection] = createQualityReportStore(reportPath).list({ limit: 10 }).collections;
+    expect(collection!.decisions).toEqual([
+      { code: "replace-source", label: "Bron vervangen verplicht", tone: "danger", count: 2 },
+      { code: "replace-source", label: "Betere AV1-versie zoeken", tone: "danger", count: 1 },
+    ]);
+  });
+
+  it("totals every urgency group over all filtered titles, not only over the first page of titles", () => {
+    const directory = mkdtempSync(join(tmpdir(), "media-quality-groups-"));
+    temporaryDirectories.push(directory);
+    const reportPath = join(directory, "quality.json");
+    writeFileSync(reportPath, JSON.stringify([
+      ...[1, 2, 3].map((n) => ({ path: `/media/films/Replace${n}/Replace${n}.mkv`, codec: "h264", redownload_priority: 90 - n })),
+      { path: "/media/series/Two/Season 01/Two.S01E01.mkv", codec: "h264", redownload_priority: 70 },
+      { path: "/media/series/Two/Season 01/Two.S01E02.mkv", codec: "h264", redownload_priority: 20 },
+      { path: "/media/films/Fine/Fine.mkv", codec: "hevc", redownload_priority: 10 },
+    ]));
+    const page = createQualityReportStore(reportPath).list({ limit: 10, collectionLimit: 1 }).collectionPage;
+    expect(page).toMatchObject({ returned: 1, total: 5 });
+    expect(page.groups).toEqual({ "source-required": { titles: 4, files: 5 }, other: { titles: 1, files: 1 } });
+  });
+
   it("promotes stored Tdarr comparison evidence to reference-verified AV1 health", () => {
     const { reportPath } = createFixture();
     const [item] = createQualityReportStore(reportPath, { getProcessingOutcomes: () => [{

@@ -44,4 +44,11 @@ describe("settings route decomposition contract", () => {
     expect(settingsSource).toMatch(/activeSection === "automation" \? <Suspense fallback=\{<SettingsChunkFallback label="[^"]*" \/>\}><AutomationAdministration \/><\/Suspense> : null/);
     expect(settingsSource).toMatch(/\{activeSection === "integrations" \? <IntegrationDiagnostics \/> : null\}/);
   });
+
+  it("keeps the seven settings anchors, so old links and bookmarks still land on their part", () => {
+    expect(settingsSource).toContain('["devices", "automation", "preferences", "integrations", "source-monitoring", "notifications", "operations"].includes(mappedSection)');
+    const navigationSource = readFileSync(resolve(process.cwd(), "src/components/SettingsTaskNavigation.tsx"), "utf8");
+    expect([...navigationSource.matchAll(/href:\s*"(#[\w-]+)"/g)].map((match) => match[1])).toEqual(["#devices", "#automation", "#preferences", "#integrations", "#source-monitoring", "#notifications", "#operations"]);
+    expect([...navigationSource.matchAll(/label:\s*"([^"]+)"/g)].map((match) => match[1])).toEqual(["Apparaten", "Automatisering", "Weergave", "Verbindingen", "Imports", "Meldingen", "Beheer en herstel"]);
+  });
 });

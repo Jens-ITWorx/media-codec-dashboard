@@ -4,6 +4,11 @@ export type SchedulerDeps = {
   onError?: (error: unknown) => void;
   setIntervalImpl?: typeof setInterval;
   clearIntervalImpl?: typeof clearInterval;
+  /**
+   * Read at start(): when it returns less than intervalMs, the first run comes
+   * after that many milliseconds and the interval counts from there.
+   */
+  firstRunDelayMs?: () => number | undefined;
 };
 
 export type SchedulerHandle = {
@@ -179,6 +184,7 @@ export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
   const clearIntervalImpl = deps.clearIntervalImpl ?? clearInterval;
   const onError = deps.onError ?? (() => undefined);
   let timer: ReturnType<typeof setInterval> | null = null;
+  let firstRun: ReturnType<typeof setTimeout> | null = null;
   let isRunning = false;
 
   async function runOnce(): Promise<void> {
@@ -199,16 +205,35 @@ export function createScheduler(deps: SchedulerDeps): SchedulerHandle {
 
   return {
     start() {
-      if (timer !== null) {
+      if (timer !== null || firstRun !== null) {
         return;
       }
 
-      timer = setIntervalImpl(() => {
+      const startInterval = () => {
+        timer = setIntervalImpl(() => {
+          void runOnce();
+        }, deps.intervalMs);
+      };
+      // A first run sooner than one interval, for work that would otherwise never
+      // run when the process restarts more often than its interval.
+      const firstDelayMs = deps.firstRunDelayMs?.();
+      if (firstDelayMs === undefined || firstDelayMs >= deps.intervalMs) {
+        startInterval();
+        return;
+      }
+      firstRun = setTimeout(() => {
+        firstRun = null;
+        startInterval();
         void runOnce();
-      }, deps.intervalMs);
+      }, Math.max(0, firstDelayMs));
+      firstRun.unref?.();
     },
 
     stop() {
+      if (firstRun !== null) {
+        clearTimeout(firstRun);
+        firstRun = null;
+      }
       if (timer === null) {
         return;
       }

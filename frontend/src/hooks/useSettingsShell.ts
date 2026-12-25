@@ -11,6 +11,7 @@ const POLL_MAX_INTERVAL_MS = 60_000;
 
 type UseSettingsShellOptions = {
   enabled?: boolean;
+  pollIntervalMs?: number;
 };
 
 type UseSettingsShellResult = {
@@ -21,7 +22,7 @@ type UseSettingsShellResult = {
   refresh: () => Promise<void>;
 };
 
-export function useSettingsShell({ enabled = false }: UseSettingsShellOptions = {}): UseSettingsShellResult {
+export function useSettingsShell({ enabled = false, pollIntervalMs = POLL_INTERVAL_MS }: UseSettingsShellOptions = {}): UseSettingsShellResult {
   const [shell, setShell] = useState<DashboardShellSnapshot | null>(() => readCachedShell());
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(enabled);
@@ -135,7 +136,7 @@ export function useSettingsShell({ enabled = false }: UseSettingsShellOptions = 
   useVisiblePolling(async () => {
     await loadSettingsShell({ background: true });
     if (loadFailureRef.current) throw new Error(loadFailureRef.current);
-  }, { enabled, intervalMs: POLL_INTERVAL_MS, maxIntervalMs: POLL_MAX_INTERVAL_MS });
+  }, { enabled, intervalMs: pollIntervalMs, maxIntervalMs: POLL_MAX_INTERVAL_MS });
 
   return {
     shell,

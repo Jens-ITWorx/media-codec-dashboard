@@ -143,7 +143,7 @@ describe("ledger saving", () => {
   });
 
   it("does not present a rejected candidate or a kept source as a saving", () => {
-    expect(getLedgerSaving(item({ outcome: "failed" }))).toEqual({ known: true, text: "Geen gerealiseerde winst" });
+    expect(getLedgerSaving(item({ outcome: "failed" }))).toEqual({ known: false, text: "Geen gerealiseerde winst" });
     expect(getLedgerSaving(item({ outcome: "retained" }))).toEqual({ known: true, text: "Geen omzetting" });
     expect(getLedgerSaving(item({ outcome: "not-submitted" })).text).toBe("Geen gerealiseerde winst");
   });

@@ -1,9 +1,9 @@
 import type { DashboardSyncState } from "../lib/types";
 
+/** The state of the sources and their sync (Sonarr, Radarr). Read errors of the dashboard itself are not shown here. */
 type SyncBannerProps = {
   compact?: boolean;
   syncState?: DashboardSyncState | null;
-  error: string | null;
   fetchedAt?: string | null;
   loading: boolean;
   warnings: string[];
@@ -57,18 +57,16 @@ function formatCompactNarrative(syncState?: DashboardSyncState | null, loading?:
   return "Broncontrole is nodig voordat de cache opnieuw betrouwbaar is.";
 }
 
-export function SyncBanner({ compact = false, syncState, error, fetchedAt, loading, warnings }: SyncBannerProps) {
-  const cacheAvailable = Boolean(syncState?.lastSuccessfulUpdateAt ?? fetchedAt);
+export function SyncBanner({ compact = false, syncState, fetchedAt, loading, warnings }: SyncBannerProps) {
   const bannerTone =
-    error || syncState?.status === "error"
+    syncState?.status === "error"
       ? "sync-banner--error"
       : syncState?.status === "degraded" || warnings.length > 0
         ? "sync-banner--warning"
         : "sync-banner--ok";
-  const headline = error ? (cacheAvailable ? "Bronnen vragen aandacht" : "Synchronisatie geblokkeerd") : formatSyncLabel(syncState?.status, warnings.length);
+  const headline = formatSyncLabel(syncState?.status, warnings.length);
   const support =
     warnings[0] ??
-    (error && cacheAvailable ? "De bibliotheekcache blijft beschikbaar terwijl de bronverbinding herstelt." : error) ??
     (compact ? formatCompactNarrative(syncState, loading) : formatNarrative(syncState, loading));
 
   return (

@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { Worker } from "node:worker_threads";
+import { IsolatedTask } from "./isolatedTask";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import type { DatabaseConnection } from "../db/connection";
-import type { QualityControlRepository, QualityControlWorkspaceSnapshot } from "../repositories/qualityControlRepository";
+import type { QualityControlRepository, QualityControlWorkspaceSnapshot, WorkspaceEntry } from "../repositories/qualityControlRepository";
+import { createQualityWorkspaceProjection, type QualityWorkspaceProjection } from "./qualityWorkspaceProjection";
 
 export type QualityWorkspaceSnapshot = QualityControlWorkspaceSnapshot & {
   cache: {
@@ -23,6 +24,8 @@ type PersistedRow = {
 
 type WorkerResult = {
   snapshot?: QualityControlWorkspaceSnapshot;
+  /** One entry per physical path, for the per-path projection. */
+  entries?: WorkspaceEntry[];
   error?: string;
 };
 
@@ -77,12 +80,20 @@ const EMPTY_SNAPSHOT: QualityControlWorkspaceSnapshot = {
   processing: [],
 };
 const WORKER_TIMEOUT_MS = 30_000;
+/** The longest a reader waits for refreshes to settle (two worker deadlines). */
+export const SETTLE_WAIT_LIMIT_MS = 2 * WORKER_TIMEOUT_MS;
 /**
  * Reporter results arrive in bursts. Each one used to rebuild and persist the
  * multi-MB workspace; a burst now leads to one rebuild at the end of this
  * window. Reads of a stale projection still refresh immediately.
  */
 export const REPORTER_REFRESH_COALESCE_MS = 15_000;
+/**
+ * Between changes the workspace is updated per path on the main thread; a full
+ * run in the isolated task checks it at least this often (and at the start, on
+ * a new scan and after large batches).
+ */
+export const CONTROL_RUN_INTERVAL_MS = 60 * 60_000;
 
 /** Snapshot content without its build time, so an unchanged rebuild is recognised. */
 function snapshotContent(snapshot: QualityControlWorkspaceSnapshot): { contentJson: string; digest: string } {
@@ -91,7 +102,6 @@ function snapshotContent(snapshot: QualityControlWorkspaceSnapshot): { contentJs
 }
 
 const WORKER_SOURCE = String.raw`
-  const { parentPort, workerData } = require("node:worker_threads");
   let database;
   try {
     const Database = require(workerData.databaseModule);
@@ -104,7 +114,8 @@ const WORKER_SOURCE = String.raw`
     // the misleading SQLITE_FULL "database or disk is full" error.
     database.pragma("temp_store = MEMORY");
     const repository = createQualityControlRepository(database);
-    parentPort.postMessage({ snapshot: repository.getWorkspace() });
+    const projection = workerData.withEntries ? repository.getWorkspaceProjection() : { snapshot: repository.getWorkspace() };
+    parentPort.postMessage(projection);
   } catch (error) {
     parentPort.postMessage({ error: error instanceof Error ? error.message : "Quality workspace refresh failed" });
   } finally {
@@ -139,6 +150,7 @@ export function createQualityWorkspaceService(
   database: DatabaseConnection,
   repository: QualityControlRepository,
   sourceRevision?: () => unknown,
+  options: { incremental?: boolean } = {},
 ) {
   const getSourceRevisionKey = () => JSON.stringify(sourceRevision?.() ?? null);
   const databaseFile = (database as DatabaseConnection & { name?: string }).name ?? ":memory:";
@@ -153,13 +165,26 @@ export function createQualityWorkspaceService(
   let refreshQueued = false;
   let activeRevision: number | null = null;
   let activeSourceRevision: string | null = null;
-  let activeWorker: Worker | null = null;
+  let activeWorker: IsolatedTask | null = null;
   let workerWatchdog: NodeJS.Timeout | null = null;
   let closed = false;
   let coalescedRefresh: NodeJS.Timeout | null = null;
   // Digest of the persisted payload; a rebuild with the same content is not written again.
   let persistedDigest: string | null = persisted ? snapshotContent(persisted.snapshot).digest : null;
   const currentWorkspaceWaiters = new Set<(force?: boolean) => void>();
+  // The per-path projection: serves changes between full runs, and every full run checks it.
+  const projection: QualityWorkspaceProjection | null = databaseFile !== ":memory:" && options.incremental !== false
+    ? createQualityWorkspaceProjection(database, repository)
+    : null;
+  // The periodic full run that checks the per-path projection.
+  let controlDue = false;
+  const controlTimer = projection
+    ? setInterval(() => {
+      controlDue = true;
+      scheduleRefresh();
+    }, CONTROL_RUN_INTERVAL_MS)
+    : null;
+  controlTimer?.unref();
 
   const persistSnapshot = database.prepare(`
     INSERT INTO quality_workspace_cache (id, generated_at, payload_json, updated_at)
@@ -191,6 +216,46 @@ export function createQualityWorkspaceService(
     };
   }
 
+  // A follow-up run the last refresh scheduled (its inputs moved while it ran), and the readers
+  // waiting until no refresh runs or is about to run.
+  let followUp: NodeJS.Timeout | null = null;
+  const settledWaiters = new Set<() => void>();
+  const settleWaiters = () => {
+    for (const settle of [...settledWaiters]) settle();
+  };
+
+  /** Serves a snapshot that reflects the workflow at the given revisions, and persists it when its content changed. */
+  function accept(next: QualityControlWorkspaceSnapshot, revision: number, sourceRevisionKey: string): void {
+    const updatedAt = new Date().toISOString();
+    snapshot = next;
+    refreshedAt = updatedAt;
+    appliedRevision = revision;
+    appliedSourceRevision = sourceRevisionKey;
+    const { contentJson, digest } = snapshotContent(snapshot);
+    if (digest !== persistedDigest) {
+      // contentJson is the snapshot without generatedAt; put it back in front.
+      const payloadJson = `{"generatedAt":${JSON.stringify(snapshot.generatedAt)}${contentJson === "{}" ? "}" : `,${contentJson.slice(1)}`}`;
+      persistSnapshot.run({ generatedAt: snapshot.generatedAt, payloadJson, updatedAt });
+      persistedDigest = digest;
+    }
+  }
+
+  /**
+   * Applies the writes since the last update per path, on the main thread.
+   * False when that is not possible and a full run has to be made.
+   */
+  function updateIncrementally(): boolean {
+    if (!projection || controlDue) return false;
+    const sourceRevisionKey = getSourceRevisionKey();
+    if (sourceRevisionKey !== appliedSourceRevision) repository.invalidateWorkflowCache();
+    const revision = repository.getWorkflowRevision();
+    const next = projection.update();
+    if (!next) return false;
+    accept(next, revision, sourceRevisionKey);
+    for (const complete of currentWorkspaceWaiters) complete();
+    return true;
+  }
+
   function scheduleRefresh(): void {
     if (closed) return;
     if (databaseFile === ":memory:") {
@@ -203,12 +268,15 @@ export function createQualityWorkspaceService(
       if (repository.getWorkflowRevision() !== activeRevision || getSourceRevisionKey() !== activeSourceRevision) refreshQueued = true;
       return;
     }
+    if (updateIncrementally()) return;
+    controlDue = false;
     refreshing = true;
     const targetSourceRevision = getSourceRevisionKey();
     if (targetSourceRevision !== appliedSourceRevision) repository.invalidateWorkflowCache();
     const targetRevision = repository.getWorkflowRevision();
     activeRevision = targetRevision;
     activeSourceRevision = targetSourceRevision;
+    projection?.beforeRun();
     const compiledRepositoryModule = join(__dirname, "..", "repositories", "qualityControlRepository.js");
     let settled = false;
     const finish = (result: WorkerResult) => {
@@ -224,45 +292,40 @@ export function createQualityWorkspaceService(
       refreshing = false;
       if (closed) return;
       if (result.snapshot) {
-        const updatedAt = new Date().toISOString();
-        snapshot = result.snapshot;
-        refreshedAt = updatedAt;
-        appliedRevision = targetRevision;
-        appliedSourceRevision = targetSourceRevision;
-        const { contentJson, digest } = snapshotContent(snapshot);
-        if (digest !== persistedDigest) {
-          // contentJson is the snapshot without generatedAt; put it back in front.
-          const payloadJson = `{"generatedAt":${JSON.stringify(snapshot.generatedAt)}${contentJson === "{}" ? "}" : `,${contentJson.slice(1)}`}`;
-          persistSnapshot.run({ generatedAt: snapshot.generatedAt, payloadJson, updatedAt });
-          persistedDigest = digest;
-        }
+        if (projection && result.entries) projection.afterRun(result.snapshot, result.entries);
+        accept(result.snapshot, targetRevision, targetSourceRevision);
       } else if (result.error) {
         console.error(`Quality workspace refresh failed: ${result.error}`);
       }
       for (const complete of currentWorkspaceWaiters) complete();
       if (refreshQueued || (result.snapshot && isStale())) {
         refreshQueued = false;
-        setTimeout(scheduleRefresh, 250).unref();
+        followUp = setTimeout(() => {
+          followUp = null;
+          scheduleRefresh();
+          if (!refreshing) settleWaiters();
+        }, 250);
+        followUp.unref();
+      } else {
+        settleWaiters();
       }
     };
     if (!existsSync(compiledRepositoryModule)) {
       setImmediate(() => {
         if (closed) return;
         try {
-          finish({ snapshot: repository.getWorkspace() });
+          finish(projection ? repository.getWorkspaceProjection() : { snapshot: repository.getWorkspace() });
         } catch (error) {
           finish({ error: error instanceof Error ? error.message : "Quality workspace refresh failed" });
         }
       });
       return;
     }
-    const worker = new Worker(WORKER_SOURCE, {
-      eval: true,
-      workerData: {
-        databaseFile,
-        databaseModule: require.resolve("better-sqlite3"),
-        repositoryModule: compiledRepositoryModule,
-      },
+    const worker = new IsolatedTask(WORKER_SOURCE, {
+      databaseFile,
+      databaseModule: require.resolve("better-sqlite3"),
+      repositoryModule: compiledRepositoryModule,
+      withEntries: projection !== null,
     });
     activeWorker = worker;
     workerWatchdog = setTimeout(() => {
@@ -311,6 +374,33 @@ export function createQualityWorkspaceService(
   }
 
   /**
+   * Resolves once the refresh that is running now has finished (at once when none runs), so a
+   * reader of the summary can wait for the new one. A failed or stopped refresh resolves too.
+   */
+  function whenRefreshed(): Promise<void> {
+    return refreshInFlight() ?? Promise.resolve();
+  }
+
+  /**
+   * Like whenRefreshed, but null when no refresh runs or is about to. A follow-up run the refresh
+   * scheduled is waited for too, so the reader sees the summary of the last one; never longer than
+   * SETTLE_WAIT_LIMIT_MS, so a workspace that keeps rebuilding cannot hold a reader forever.
+   */
+  function refreshInFlight(): Promise<void> | null {
+    if (closed || (!refreshing && !followUp)) return null;
+    return new Promise((resolve) => {
+      const settle = () => {
+        clearTimeout(limit);
+        settledWaiters.delete(settle);
+        resolve();
+      };
+      const limit = setTimeout(settle, SETTLE_WAIT_LIMIT_MS);
+      limit.unref();
+      settledWaiters.add(settle);
+    });
+  }
+
+  /**
    * Coalesces refresh requests (reporter webhooks): the first request starts
    * the window, later ones within it are absorbed, and one refresh runs at its
    * end. Never blocks the caller.
@@ -326,7 +416,14 @@ export function createQualityWorkspaceService(
 
   async function close(): Promise<void> {
     closed = true;
+    if (controlTimer) clearInterval(controlTimer);
+    projection?.close();
     refreshQueued = false;
+    if (followUp) {
+      clearTimeout(followUp);
+      followUp = null;
+    }
+    settleWaiters();
     if (coalescedRefresh) {
       clearTimeout(coalescedRefresh);
       coalescedRefresh = null;
@@ -343,7 +440,7 @@ export function createQualityWorkspaceService(
 
   if (refreshedAt === null || isStale()) setImmediate(scheduleRefresh);
 
-  return { close, getSummary, getWorkspace, getCurrentWorkspace, refresh, requestRefresh };
+  return { close, getSummary, getWorkspace, getCurrentWorkspace, refresh, requestRefresh, whenRefreshed, refreshInFlight };
 }
 
 export type QualityWorkspaceService = ReturnType<typeof createQualityWorkspaceService>;

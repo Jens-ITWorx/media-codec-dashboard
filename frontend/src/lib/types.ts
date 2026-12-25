@@ -5,7 +5,7 @@ export type MediaType = "episode" | "movie";
 export type SyncStatus = "degraded" | "error" | "idle" | "running";
 export type Codec = "av1" | "h264" | "h265" | "other" | "unknown";
 export type PriorityBand = "low" | "medium" | "high" | "critical";
-export type DashboardRoute = "overview" | "statistics" | "series" | "films" | "priorities" | "quality" | "processing" | "settings" | "ledger" | "codecLab";
+export type DashboardRoute = "overview" | "library" | "statistics" | "series" | "films" | "priorities" | "quality" | "processing" | "settings" | "ledger" | "codecLab";
 
 export type LedgerOrigin = "converted" | "native-av1" | "not-converted";
 export type LedgerOutcome = "converted" | "retained" | "failed" | "processing" | "not-submitted";
@@ -630,6 +630,8 @@ export type QualityControlWorkspace = {
     unlinkedEvidence: number;
     assessedPercent: number;
     verifiedPercent: number;
+    /** Every file by its decision; the open ones add up to the decide stage of the lifecycle. */
+    decisions?: Partial<Record<MediaDecisionCode, number>>;
   };
   review: QualityControlItem[];
   ready: QualityControlItem[];
@@ -662,7 +664,12 @@ export type TdarrQueueItem = {
 /** Unraid data-disk health from `/proc/mdstat` (backend `unraidArrayState.ts`). `known` false: not on Unraid. */
 export type ArrayState = { known: boolean; dataHealthy: boolean; problems: Array<{ slot: number; disk: string; status: string }> };
 
+/** One reading of the last hour (backend `processingHistory.ts`); null is an absent reading, never a zero. */
+export type ProcessingSample = { at: string; encoder: number | null; gpu: number | null; fps: number | null; active: number };
+
 export type TdarrWorkspace = {
+  /** The last hour of GPU and speed readings, kept by the backend; absent on an older backend. */
+  history?: { windowMinutes: number; samples: ProcessingSample[] };
   /** Display only; absent when the backend has no reader. */
   arrayState?: ArrayState;
   globalPause?: { paused: boolean | null; reason: "manual" | "cache" | null; checkedAt: string | null; stale: boolean; error: string | null };
@@ -731,7 +738,7 @@ export type TdarrWorkspace = {
     startedAt: string;
     completedAt: string | null;
     durationSeconds: number | null;
-    reasonCode: "webhook-timeout" | "quality-threshold" | "quality-gate" | "source-changed" | "quality-analysis" | "arr-notify" | "encoder" | "cancelled" | "unknown";
+    reasonCode: "webhook-timeout" | "quality-threshold" | "quality-gate" | "source-changed" | "quality-analysis" | "arr-notify" | "encoder" | "source-damaged" | "source-irregular" | "storage-full" | "gpu-memory" | "cancelled" | "unknown";
     summary: string;
     technicalDetail: string | null;
     action: string;
@@ -751,8 +758,8 @@ export type TdarrWorkspace = {
     lastSubmitted: number;
     lastBatchId: string | null;
     lastError: string | null;
-    /** "array" when `lastError` is the Unraid array refusal (backend `tdarrAutomationService`). */
-    lastErrorCode?: "array" | null;
+    /** Which gate already shows `lastError` (backend `tdarrAutomationService`). */
+    lastErrorCode?: "array" | "paused" | "storage" | "gpu" | null;
     settings?: {
       enabled: boolean;
       batchSize: number;
@@ -770,6 +777,10 @@ export type TdarrWorkspace = {
       minimumFreeBytes?: number;
       reservedForBatchBytes: number;
       safe: boolean;
+      /** Free space of the whole share when `availableBytes` counts only what may still be allocated. */
+      filesystemFreeBytes?: number | null;
+      /** A reason no other free space solves: a full pool, or a replacement that just ran out of space. */
+      blocker?: string | null;
     };
     forecast?: {
       averageEncodeSeconds: number | null;
@@ -965,7 +976,8 @@ export type QualityReportWorkspace = {
   auditVersion: string | null;
   generatedAt: string | null;
   page: PageMeta;
-  collectionPage: { hasMore: boolean; limit: number; returned: number; total: number };
+  /** `groups`: titles and files per urgency group over every filtered title. */
+  collectionPage: { hasMore: boolean; limit: number; returned: number; total: number; groups?: Partial<Record<"proven-playback" | "source-required" | "review" | "optional" | "other", { titles: number; files: number }>> };
   summary: {
     candidates: number;
     deepAnalyzed: number;
@@ -1024,4 +1036,46 @@ export type IntegrationCard = {
   host: string | null;
   testable: boolean;
   lastTest: { ok: boolean; detail: string; version: string | null; latencyMs: number; checkedAt: string } | null;
+};
+
+export type WallFilm = {
+  id: number;
+  title: string;
+  year: string | null;
+  bytes: number;
+  status: "av1" | "non-av1" | "unknown";
+  codec: "av1" | "h265" | "h264" | "other" | "unknown";
+  posterUrl: string | null;
+  resolution: string | null;
+};
+
+export type WallSeries = {
+  id: string;
+  title: string;
+  /** Logical episode count, the same as episodeCount in /series. */
+  episodes: number;
+  bytes: number;
+  av1Bytes: number;
+  hevcBytes: number;
+  h264Bytes: number;
+  otherBytes: number;
+  unknownBytes: number;
+  posterUrl: string | null;
+};
+
+export type LibraryWallPayload = {
+  generatedAt: string;
+  totals: {
+    bytes: number;
+    av1Bytes: number;
+    hevcBytes: number;
+    h264Bytes: number;
+    otherBytes: number;
+    unknownBytes: number;
+    films: { count: number; bytes: number };
+    series: { count: number; bytes: number };
+  };
+  films: WallFilm[];
+  series: WallSeries[];
+  unsized: { films: number; episodes: number };
 };

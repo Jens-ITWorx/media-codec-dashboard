@@ -1,8 +1,9 @@
 // Pure presentation for the Kwaliteit screen (Regiekamer spec 6.3). Nothing here
 // decides anything: every value comes from the verdicts the scan already gave.
 import type { Step } from "../components/ui/StepBar";
-import { collectionUrgency, type CollectionUrgency } from "./qualityAuditPresentation";
-import type { QualityAuditItem, QualityCollection, QualityReportFilters } from "./types";
+import { formatCount } from "./formatters";
+import { collectionUrgency, DECISION_FILTER_META, type CollectionUrgency } from "./qualityAuditPresentation";
+import type { MediaDecisionCode, QualityAuditItem, QualityCollection, QualityReportFilters } from "./types";
 
 export const COLLECTION_URGENCY_META: Record<CollectionUrgency, { label: string; explanation: string; rank: number }> = {
   "proven-playback": { label: "Bewezen afspeelprobleem", explanation: "Dolby Vision zonder bevestigde HDR10-fallback op de gekozen apparaatprofielen.", rank: 0 },
@@ -12,10 +13,12 @@ export const COLLECTION_URGENCY_META: Record<CollectionUrgency, { label: string;
   other: { label: "Overige uitkomsten", explanation: "Geen vervangactie afgeleid uit de zichtbare beslissingen.", rank: 4 },
 };
 
-export type CollectionGroup = { collections: QualityCollection[]; explanation: string; files: number; label: string; urgency: CollectionUrgency };
+/** `titles` and `files` count the whole group (the server's totals); `collections` are the titles loaded so far. */
+export type CollectionGroup = { collections: QualityCollection[]; explanation: string; files: number; label: string; titles: number; urgency: CollectionUrgency };
+export type CollectionGroupTotals = Partial<Record<CollectionUrgency, { titles: number; files: number }>>;
 
 /** The loaded titles per existing urgency group, most urgent first; order within a group is the server's. */
-export function getCollectionGroups(collections: QualityCollection[], playback: QualityReportFilters["playback"]): CollectionGroup[] {
+export function getCollectionGroups(collections: QualityCollection[], playback: QualityReportFilters["playback"], totals?: CollectionGroupTotals): CollectionGroup[] {
   const byUrgency = new Map<CollectionUrgency, QualityCollection[]>();
   for (const collection of collections) {
     const urgency = collectionUrgency(collection, playback);
@@ -25,20 +28,76 @@ export function getCollectionGroups(collections: QualityCollection[], playback: 
   }
   return [...byUrgency.entries()]
     .sort(([left], [right]) => COLLECTION_URGENCY_META[left].rank - COLLECTION_URGENCY_META[right].rank)
-    .map(([urgency, grouped]) => ({
-      collections: grouped,
-      explanation: COLLECTION_URGENCY_META[urgency].explanation,
-      files: grouped.reduce((total, collection) => total + collection.total, 0),
-      label: COLLECTION_URGENCY_META[urgency].label,
-      urgency,
-    }));
+    .map(([urgency, grouped]) => {
+      const loadedFiles = grouped.reduce((total, collection) => total + collection.total, 0);
+      // Totals that are behind the loaded titles (an older answer) never make a group look smaller than it is.
+      const total = totals?.[urgency];
+      const known = total !== undefined && total.titles >= grouped.length && total.files >= loadedFiles;
+      return {
+        collections: grouped,
+        explanation: COLLECTION_URGENCY_META[urgency].explanation,
+        files: known ? total.files : loadedFiles,
+        label: COLLECTION_URGENCY_META[urgency].label,
+        titles: known ? total.titles : grouped.length,
+        urgency,
+      };
+    });
 }
 
-/** The two most common decisions of a title in words; counts only when the title has more than one file. */
-export function collectionReason(collection: Pick<QualityCollection, "decisions" | "total">): string | null {
-  const main = collection.decisions.slice(0, 2);
-  if (main.length === 0) return null;
-  return main.map((decision) => (collection.total > 1 ? `${decision.label} (${decision.count})` : decision.label)).join(" · ");
+/**
+ * What a title needs, as labels beside its name: one decision alone (the row already says how many files), or the
+ * two largest with their counts. The tone follows the weight of the decision: red blocks, amber asks, the rest is calm.
+ */
+export type DecisionTag = { code: MediaDecisionCode; key: string; label: string; text: string; tone: "danger" | "warning" | "info" | "ok" };
+
+const tagTone = (decisionTone: string): DecisionTag["tone"] => decisionTone === "danger" ? "danger"
+  : decisionTone === "warning" || decisionTone === "review" ? "warning"
+    : decisionTone === "ready" || decisionTone === "active" ? "info" : "ok";
+
+export function collectionDecisionTags(collection: Pick<QualityCollection, "decisions">): DecisionTag[] {
+  const main = [...collection.decisions].sort((left, right) => right.count - left.count).slice(0, 2);
+  return main.map((decision) => ({ code: decision.code, key: `${decision.code}|${decision.label}`, label: decision.label, text: collection.decisions.length > 1 ? `${decision.label} · ${formatCount(decision.count)}` : decision.label, tone: tagTone(decision.tone) }));
+}
+
+/** The decisions of a shelf's titles added up per label (a Dolby Vision reason shares its code with other replacements). */
+export function groupDecisionTags(collections: Array<Pick<QualityCollection, "decisions">>, limit = 3): DecisionTag[] {
+  const sums = new Map<string, QualityCollection["decisions"][number]>();
+  for (const decision of collections.flatMap((collection) => collection.decisions)) {
+    const key = `${decision.code}|${decision.label}`;
+    const current = sums.get(key);
+    sums.set(key, current ? { ...current, count: current.count + decision.count } : { ...decision });
+  }
+  return [...sums.entries()].sort(([, left], [, right]) => right.count - left.count || left.label.localeCompare(right.label)).slice(0, limit)
+    .map(([key, decision]) => ({ code: decision.code, key, label: decision.label, text: `${decision.label} · ${formatCount(decision.count)}`, tone: tagTone(decision.tone) }));
+}
+
+const SPLIT: Array<{ code: MediaDecisionCode; text: string }> = [
+  { code: "replace-source", text: "bron vervangen" },
+  { code: "source-upgrade-optional", text: "upgrade aanbevolen" },
+  { code: "manual-review", text: "handmatig controleren" },
+];
+
+/**
+ * The open decisions by what the operator decides. Shown only when the parts add up to the count above them: the
+ * decisions and the workflow states are separate tallies, and two numbers that disagree would only raise doubt.
+ */
+export function decisionSplit(decisions: Partial<Record<MediaDecisionCode, number>> | undefined, total: number | null | undefined): Array<{ code: MediaDecisionCode; count: number; text: string }> {
+  if (!decisions || total == null) return [];
+  const parts = SPLIT.map((part) => ({ ...part, count: decisions[part.code] ?? 0 }));
+  if (parts.reduce((sum, part) => sum + part.count, 0) !== total) return [];
+  return parts.filter((part) => part.count > 0).map(({ code, count, text }) => ({ code, count, text }));
+}
+
+/** The playback reason that replaces a source on proof, not on its score; it filters over all files, as its chip does. */
+export const DOLBY_VISION_ONLY_LABEL = "Vervangen: Dolby Vision zonder HDR10";
+/** A replacement of a weak AV1 file (qualityReportDecisionModel); its tag filters on the codec too. */
+export const BETTER_AV1_LABEL = "Betere AV1-versie zoeken";
+
+/** What a click on a decision does: the same filters and view as the matching chip above the list. */
+export function decisionFilter(filters: QualityReportFilters, tag: Pick<DecisionTag, "code" | "label">): { filters: QualityReportFilters; mode: "all" | "collections" } {
+  if (tag.label === DOLBY_VISION_ONLY_LABEL) return { filters: { ...filters, workflow: "all", decision: "all", sourceReason: "playback-dolby-vision-only", collection: null }, mode: "all" };
+  // The codec follows the tag: AV1 for a weak AV1 file, otherwise every codec, so an earlier codec choice hides nothing.
+  return { filters: { ...filters, workflow: DECISION_FILTER_META[tag.code].workflow, decision: tag.code, sourceReason: "all", collection: null, codec: tag.label === BETTER_AV1_LABEL ? "av1" : "all" }, mode: "collections" };
 }
 
 export type VerdictTone = "danger" | "warning" | "ok" | "neutral";

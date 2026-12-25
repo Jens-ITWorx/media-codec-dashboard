@@ -77,6 +77,7 @@ const SCHEMA_SEQUENCE = [
   "049_notification_backfill.sql",
   "050_library_integrity.sql",
   "051_library_integrity_import_window.sql",
+  "052_session_idle_ttl.sql",
 ] as const;
 
 const BASE_TABLE_COLUMNS = {
@@ -271,7 +272,8 @@ function inspectBackupFile(path: string): BackupInspection {
       || hasRequiredColumns(backup!, "tdarr_queue_items", ["failure_reason_code", "failure_summary", "failure_checked_at"]);
 
     return {
-      valid: (schemaIndex < 51 || hasRequiredColumns(backup, "library_integrity_scans", ["imported_since"]))
+      valid: (schemaIndex < 52 || hasRequiredColumns(backup, "auth_sessions", ["idle_ttl_ms"]))
+        && (schemaIndex < 51 || hasRequiredColumns(backup, "library_integrity_scans", ["imported_since"]))
         && (schemaIndex < 50 || (hasRequiredColumns(backup, "library_integrity_scans", ["id", "status", "total", "checked", "issues", "started_at", "updated_at", "completed_at"])
           && hasRequiredColumns(backup, "library_integrity_files", ["id", "scan_id", "source", "title", "path", "expected_bytes", "status", "reason", "actual_bytes", "bytes_read", "first_zero_offset", "longest_zero_run"])))
         && (schemaIndex < 48 || hasRequiredColumns(backup, "notification_events", ["resolved_at"]))
@@ -315,6 +317,55 @@ function inspectBackupFile(path: string): BackupInspection {
   }
 }
 
+/**
+ * Why a backup failed its inspection, in counts and table names only: never a
+ * path, title or other row content, because the reason is logged and shown.
+ */
+export function describeBackupProblem(path: string): string {
+  let backup: Database.Database | null = null;
+  try {
+    backup = new Database(path, { readonly: true, fileMustExist: true });
+    const integrity = backup.pragma("integrity_check", { simple: true });
+    if (integrity !== "ok") return "SQLite-integriteitscontrole faalt";
+    const violations = backup.pragma("foreign_key_check") as Array<{ table: string; parent: string }>;
+    if (violations.length > 0) {
+      const counts = new Map<string, number>();
+      for (const violation of violations) {
+        const key = `${violation.table} → ${violation.parent}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      return `verwijzingsfouten: ${[...counts].map(([key, count]) => `${count}× ${key}`).join(", ")}`;
+    }
+    return "schema of migratiegeschiedenis onvolledig";
+  } catch {
+    return "back-up kan niet geopend worden";
+  } finally {
+    backup?.close();
+  }
+}
+
+const SIDECAR_SUFFIXES = ["-shm", "-wal", "-journal"] as const;
+
+function deleteSessions(database: Database.Database): void {
+  const hasSessions = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_sessions'").get();
+  if (hasSessions) database.exec("DELETE FROM auth_sessions");
+}
+
+/**
+ * Takes the sessions out of a finished backup: their hashes and the access-token fingerprint are not data to keep.
+ * The copy leaves WAL mode first, so it stays one file without a -wal or -shm next to it, and the freed bytes are overwritten.
+ */
+function removeSessionsFromBackup(path: string): void {
+  const backup = new Database(path, { fileMustExist: true });
+  try {
+    backup.pragma("journal_mode = DELETE");
+    backup.pragma("secure_delete = ON");
+    deleteSessions(backup);
+  } finally {
+    backup.close();
+  }
+}
+
 function isBackupName(name: string): boolean {
   return /^media-codec-dashboard-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:-\d{3})?Z(?:-safety)?\.db$/.test(name);
 }
@@ -348,6 +399,13 @@ export function applyPendingRestore(sqlitePath: string, backupDir: string): bool
     unlinkSync(markerPath);
     throw new Error("Pending restore backup failed validation");
   }
+  // Sessions are not data to restore: a sign-out everywhere after the backup must stay in force.
+  const staged = new Database(stagedPath, { fileMustExist: true });
+  try {
+    deleteSessions(staged);
+  } finally {
+    staged.close();
+  }
 
   if (existsSync(sqlitePath)) {
     const safetyName = `media-codec-dashboard-${new Date().toISOString().replaceAll(":", "-").replace(".", "-")}-safety.db`;
@@ -373,6 +431,8 @@ export function createBackupService(deps: {
   sqlitePath: string;
   maxBackups?: number;
   inspectBackup?: (path: string) => BackupInspection;
+  /** The sessions could not be taken out of a backup; the backup itself is still inspected and kept when intact. */
+  onSessionsKept?: (reason: string) => void;
 }) {
   const maxBackups = deps.maxBackups ?? 30;
   mkdirSync(deps.backupDir, { recursive: true });
@@ -443,6 +503,38 @@ export function createBackupService(deps: {
     return inspection;
   }
 
+  function removeSidecars(path: string): void {
+    for (const suffix of SIDECAR_SUFFIXES) {
+      if (existsSync(`${path}${suffix}`)) unlinkSync(`${path}${suffix}`);
+    }
+  }
+
+  /** Sidecar files a rejected backup left before they were removed with it. */
+  function removeOrphanSidecars(): void {
+    for (const name of readdirSync(deps.backupDir)) {
+      const suffix = SIDECAR_SUFFIXES.find((candidate) => name.endsWith(candidate));
+      if (!suffix) continue;
+      const database = name.slice(0, -suffix.length);
+      if (isBackupName(database) && !existsSync(join(deps.backupDir, database))) unlinkSync(join(deps.backupDir, name));
+    }
+  }
+
+  /**
+   * When the newest backup was written, without inspecting any file: a backup
+   * that failed its inspection was removed when it was made.
+   */
+  function newestBackupAt(): Date | null {
+    // The same Date list() reports as createdAt.
+    let newest: Date | null = null;
+    for (const name of readdirSync(deps.backupDir)) {
+      // A restore's safety copy is not a scheduled backup: it must not postpone the next one.
+      if (!isBackupName(name) || name.endsWith("-safety.db")) continue;
+      const modified = statSync(join(deps.backupDir, name)).mtime;
+      if (newest === null || modified.getTime() > newest.getTime()) newest = modified;
+    }
+    return newest;
+  }
+
   function list(): BackupInfo[] {
     return readdirSync(deps.backupDir)
       .filter(isBackupName)
@@ -461,11 +553,25 @@ export function createBackupService(deps: {
 
   return {
     list,
+    newestBackupAt,
     async create(): Promise<BackupInfo> {
       const stamp = new Date().toISOString().replaceAll(":", "-").replace(".", "-");
       const name = `media-codec-dashboard-${stamp}.db`;
       const path = join(deps.backupDir, name);
-      await deps.database.backup(path);
+      try {
+        await deps.database.backup(path);
+      } catch (error) {
+        // A failed online backup (e.g. a full disk) can leave a partial file with a valid backup name;
+        // it must never count as the newest backup or postpone the next scheduled one.
+        if (existsSync(path)) unlinkSync(path);
+        removeSidecars(path);
+        throw error;
+      }
+      try {
+        removeSessionsFromBackup(path);
+      } catch (error) {
+        deps.onSessionsKept?.(error instanceof Error ? error.message : "unknown error");
+      }
       const stats = statSync(path);
       const inspection = inspectWithCache(name, path, stats, true);
       const info: BackupInfo = {
@@ -475,10 +581,13 @@ export function createBackupService(deps: {
         ...inspection,
       };
       if (!info.valid) {
+        const problem = describeBackupProblem(path);
         unlinkSync(path);
+        removeSidecars(path);
         removeValidationCache(name);
-        throw new Error("The SQLite backup failed its integrity check");
+        throw new Error(`The SQLite backup failed its integrity check: ${problem}`);
       }
+      removeOrphanSidecars();
       for (const expired of list().slice(maxBackups)) {
         unlinkSync(join(deps.backupDir, expired.name));
         removeValidationCache(expired.name);

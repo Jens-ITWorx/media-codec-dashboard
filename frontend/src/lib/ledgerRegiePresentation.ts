@@ -1,7 +1,7 @@
 // Presentation of the Geschiedenis screen (Regiekamer slice 7). Everything here
 // is derived from the ledger payload as it is: nothing is counted, measured or
 // reordered. A value the payload does not carry is a dash, never 0.
-import { formatBytes, formatCodec, formatDateTime, formatTitleCase } from "./formatters";
+import { formatBytes, formatCodec, formatDateTime, formatPercent, formatTitleCase } from "./formatters";
 import { ledgerDateInput } from "./ledgerPeriod";
 import { getPreservationReasonLabel } from "./statusDictionary";
 import type { LedgerItem, LedgerOrigin, LedgerOutcome } from "./types";
@@ -35,14 +35,14 @@ export function getLedgerSavingLabel(item: LedgerItem): string {
 /** `known: false` means nothing was measured: the row shows a dash and says so in words for assistive technology. */
 export function getLedgerSaving(item: LedgerItem): { known: boolean; text: string } {
   if (item.outcome !== "converted") {
-    return { known: true, text: item.outcome === "retained" ? "Geen omzetting" : "Geen gerealiseerde winst" };
+    return item.outcome === "retained" ? { known: true, text: "Geen omzetting" } : { known: false, text: "Geen gerealiseerde winst" };
   }
   const savedBytes = item.sourceSizeBytes != null && item.outputSizeBytes != null
     ? Math.max(0, item.sourceSizeBytes - item.outputSizeBytes)
     : null;
-  if (savedBytes != null && item.savingPercent != null) return { known: true, text: `${formatBytes(savedBytes)} · ${item.savingPercent}%` };
+  if (savedBytes != null && item.savingPercent != null) return { known: true, text: `${formatBytes(savedBytes)} · ${formatPercent(item.savingPercent)}` };
   if (savedBytes != null) return { known: true, text: formatBytes(savedBytes) };
-  return item.savingPercent == null ? { known: false, text: "Niet gemeten" } : { known: true, text: `${item.savingPercent}%` };
+  return item.savingPercent == null ? { known: false, text: "Niet gemeten" } : { known: true, text: formatPercent(item.savingPercent) };
 }
 
 export function getLedgerCompletedLabel(item: LedgerItem): string {

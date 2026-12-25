@@ -1,0 +1,305 @@
+/* De plank: one shelf of spines. A spine's width is its real file size, on one scale per shelf (lib/spine.ts); the
+   component sets --spine-width, --spine-share (what is left after conversion), --spine-bg, --spine-text (from the
+   poster, always readable), --spine-font, --spine-dip and --spine-order on every spine. */
+.ds-shelf {
+  --shelf-h: var(--ds-shelf-height);
+  --shelf-edge: 12px;
+  display: grid;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+.ds-shelf--library { --shelf-h: 214px; --shelf-edge: 9px; }
+.ds-shelf--season { --shelf-h: 128px; --shelf-edge: 7px; }
+
+.ds-shelf__stale { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+
+/* A long shelf (or 44 px spines on a touch screen) scrolls inside its own frame, never the page. The top padding is
+   room for the lifted spine and its focus ring. */
+.ds-shelf__frame {
+  min-width: 0;
+  padding: var(--ds-space-5) var(--ds-space-3) 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  border-top: 1px solid var(--ds-line);
+  background:
+    radial-gradient(85% 110% at 50% -25%, color-mix(in srgb, var(--ds-cabinet-ink) 10%, transparent), transparent 64%),
+    linear-gradient(180deg, var(--ds-cabinet-niche), var(--ds-cabinet-niche-deep));
+}
+.ds-shelf__spines {
+  box-sizing: content-box;
+  display: flex;
+  align-items: flex-end;
+  width: max-content;
+  min-width: 100%;
+  height: var(--shelf-h);
+  border-bottom: var(--shelf-edge) solid var(--ds-shelf);
+}
+.ds-shelf__between { flex: none; align-self: stretch; display: flex; align-items: flex-end; }
+.ds-shelf__empty { align-self: center; margin: 0; padding-inline: var(--ds-space-4); color: var(--ds-cabinet-ink); }
+/* Only the empty sentence on the shelf: no max-content row, the sentence wraps, so a phone has nothing to scroll
+   (an empty frame that scrolls has nothing to focus). */
+.ds-shelf__spines--empty { width: auto; }
+.ds-shelf__spines--empty .ds-shelf__empty { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+
+.ds-spine {
+  position: relative;
+  flex: none;
+  width: var(--spine-width);
+  height: calc(100% - var(--spine-dip, 0px));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--spine-text);
+  font: inherit;
+  cursor: pointer;
+}
+/* The chosen spine stands lifted; the block under the shelf shows its detail. */
+.ds-spine[aria-pressed="true"] { transform: translateY(-12px); }
+
+.ds-spine__body {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--spine-share, 100%);
+  overflow: hidden;
+  border-right: 1px solid var(--ds-shelf);
+  background-color: var(--spine-bg);
+  color: var(--spine-text);
+  filter: saturate(.78) brightness(.94);
+}
+/* Selected or hovered spine lights up cleanly with a sharp emerald top edge. */
+.ds-spine[aria-pressed="true"] .ds-spine__body,
+.ds-spine:hover .ds-spine__body {
+  filter: saturate(1) brightness(1.06);
+  box-shadow: inset 0 3px 0 var(--ds-accent);
+}
+/* The open space a conversion left: an outline on the top and the right, in the colour of free space. */
+.ds-spine__free {
+  position: absolute;
+  inset: 0 0 0 var(--spine-share);
+  border-top: 2px solid var(--ds-free);
+  border-right: 2px solid var(--ds-free);
+}
+/* Stripes mean an estimate: only after the quality and stream check is a spine plain. */
+.ds-spine--estimated .ds-spine__body {
+  background-image: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--spine-text) 22%, transparent) 7px 9px);
+}
+/* Unknown size: a fixed width and an open outline, never a made-up thickness. */
+.ds-spine--unknown .ds-spine__body {
+  border: 2px solid var(--ds-line-strong);
+  border-bottom: 0;
+  background: none;
+  color: var(--ds-text);
+}
+/* Done already (AV1): a light band like a library label, a little under the top so the spine keeps its own edge
+   against the wall. Neutral (--ds-done), not the green of what runs now; it sets the spine apart from a tint that
+   only waits for its poster colour. */
+.ds-spine--dimmed .ds-spine__body { box-shadow: inset 0 4px 0 var(--spine-bg), inset 0 10px 0 var(--ds-done); }
+
+.ds-spine__title {
+  position: absolute;
+  bottom: 28px;
+  left: 50%;
+  display: flex;
+  gap: .35em;
+  max-height: calc(100% - 42px);
+  overflow: hidden;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  transform: translateX(-50%) rotate(180deg);
+  /* One narrow range, so neighbours read as one shelf (Shelf.tsx computes the same clamp to fit the words). */
+  font-size: clamp(13px, var(--spine-font), 20px);
+  font-stretch: var(--ds-stretch-spine);
+  font-weight: var(--ds-weight-strong);
+  /* A little room around the glyphs: nothing of a letter is clipped across the spine. */
+  line-height: 1.2;
+}
+/* The name gives way with an ellipsis (a plain title is a name too); an episode code always stays whole. */
+.ds-spine__name { min-height: 0; overflow: hidden; text-overflow: ellipsis; }
+.ds-spine__code { flex: none; }
+/* The episode number reads across the spine, at its foot. */
+.ds-spine__short {
+  position: absolute;
+  right: 0;
+  bottom: var(--ds-space-2);
+  left: 0;
+  font-size: var(--ds-text-sm);
+  font-weight: var(--ds-weight-strong);
+  line-height: 1;
+  text-align: center;
+}
+
+/* Loading (ShelfGhost): the shelf as it will stand, with a few neutral ghost spines and no titles. */
+.ds-shelf--ghost .ds-shelf__spines { overflow: hidden; }
+.ds-spine--ghost { flex: 1 0 var(--spine-width); border-right: 1px solid var(--ds-canvas); background: var(--ds-raised); cursor: default; }
+
+/* Motion, only while useMotionAllowed() is true: a spine lifts with spring physics when pointed at, and shrinks once. */
+.ds-shelf--moving .ds-spine { transition: transform .26s cubic-bezier(.22, 1, .36, 1); }
+.ds-shelf--moving .ds-spine:hover { transform: translateY(-10px); }
+.ds-shelf--moving .ds-spine--shrink .ds-spine__body {
+  animation: ds-spine-shrink .9s cubic-bezier(.65, 0, .2, 1) calc(var(--spine-order) * 70ms + 250ms) both;
+}
+@keyframes ds-spine-shrink { from { width: 100%; } }
+
+/* A lit niche full of narrow cases that carry their own poster. A light falls
+   from above, the board has an edge that catches it, and the cases reflect faintly in the board. */
+.ds-shelf--dense { --shelf-h: 128px; }
+.ds-shelf--dense .ds-shelf__frame {
+  padding: var(--ds-space-5) var(--ds-space-4) 14px;
+  border: 1px solid;
+}
+.ds-shelf--dense .ds-shelf__spines {
+  border-bottom: 0;
+  padding-bottom: var(--shelf-edge);
+  -webkit-box-reflect: below 2px linear-gradient(transparent 70%, var(--ds-sheen));
+}
+.ds-shelf--dense .ds-spine__body { border-right: 0; }
+.ds-shelf--moving.ds-shelf--dense .ds-spine__body { transition: filter 0.25s; }
+@keyframes ds-spine-glow { 50% { opacity: 0.4; } }
+.ds-shelf--dense .ds-spine:hover .ds-spine__body,
+.ds-shelf--dense .ds-spine[aria-pressed="true"] .ds-spine__body { box-shadow: none; }
+.ds-shelf--moving.ds-shelf--dense .ds-spine:hover { transform: translateY(-6px); z-index: 1; }
+/* Arrival: the cases rise onto the board one after the other. */
+.ds-shelf--moving.ds-shelf--dense .ds-spine { animation: ds-spine-in 0.6s cubic-bezier(.22, 1, .36, 1) calc(var(--spine-order) * 18ms) backwards; }
+@keyframes ds-spine-in { from { opacity: 0; transform: translateY(16px); } }
+.ds-shelf--dense .ov-run { margin: 0 3px; }
+.ds-shelf--dense .ov-run__gauge { width: 5px; border-radius: 2px; background: color-mix(in srgb, var(--ds-sky) 18%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--ds-sky) 45%, transparent); }
+.ds-shelf--dense .ov-run__fill { background: var(--ds-sky); }
+@media (max-width: 780px) { .ds-shelf--dense .ds-shelf__spines { justify-content: flex-start; } }
+
+/* A dense case carries its name along its length, light on a darkened strip of its art. */
+.ds-shelf--dense .ds-spine--art .ds-spine__title { color: color-mix(in srgb, var(--ds-cabinet-ink) 78%, transparent); font-weight: var(--ds-weight-regular); }
+.ds-shelf--dense .ds-spine__title { font-size: 13px; }
+.ds-shelf--dense .ds-spine:hover .ds-spine__body,
+.ds-shelf--dense .ds-spine[aria-pressed="true"] .ds-spine__body { filter: saturate(1.15) brightness(1.15); }
+.ds-shelf--dense .ds-shelf__spines { justify-content: flex-start; }
+
+/* The spine the line below describes is lit and stands a little out, with a thin line
+   down to that line. A chosen spine still lifts higher. */
+.ds-shelf--dense .ds-spine:is(.ds-spine--featured, [aria-pressed="true"])::before { content: ""; position: absolute; top: 100%; left: 50%; width: 1px; background: linear-gradient(var(--ds-accent), transparent); }
+.ds-shelf--dense .ds-shelf__frame { position: relative; }
+
+/* A dense spine is a real case. Rounded by light (a highlight down its left third, a shade at
+   its right edge), a dark cap with a small mark on top, its art in the middle, a label at its foot that carries the
+   state (green done, sky now, amber estimated), sharp dark seams between cases. */
+.ds-shelf--dense { --shelf-edge: 14px; }
+.ds-shelf--dense .ds-shelf__spines { gap: 2px; }
+.ds-shelf--dense .ds-spine { height: calc(100% - var(--spine-dip, 0px) * 0.25); border-radius: 2px 2px 1px 1px; box-shadow: 0 5px 6px -3px var(--ds-black); }
+.ds-shelf--dense .ds-spine::after { content: none; }
+.ds-shelf--dense .ds-spine .ds-spine__body,
+.ds-shelf--dense .ds-spine--art .ds-spine__body,
+.ds-shelf--dense .ds-spine--estimated .ds-spine__body {
+  overflow: hidden;
+  border-radius: inherit;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--ds-black) 60%, transparent), color-mix(in srgb, var(--ds-cabinet-ink) 20%, transparent) 16%, transparent 36%, transparent 64%, color-mix(in srgb, var(--ds-black) 45%, transparent) 86%, color-mix(in srgb, var(--ds-black) 80%, transparent)),
+    linear-gradient(180deg, color-mix(in srgb, var(--ds-black) 30%, transparent), transparent 22%, transparent 72%, color-mix(in srgb, var(--ds-black) 60%, transparent)),
+    var(--spine-art, none) center / cover no-repeat,
+    linear-gradient(180deg, color-mix(in srgb, var(--spine-bg) 70%, var(--ds-black)), color-mix(in srgb, var(--spine-bg) 35%, var(--ds-black)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-black) 55%, transparent), inset 0 1px 0 color-mix(in srgb, var(--ds-cabinet-ink) 22%, transparent);
+  filter: saturate(0.95) brightness(0.92);
+}
+.ds-spine__cap { position: absolute; top: 0; right: 0; left: 0; height: 10px; border-bottom: 1px solid color-mix(in srgb, var(--ds-cabinet-ink) 14%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--ds-cabinet-ink) 16%, var(--ds-black)), var(--ds-black)); }
+.ds-spine__cap::after { content: ""; position: absolute; top: 4px; right: 28%; left: 28%; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--ds-cabinet-ink) 50%, transparent); }
+.ds-spine__label { position: absolute; right: 20%; bottom: 6px; left: 20%; height: 10px; border-radius: 1px; background: color-mix(in srgb, var(--ds-cabinet-ink) 12%, var(--ds-black)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-cabinet-ink) 16%, transparent); }
+.ds-spine--done .ds-spine__label { background: color-mix(in srgb, var(--ds-accent) 55%, var(--ds-black)); box-shadow: 0 0 6px color-mix(in srgb, var(--ds-accent) 45%, transparent); }
+.ds-spine--now .ds-spine__label { background: var(--ds-sky); box-shadow: 0 0 9px var(--ds-sky); }
+.ds-spine--estimated .ds-spine__label { background: color-mix(in srgb, var(--ds-amber) 70%, var(--ds-black)); }
+.ds-shelf--moving.ds-shelf--dense .ds-spine--now .ds-spine__label { animation: ds-spine-glow 1.6s ease-in-out infinite; }
+.ds-shelf--dense .ds-spine__title,
+.ds-shelf--dense .ds-spine--art .ds-spine__title { bottom: 22px; max-height: calc(100% - 38px); color: color-mix(in srgb, var(--ds-cabinet-ink) 90%, transparent); font-weight: var(--ds-weight-strong); text-shadow: 0 0 4px var(--ds-black), 0 1px 2px var(--ds-black); }
+/* The lit case (the one the line below describes, or the chosen one) stands forward: larger, in full colour, with a
+   green edge and its side face showing. */
+.ds-spine__side { display: none; }
+.ds-shelf--dense .ds-spine:is(.ds-spine--featured, [aria-pressed="true"]) .ds-spine__side { display: block; position: absolute; top: 0; left: calc(100% + 1px); width: 6px; height: 100%; background: linear-gradient(180deg, color-mix(in srgb, var(--ds-accent) 40%, var(--ds-black)), color-mix(in srgb, var(--ds-accent) 16%, var(--ds-black))); clip-path: polygon(0 0, 100% 5px, 100% calc(100% - 1px), 0 100%); }
+.ds-shelf--dense .ds-spine--featured,
+.ds-shelf--dense .ds-spine[aria-pressed="true"] { z-index: 2; transform-origin: 50% 100%; outline: 1px solid var(--ds-accent); outline-offset: 0; box-shadow: 0 0 18px color-mix(in srgb, var(--ds-accent) 50%, transparent), 0 10px 14px -6px var(--ds-black); }
+.ds-shelf--dense .ds-spine--featured { transform: translateY(-6px) scale(1.4, 1.1); }
+.ds-shelf--dense .ds-spine[aria-pressed="true"],
+.ds-shelf--moving.ds-shelf--dense .ds-spine[aria-pressed="true"]:hover { transform: translateY(-10px) scale(1.4, 1.12); }
+.ds-shelf--dense .ds-spine:is(.ds-spine--featured, [aria-pressed="true"]) .ds-spine__body { filter: none; }
+.ds-shelf--dense .ds-spine:is(.ds-spine--featured, [aria-pressed="true"])::before { height: 22px; }
+/* The cabinet: a black back wall under a spot, lit side walls, and a real board with a light top face and a front lip. */
+.ds-shelf--dense .ds-shelf__frame {
+  border-color: color-mix(in srgb, var(--ds-cabinet-ink) 10%, transparent);
+  border-radius: 3px;
+  box-shadow: inset 0 22px 26px -16px var(--ds-black), inset 0 1px 0 color-mix(in srgb, var(--ds-cabinet-ink) 12%, transparent), 0 26px 40px -22px var(--ds-black);
+}
+/* The label is a small printed tag; the state is only its lower edge, so a full shelf does not turn into a green bar. */
+.ds-shelf--dense .ds-spine__label { right: 26%; left: 26%; height: 7px; bottom: 7px; }
+.ds-shelf--dense .ds-spine--done .ds-spine__label { background: color-mix(in srgb, var(--ds-cabinet-ink) 12%, var(--ds-black)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-cabinet-ink) 16%, transparent), inset 0 -2px 0 var(--ds-accent); }
+.ds-shelf--dense .ds-spine--estimated .ds-spine__label { background: color-mix(in srgb, var(--ds-cabinet-ink) 12%, var(--ds-black)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-cabinet-ink) 16%, transparent), inset 0 -2px 0 var(--ds-amber); }
+/* On a wide screen the cases are sized to fit: a lit case standing forward must not pull up a scrollbar. */
+@media (min-width: 1181px) { .ds-shelf--dense .ds-shelf__frame { overflow-x: hidden; } }
+/* The board is the floor of the cabinet: no empty strip under it. */
+.ds-shelf--dense .ds-shelf__frame { padding-bottom: 4px; }
+/* Focus stays visible over the lit case. */
+
+/* A box to look into, a lit ceiling edge, downlights, walls in perspective, a lit board, a spot. */
+.ds-shelf--dense .ds-shelf__frame {
+  padding-top: 50px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--ds-cabinet-ink) 5%, var(--ds-cabinet-niche-deep)) 0 9px, color-mix(in srgb, var(--ds-cabinet-ink) 26%, transparent) 9px 10px, transparent 10px),
+    radial-gradient(9% 62% at 16% 10px, color-mix(in srgb, var(--ds-cabinet-ink) 14%, transparent), transparent),
+    radial-gradient(9% 62% at 38% 10px, color-mix(in srgb, var(--ds-cabinet-ink) 14%, transparent), transparent),
+    radial-gradient(9% 62% at 62% 10px, color-mix(in srgb, var(--ds-cabinet-ink) 14%, transparent), transparent),
+    radial-gradient(9% 62% at 84% 10px, color-mix(in srgb, var(--ds-cabinet-ink) 14%, transparent), transparent),
+    radial-gradient(60% 80% at 50% 0%, color-mix(in srgb, var(--ds-cabinet-ink) 7%, transparent), transparent 75%),
+    linear-gradient(180deg, var(--ds-cabinet-niche), var(--ds-cabinet-niche-deep));
+}
+.ds-shelf--dense .ds-shelf__frame::before,
+.ds-shelf--dense .ds-shelf__frame::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 4px;
+  z-index: 3;
+  width: 26px;
+  height: auto;
+  pointer-events: none;
+}
+.ds-shelf--dense .ds-shelf__frame::before {
+  right: auto;
+  left: 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ds-cabinet-ink) 11%, var(--ds-cabinet-niche)), var(--ds-cabinet-niche-deep));
+  clip-path: polygon(0 0, 100% 24px, 100% calc(100% - 14px), 0 100%);
+}
+.ds-shelf--dense .ds-shelf__frame::after {
+  right: 0;
+  background: linear-gradient(270deg, color-mix(in srgb, var(--ds-cabinet-ink) 11%, var(--ds-cabinet-niche)), var(--ds-cabinet-niche-deep));
+  clip-path: polygon(0 24px, 100% 0, 100% 100%, 0 calc(100% - 14px));
+}
+.ds-shelf--dense .ds-shelf__spines { padding-inline: 34px; }
+.ds-shelf--dense .ds-shelf__spines {
+  background: linear-gradient(180deg,
+    transparent calc(100% - var(--shelf-edge)),
+    color-mix(in srgb, var(--ds-cabinet-ink) 22%, var(--ds-cabinet-board)) calc(100% - var(--shelf-edge)),
+    color-mix(in srgb, var(--ds-cabinet-ink) 12%, var(--ds-cabinet-board)) calc(100% - var(--shelf-edge) + 4px),
+    color-mix(in srgb, var(--ds-cabinet-ink) 30%, var(--ds-cabinet-board)) calc(100% - var(--shelf-edge) + 5px),
+    color-mix(in srgb, var(--ds-cabinet-ink) 20%, var(--ds-cabinet-board)) calc(100% - 2px),
+    var(--ds-black) calc(100% - 2px));
+}
+.ds-shelf--dense .ds-spine .ds-spine__title { color: color-mix(in srgb, var(--ds-cabinet-ink) 58%, transparent); font-weight: var(--ds-weight-regular); }
+.ds-shelf--dense .ds-spine:is(.ds-spine--featured, [aria-pressed="true"]) .ds-spine__title { color: var(--ds-cabinet-ink); font-weight: var(--ds-weight-strong); }
+.ds-shelf--dense .ds-spine:is(.ds-spine--featured, [aria-pressed="true"])::after {
+  content: "";
+  position: absolute;
+  right: auto;
+  bottom: 100%;
+  left: 50%;
+  width: 120px;
+  height: 52px;
+  border-radius: 0;
+  background:
+    radial-gradient(10% 14% at 50% 0%, var(--ds-cabinet-ink), transparent),
+    radial-gradient(50% 45% at 50% 100%, color-mix(in srgb, var(--ds-accent) 30%, transparent), transparent),
+    linear-gradient(180deg, color-mix(in srgb, var(--ds-cabinet-ink) 40%, transparent), color-mix(in srgb, var(--ds-accent) 28%, transparent) 75%, color-mix(in srgb, var(--ds-accent) 10%, transparent));
+  opacity: 1;
+  -webkit-mask-image: conic-gradient(from 150deg at 50% 0%, transparent, var(--ds-black) 18deg, var(--ds-black) 42deg, transparent 60deg);
+  mask-image: conic-gradient(from 150deg at 50% 0%, transparent, var(--ds-black) 18deg, var(--ds-black) 42deg, transparent 60deg);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+@media (max-width: 1180px) { .ds-shelf--dense .ds-shelf__frame::before, .ds-shelf--dense .ds-shelf__frame::after { content: none; } .ds-shelf--dense .ds-shelf__spines { padding-inline: 12px; } }
+.ds-shelf--dense .ds-spine:focus-visible, .ds-shelf--dense .ds-spine[aria-pressed="true"]:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: 3px; box-shadow: 0 0 18px color-mix(in srgb, var(--ds-accent) 60%, transparent); }
+.ds-shelf--dense .ds-shelf__frame { scrollbar-width: thin; scrollbar-color: var(--ds-line-strong) transparent; }

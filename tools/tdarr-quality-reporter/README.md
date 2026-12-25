@@ -2,9 +2,19 @@
 
 The Media Fidelity reporter is a Tdarr Flow plugin plus installer. It measures every encode against its source (VMAF for SDR, XPSNR for HDR), validates HDR metadata, audio, subtitles and the container, and reports the outcome to the dashboard. Only a passing report may lead to `Replace Original`; any reporter error routes the Flow to `Fail Flow`.
 
-The webhook contract is `POST /api/webhooks/tdarr-quality` with the shared `X-Media-Codec-Webhook-Secret` header; updates are idempotent per `externalRunId`. The sections below record the behaviour of each Flow version, newest first, and include the full payload and installation details.
+The webhook contract is `POST /api/webhooks/tdarr-quality` with a signed request (timestamp, nonce and an HMAC of the shared secret; the secret itself is not sent); updates are idempotent per `externalRunId`. The sections below record the behaviour of each Flow version, newest first, and include the full payload and installation details.
 
 ## Changelog
+
+### 2026-12-24 - Stricter end check, and a failed replacement is reported (2026.41)
+
+- **Video end.** The samples stop at about 90% of the running time and audio alone keeps the container duration intact, so a picture that ended early could pass. The last video timestamps of source and output are now compared (ffprobe, packets only, about a second per file). An output that ends more than 2 seconds before its source counts as a failed container check and the original stays. A source whose own picture ends early is compared at that point.
+- **Identical samples.** Identical frames have an infinite XPSNR, stored as 100. One black sample lifted the mean by more than 10 dB. Such samples no longer count when at least one other sample shows a difference. Targets are unchanged.
+- **Failed replacement.** `Replace Original File` had no error edge. A full disk ended the job without a report and left the approved run open in the dashboard. Its error edge now leads to the failure reporter, which reports `replacement-failed` (retryable) for an approved output.
+- **Reports outlast a release.** A report is retried up to eight times over almost three minutes (was three times in three seconds), and the status line is enough: a response that is cut off afterwards no longer hangs the job.
+- **Frame-rate mode.** The installer accepts `-fps_mode:v vfr` next to `passthrough` and leaves the installed one in place; `cfr`, `-r` and `-vsync` stay refused.
+- **Local changes of 2026-11-28.** The live main flow was extended outside this repository. Those changes now live here, so an upgrade keeps them: interlaced sources that decode at half the reported field rate, a wider read window per sample (25 s), subtitle streams without a known codec, `ffmpeg-encode-failed` and `source-corrupt` instead of the generic flow failure, and no failure report when the GPU is absent. A probe that times out no longer marks a source as corrupt. The block after the retry hook (GPU preflight; cover art, unknown subtitles and data streams dropped before the encode) is left as installed.
+- **Signature only.** Reporters and the retry hook no longer send the shared secret next to the signature.
 
 ### 2026-10-26 - No CPU fallback after an SVT-AV1 pass error (2026.33)
 
@@ -83,7 +93,7 @@ Mount two root-readable configuration files inside the Tdarr container:
 /app/configs/vmaf-tools/media-fidelity-webhook-secret
 ```
 
-The URL file contains the full endpoint above. The secret file contains the existing dashboard webhook secret. Keep both at mode `0600`; never paste the secret into Flow JSON. The reporter derives a stable run ID from the source path and output file identity, so retrying the same result is idempotent. Every bundled reporter retries a temporary network failure, timeout, HTTP 408/425/429 or 5xx response at most three times with bounded backoff. Permanent 4xx rejections fail immediately.
+The URL file contains the full endpoint above. The secret file contains the existing dashboard webhook secret. Keep both at mode `0600`; never paste the secret into Flow JSON. The reporter derives a stable run ID from the source path and output file identity, so retrying the same result is idempotent. Every bundled reporter retries a temporary network failure, timeout, HTTP 408/425/429 or 5xx response up to eight times over almost three minutes. Permanent 4xx rejections fail immediately.
 
 The dashboard's direct Tdarr preflight verifies this wiring by ID: every successful path must pass the existing HDR, health, duration and size checks before entering `reportMediaFidelityQuality`; reporter output `1` must be the only edge into `xG56Of7cp` (`Replace Original`), and output `4` must lead to `zf2We8yim` (`Fail Flow`). If a Flow is missing that fail-safe chain or still has a replacement bypass, Processing shows `Quality gate — Review` and server-side preview is blocked.
 

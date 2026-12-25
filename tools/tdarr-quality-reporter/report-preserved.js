@@ -55,7 +55,6 @@ function createWebhookRequest(endpoint, secret, body, timeoutMs, overrides = {})
       headers: {
         "content-type": "application/json",
         "content-length": Buffer.byteLength(body),
-        "x-media-codec-webhook-secret": secret,
         "x-media-codec-webhook-timestamp": timestamp,
         "x-media-codec-webhook-nonce": nonce,
         "x-media-codec-webhook-signature": signature,
@@ -78,16 +77,16 @@ function sendWebhookAttempt(endpoint, secret, body, timeoutMs) {
   return new Promise((resolve, reject) => {
     const { transport, options } = createWebhookRequest(endpoint, secret, body, timeoutMs);
     const request = transport.request(options, (response) => {
+      // The status line is the whole answer. Waiting for the body could hang on a connection that is cut off halfway.
+      response.on("error", () => {});
       response.resume();
-      response.on("end", () => {
-        const status = Number(response.statusCode || 0);
-        if (status >= 200 && status < 300) {
-          resolve();
-          return;
-        }
-        const retryable = status === 408 || status === 425 || status === 429 || status >= 500 || status === 0;
-        reject(webhookRequestError(`Media Fidelity webhook returned HTTP ${status || "unknown"}`, retryable));
-      });
+      const status = Number(response.statusCode || 0);
+      if (status >= 200 && status < 300) {
+        resolve();
+        return;
+      }
+      const retryable = status === 408 || status === 425 || status === 429 || status >= 500 || status === 0;
+      reject(webhookRequestError(`Media Fidelity webhook returned HTTP ${status || "unknown"}`, retryable));
     });
     request.on("timeout", () => request.destroy(webhookRequestError("Media Fidelity webhook timed out")));
     request.on("error", reject);
@@ -97,8 +96,9 @@ function sendWebhookAttempt(endpoint, secret, body, timeoutMs) {
 
 async function postJsonWithRetry(endpoint, secret, body, options = {}) {
   const timeoutMs = options.timeoutMs ?? 15_000;
-  const maxAttempts = options.maxAttempts ?? 3;
-  const delaysMs = options.delaysMs ?? [750, 2_000];
+  // Close to three minutes in total: a release restarts the dashboard, and a lost report costs a finished encode.
+  const maxAttempts = options.maxAttempts ?? 8;
+  const delaysMs = options.delaysMs ?? [750, 2_000, 5_000, 15_000, 30_000, 60_000, 60_000];
   const sleep = options.sleep ?? ((delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)));
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {

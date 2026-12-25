@@ -3,7 +3,7 @@ const test = require("node:test");
 
 const { alignNvidiaHardwareRouting, hasNvidiaHardwareRouting } = require("./install-preservation-flow");
 
-// The worker routing as installed on Tower before 2026.35 (same ids and shape as the live Flows).
+// The worker routing as installed on the server before 2026.35 (same ids and shape as the live Flows).
 function routingFixture(encoderCheck = "hevc_nvenc") {
   const plugin = (id, pluginName, inputsDB = {}) => ({ id, pluginName, inputsDB });
   return {

@@ -1,19 +1,21 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
+import { useAwaitingSignal } from "../hooks/useAwaitingSignal";
 import { updateTdarrAutomation } from "../lib/api";
 import { apiFetch, readApiJson } from "../lib/auth";
 import type { TdarrWorkspace } from "../lib/types";
 
-export function ProcessingStartControls({ tdarr }: { tdarr: TdarrWorkspace | null | undefined }) {
+/**
+ * Starts or stops the automatic admission. After a confirmed change it asks the signal to be read again (`onMutated`)
+ * and shows what that signal says; until the next snapshot arrives the button waits instead of guessing.
+ */
+export function ProcessingStartControls({ onMutated, tdarr }: { onMutated?: () => void; tdarr: TdarrWorkspace | null | undefined }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [localEnabled, setLocalEnabled] = useState<boolean | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const awaiting = useAwaitingSignal(tdarr);
   const automation = tdarr?.automation;
-  const enabled = localEnabled ?? automation?.enabled === true;
-  useEffect(() => {
-    if (localEnabled !== null && automation?.enabled === localEnabled) setLocalEnabled(null);
-  }, [automation?.enabled, localEnabled]);
+  const enabled = automation?.enabled === true;
 
   async function start() {
     setBusy(true);
@@ -31,8 +33,9 @@ export function ProcessingStartControls({ tdarr }: { tdarr: TdarrWorkspace | nul
       setMessage({ text: (result.lastSubmitted ?? 0) > 0
         ? `${result.lastSubmitted} bestand naar Tdarr gestuurd. De automatische aanvoer verwerkt daarna hoogstens één bestand tegelijk.`
         : `Automatische aanvoer ingeschakeld. ${result.lastError ?? "Er kan momenteel geen nieuw bestand worden aangeboden."} Geschikte bestanden worden vanzelf aangeboden zodra de controles actueel zijn en er een plaats vrij is.`, error: false });
-      setLocalEnabled(true);
       setConfirming(false);
+      awaiting.begin();
+      onMutated?.();
     } catch (error) {
       setMessage({ text: error instanceof Error ? error.message : "Omzettingen konden niet worden gestart.", error: true });
     } finally {
@@ -46,7 +49,8 @@ export function ProcessingStartControls({ tdarr }: { tdarr: TdarrWorkspace | nul
     setMessage(null);
     try {
       await updateTdarrAutomation({ ...automation.settings, enabled: false });
-      setLocalEnabled(false);
+      awaiting.begin();
+      onMutated?.();
       setMessage({ text: "Nieuwe omzettingen gestopt. Lopende Tdarr-taken mogen afronden.", error: false });
     } catch (error) {
       setMessage({ text: error instanceof Error ? error.message : "De aanvoer kon niet worden gestopt.", error: true });
@@ -61,7 +65,9 @@ export function ProcessingStartControls({ tdarr }: { tdarr: TdarrWorkspace | nul
         <strong>{enabled ? "Automatische omzettingen actief" : "Echte omzettingen starten"}</strong>
         <small>Een node hervatten start alleen de eigen Tdarr-taken, waaronder healthchecks. Deze bediening laat het platform een goedgekeurde niet-AV1-bron volgens prioriteit aanbieden, met kwaliteits- en opslagcontrole.</small>
       </div>
-      {enabled ? (
+      {awaiting.pendingKey !== null ? (
+        <button className="processing-manage-button" disabled type="button">Bijwerken…</button>
+      ) : enabled ? (
         <button className="processing-manage-button" disabled={busy || !automation?.settings} onClick={() => void stop()} type="button">Stop nieuwe omzettingen</button>
       ) : confirming ? (
         <div className="processing-start-controls__confirm">

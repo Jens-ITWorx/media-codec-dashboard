@@ -84,11 +84,17 @@ export function getReadinessHealthItems(
   // An array refusal (by its code) repeats the blocked "array" gate, or is stale once that gate is in
   // order again; either way the gate says it. Without a known array state it is still shown.
   const arrayRefusal = tdarr?.automation?.lastErrorCode === "array" && readiness.gates.some((gate) => gate.id === "array");
-  if (lastError && !arrayRefusal) items.push({ href: ROUTE_PATHS.processing, key: "automation-error", label: `Automatisering meldt: ${lastError}`, tone: "warning" });
+  // Likewise the no-worker refusal while every node is paused: the blocked worker gate already says "Tdarr-node is gepauzeerd".
+  const pausedRefusal = tdarr?.automation?.lastErrorCode === "paused" && readiness.gates.some((gate) => gate.id === "worker" && gate.state === "blocked");
+  // And the storage refusal: the blocked storage gate shows the measured space or the reason itself.
+  const storageRefusal = tdarr?.automation?.lastErrorCode === "storage" && readiness.gates.some((gate) => gate.id === "storage" && gate.state === "blocked");
+  if (lastError && !arrayRefusal && !pausedRefusal && !storageRefusal) items.push({ href: ROUTE_PATHS.processing, key: "automation-error", label: tdarr?.automation?.lastErrorCode === "gpu" ? lastError : `Automatisering meldt: ${lastError}`, tone: "warning" });
   return items;
 }
 
 export type RunningTask = {
+  /** The source codec of the linked library file, when the task is linked to one. */
+  codec?: string | null;
   fileName: string;
   linked: boolean;
   posterUrl: string | null;
@@ -117,7 +123,7 @@ export function getRunningTask(projection: ProcessingProjection, data: QualityCo
   const parsed = worker.file ? parseMediaFileName(fileName) : null;
   const title = matchedTitle ? `${matchedTitle}${episode ? ` · ${episode}` : ""}` : parsed?.title ?? fileName;
   const progress = worker.progress != null && Number.isFinite(worker.progress) && worker.progress >= 0 && worker.progress <= 100 ? worker.progress : null;
-  return { fileName, linked: row != null, posterUrl: row?.posterUrl ?? null, progress, subtitle: parsed?.episodeTitle ?? null, title, worker };
+  return { codec: row?.qualityItem?.codec ?? null, fileName, linked: row != null, posterUrl: row?.posterUrl ?? null, progress, subtitle: parsed?.episodeTitle ?? null, title, worker };
 }
 
 export type RunningTaskView = {

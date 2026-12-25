@@ -1,0 +1,68 @@
+/* De wand (sketch v9): a dark lacquered cabinet, also in the light theme. 1 TB per shelf; LibraryWall.tsx sets
+   --wall-columns, --wall-niche (px) and per spine --wall-w, --wall-h, --wall-spine and --wall-cap. */
+.library-wall{display:grid;gap:var(--ds-space-3);min-width:0}
+.library-wall__panel{display:grid;gap:var(--ds-space-4);min-width:0}
+.library-wall__head{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--ds-space-3) var(--ds-space-6)}
+.wall-kind,.wall-link,.wall-filters__option,.wall-filters__clear,.wall-shelf{padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer}
+.wall-kinds{display:flex;border:1px solid var(--ds-line-strong)}
+.wall-kind{display:flex;flex-direction:column;align-items:flex-start;min-width:150px;padding:10px 22px 9px;color:var(--ds-text-muted)}
+.wall-kind b{font-size:44px;line-height:.85;font-weight:var(--ds-weight-strong);font-stretch:62%;color:inherit}
+.wall-kind span{margin-top:4px;font-size:var(--ds-text-sm)}
+.wall-kind[aria-selected="true"]{background:var(--ds-raised);color:var(--ds-text);border-bottom:2px solid var(--ds-accent)}
+.wall-kind[aria-selected="false"]:hover{color:var(--ds-text)}
+.library-wall__sentence{flex:1 1 320px;max-width:640px;margin:0;font-size:var(--ds-text-lg);line-height:1.25}
+.library-wall__sentence b{font-weight:var(--ds-weight-strong)}
+.library-wall__sentence span,.library-wall__aside,.wall-legend,.wall-filters__label{color:var(--ds-text-muted)}
+.library-wall__aside{display:grid;justify-items:end;gap:var(--ds-space-1);margin-left:auto;font-size:var(--ds-text-sm)}
+.library-wall__aside p,.library-wall__note,.library-wall__error p{margin:0}
+.library-wall__missing{margin:0;padding:var(--ds-space-6) 0;font-size:var(--ds-text-lg)}
+.wall-link,.wall-filters__clear{color:var(--ds-accent);text-decoration:underline;text-underline-offset:3px}
+.library-wall__error{display:flex;flex-wrap:wrap;gap:var(--ds-space-3);align-items:baseline;color:var(--ds-danger)}
+.wall-filters{display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px}
+.wall-filters__search input,.wall-filters__select,.wall-filters__toggle{height:32px;padding:0 10px;border:1px solid var(--ds-line-strong);background:none;color:var(--ds-text);font:inherit;font-size:var(--ds-text-xs)}
+.wall-filters__search input{width:200px}
+.wall-filters__group{display:flex;align-items:center;gap:var(--ds-space-1)}
+.wall-filters__label{margin-right:6px;font-size:var(--ds-text-xs)}
+.wall-filters__option{height:30px;padding:0 10px;border:1px solid transparent;color:var(--ds-text-muted);font-size:var(--ds-text-xs)}
+.wall-filters__option:hover{color:var(--ds-text)}
+.wall-filters__option[aria-pressed="true"]{border-color:var(--ds-text);color:var(--ds-text)}
+.wall-filters__clear{margin-left:auto;color:var(--ds-text-muted);font-size:var(--ds-text-xs)}
+.wall-filters-fold{display:grid;gap:var(--ds-space-3);justify-items:start}
+/* The cabinet: lacquer, bays of niches on boards. The niche gets a raking light from above and an inner shadow. */
+.wall-cabinet{display:grid;grid-template-columns:repeat(var(--wall-columns),minmax(0,1fr));gap:0 14px;padding:12px 14px 14px;background:linear-gradient(var(--ds-cabinet),var(--ds-cabinet-deep));box-shadow:0 40px 80px -40px var(--ds-cabinet-niche-deep),inset 0 1px color-mix(in srgb,var(--ds-cabinet-ink) 8%,transparent);color:var(--ds-cabinet-ink)}
+.wall-bay{display:grid;align-content:start;min-width:0}
+.wall-bay__head{margin:0;padding-bottom:8px;font-size:var(--ds-text-sm);white-space:nowrap;color:color-mix(in srgb,var(--ds-cabinet-ink) 78%,var(--ds-cabinet))}
+.wall-bay__head b{margin-right:6px;font-size:22px;line-height:1;font-weight:var(--ds-weight-strong);font-stretch:62%;color:var(--ds-cabinet-ink)}
+.wall-shelf{position:relative;display:flex;flex-direction:column;width:100%;text-align:left;cursor:zoom-in}
+.wall-shelf--free{cursor:default}
+.wall-shelf:focus-visible{outline:none;box-shadow:var(--ds-focus);z-index:4}
+.wall-niche{display:flex;align-items:flex-end;flex:1 0 auto;height:var(--wall-niche);overflow:hidden;background:radial-gradient(120% 100% at 50% -40%,color-mix(in srgb,var(--ds-cabinet-ink) 12%,transparent),transparent 70%),linear-gradient(var(--ds-cabinet-niche),var(--ds-cabinet-niche-deep));box-shadow:inset 0 8px 10px -6px color-mix(in srgb,var(--ds-cabinet-niche-deep) 85%,transparent)}
+.wall-board{height:6px;background:linear-gradient(var(--ds-cabinet-board),var(--ds-cabinet-board-deep));box-shadow:inset 0 1px color-mix(in srgb,var(--ds-cabinet-ink) 10%,transparent)}
+.wall-shelf:not(.wall-shelf--free):hover .wall-niche{outline:1px solid color-mix(in srgb,var(--ds-cabinet-ink) 35%,transparent);outline-offset:-1px}
+.wall-shelf__nr{position:absolute;top:0;right:0;z-index:2;padding:3px 4px;background:color-mix(in srgb,var(--ds-cabinet-niche-deep) 78%,transparent);font-size:var(--ds-text-xs);line-height:1;font-variant-numeric:tabular-nums;color:color-mix(in srgb,var(--ds-cabinet-ink) 62%,var(--ds-cabinet-niche));pointer-events:none}
+.wall-shelf--hit .wall-shelf__nr,.wall-shelf:hover .wall-shelf__nr{color:var(--ds-cabinet-ink)}
+/* A spine: poster colour, light from the left; the striped cap marks what is not AV1 yet. */
+.wall-spine,.wall-key{--wall-cap-color:var(--ds-todo-hevc)}
+.wall-spine{position:relative;flex:none;width:var(--wall-w);height:var(--wall-h);background-color:var(--wall-spine);border-right:1px solid color-mix(in srgb,var(--ds-cabinet-niche-deep) 70%,transparent)}
+.wall-spine::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,color-mix(in srgb,var(--ds-cabinet-ink) 12%,transparent),transparent 45%,color-mix(in srgb,var(--ds-cabinet-niche-deep) 30%,transparent))}
+.wall-spine--todo::before{content:"";position:absolute;inset:0 0 auto;z-index:1;height:var(--wall-cap);background:repeating-linear-gradient(135deg,var(--wall-cap-color) 0 3px,color-mix(in srgb,var(--ds-cabinet-niche) 60%,transparent) 3px 5px)}
+.wall-spine--h264,.wall-key--h264{--wall-cap-color:var(--ds-todo-h264)}
+.wall-spine--unknown{background:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ds-cabinet-ink) 60%,transparent)}
+.wall-spine--unknown::after{content:none}
+.wall-spine:hover{filter:brightness(1.4)}
+.wall-spine--dim,.wall-spine--dim:hover{filter:brightness(.3) saturate(.15)}
+.wall-legend{display:flex;flex-wrap:wrap;gap:var(--ds-space-2) 28px;margin:0;font-size:var(--ds-text-xs)}
+.wall-key{display:inline-block;width:12px;height:12px;margin-right:7px;vertical-align:-1px;background:repeating-linear-gradient(135deg,var(--wall-cap-color) 0 3px,var(--ds-cabinet-niche) 3px 5px)}
+.wall-key--unknown{background:var(--ds-cabinet-niche);box-shadow:inset 0 0 0 1px var(--ds-cabinet-ink)}
+.wall-legend__scale{margin-left:auto}
+.wall-tip{position:fixed;z-index:20;padding:5px 9px;background:var(--ds-cabinet-ink);color:var(--ds-cabinet);font-size:var(--ds-text-xs);font-weight:var(--ds-weight-strong);white-space:nowrap;transform:translate(-50%,calc(-100% - 12px));pointer-events:none}
+@media (max-width: 780px){
+.wall-shelf{min-height:var(--ds-tap-target)}
+.wall-filters__group{flex-wrap:wrap}
+.wall-kind{min-width:0;flex:1}
+.wall-kind b{font-size:32px}
+.library-wall__aside{justify-items:start;margin-left:0}
+.wall-filters__search input{width:100%;min-height:var(--ds-tap-target)}
+.wall-filters__toggle,.wall-filters__option,.wall-filters__select{min-height:var(--ds-tap-target)}
+.wall-link,.wall-filters__clear{display:inline-flex;align-items:center;min-height:var(--ds-tap-target)}
+}

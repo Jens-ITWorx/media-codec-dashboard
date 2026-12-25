@@ -219,3 +219,44 @@ it.each([
   expect(progress.summary().items[0]?.outcome).toBe(evidence.outcome);
   expect(db.prepare("SELECT total_changes() AS n").get()).toEqual(before);
 });
+
+it("reuses the projection while nothing was written and derives it again after any write", () => {
+  const { db, service } = fixture(3);
+  const first = service.summary(true);
+  const again = service.summary(true);
+  expect(again.items.every((item, index) => item === first.items[index])).toBe(true);
+  expect(again.counts).toEqual(first.counts);
+  db.prepare("UPDATE quality_recovery_requests SET status='superseded' WHERE external_run_id='recovery:2'").run();
+  const changed = service.summary(true);
+  expect(changed.counts.superseded).toBe(1);
+  expect(changed.counts.pending).toBe(2);
+  expect(changed.items.find((item) => item.requestId === "recovery:2")?.outcome).toBe("superseded");
+});
+
+it("keeps its projection while the queue poll only rewrites check times, and recomputes on any read column", () => {
+  const { db, service, queue } = fixture();
+  db.prepare("UPDATE quality_recovery_requests SET status='submitted'").run();
+  queue("polled", 1, "processing");
+  service.bind("recovery:1", "polled");
+  const first = service.summary(true).items[0];
+  expect(first?.outcome).toBe("processing");
+  // What refreshActive and recordTranscodeResult write for an unchanged handoff on every 30 s poll.
+  db.prepare("UPDATE tdarr_queue_items SET last_checked_at='2026-10-11T12:30:00Z', tdarr_status='Processing', error=NULL WHERE external_run_id='polled'").run();
+  db.prepare("UPDATE transcode_runs SET state=state, updated_at='2026-10-11T12:30:00Z' WHERE external_run_id='polled'").run();
+  expect(service.summary(true).items[0]).toBe(first);
+  db.prepare("UPDATE tdarr_queue_items SET status='failed', last_checked_at='2026-10-11T12:31:00Z' WHERE external_run_id='polled'").run();
+  expect(service.summary(true).items[0]?.outcome).toBe("failed");
+  db.prepare("UPDATE media_items SET title='Renamed'").run();
+  expect(service.summary(true).items[0]?.title).toBe("Renamed");
+});
+
+it("never keeps a projection built inside a transaction that is rolled back", () => {
+  const { db, service } = fixture();
+  expect(service.summary().counts.pending).toBe(1);
+  expect(() => db.transaction(() => {
+    db.prepare("UPDATE quality_recovery_requests SET status='indeterminate'").run();
+    expect(service.summary().counts.indeterminate).toBe(1);
+    throw new Error("rollback");
+  })()).toThrow("rollback");
+  expect(service.summary().counts.pending).toBe(1);
+});

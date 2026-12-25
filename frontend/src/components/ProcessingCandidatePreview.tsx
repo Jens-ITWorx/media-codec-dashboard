@@ -1,61 +1,39 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useVisiblePolling } from "../hooks/useVisiblePolling";
-import { apiFetch, readApiJson } from "../lib/auth";
+import { useRef, useState, type KeyboardEvent } from "react";
+
+import { useCandidates, type CandidatePreview } from "../hooks/useCandidates";
 import { formatBytes, formatCodec } from "../lib/formatters";
-import { SectionHeader } from "./ui";
+import { SectionHeader, Shelf, type ShelfItem } from "./ui";
 import "./ProcessingCandidatePreview.css";
 
-type CandidatePreview = {
-  checkedAt: string;
-  totalEligible: number;
-  excludedUncertain: number;
-  items: Array<{ mediaId: number; title: string; secondaryTitle?: string | null; codec: string; sourceTier: string; sizeBytes: number | null; rank: number; reason: string }>;
-};
+type Candidate = CandidatePreview["items"][number];
 
+const titleOf = (item: Candidate): string => item.secondaryTitle ? `${item.title} · ${item.secondaryTitle}` : item.title;
+const sourceOf = (item: Candidate): string => [item.sizeBytes == null ? "grootte onbekend" : formatBytes(item.sizeBytes), formatCodec(item.codec), item.sourceTier].filter(Boolean).join(" · ");
+
+/**
+ * Volgende (De plank): the candidates on a shelf, every spine as wide as its file, in the order of the selection; the
+ * rank is in each label. There is no estimate of their new size, so none is shown. A chosen spine fills the block
+ * under the shelf; Escape returns to it.
+ */
 export function ProcessingCandidatePreview() {
-  const [data, setData] = useState<CandidatePreview | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  /** A background tick failed while earlier candidates are still on screen: they stay, marked as outdated. */
-  const [stale, setStale] = useState(false);
-  const currentRequest = useRef<AbortController | null>(null);
-  const hasData = useRef(false);
-  // An explicit "Vernieuwen" shows the busy state and, on failure, removes the candidates (the preview must not pass
-  // for current after the operator asked for a fresh one). A background tick is silent: it does not toggle
-  // aria-busy, does not cancel a running request and keeps the last candidates with a short note when it fails.
-  const load = useCallback(async (mode: "user" | "background" = "user"): Promise<boolean> => {
-    const background = mode === "background";
-    if (background && currentRequest.current) return true;
-    currentRequest.current?.abort();
-    const controller = new AbortController();
-    currentRequest.current = controller;
-    if (!background || !hasData.current) setLoading(true);
-    try {
-      const response = await apiFetch("/api/operations/tdarr/automation/candidates", { signal: controller.signal });
-      if (!response.ok) throw new Error("Kandidaten niet beschikbaar");
-      const next = await readApiJson<CandidatePreview>(response, "Kandidaten niet beschikbaar");
-      if (!Array.isArray(next.items) || !Number.isFinite(next.totalEligible) || !Number.isFinite(next.excludedUncertain)
-        || !Number.isFinite(Date.parse(next.checkedAt))) throw new Error("Kandidatenantwoord is onvolledig");
-      if (!controller.signal.aborted) { hasData.current = true; setData(next); setError(false); setStale(false); }
-      return true;
-    } catch {
-      if (controller.signal.aborted) return true;
-      if (background && hasData.current) setStale(true);
-      else { hasData.current = false; setData(null); setError(true); setStale(false); }
-      return false;
-    } finally {
-      if (currentRequest.current === controller) currentRequest.current = null;
-      if (!controller.signal.aborted) setLoading(false);
-    }
-  }, []);
-  useEffect(() => { void load(); return () => { currentRequest.current?.abort(); currentRequest.current = null; }; }, [load]);
-  // A failed tick rethrows to the poll, so an unreachable backend is asked less often (up to every two minutes).
-  const poll = useCallback(async () => { if (!(await load("background"))) throw new Error("Kandidaten niet beschikbaar"); }, [load]);
-  useVisiblePolling(poll, { enabled: true, intervalMs: 60000, maxIntervalMs: 120000 });
+  const { data, error, loading, refresh, stale } = useCandidates(true);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const shelfRef = useRef<HTMLDivElement>(null);
+  const items = data?.items ?? [];
+  const spines: ShelfItem[] = items.map((item) => ({ key: String(item.mediaId), title: titleOf(item), detail: `rang ${item.rank}`, bytes: item.sizeBytes, posterUrl: null }));
+  const picked = items.find((item) => String(item.mediaId) === chosen) ?? null;
+  const close = () => {
+    const spine = shelfRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]');
+    setChosen(null);
+    spine?.focus();
+  };
+  const escape = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Escape") close();
+  };
 
   return <section className="processing-candidate-preview" aria-labelledby="candidate-preview-title" aria-busy={loading}>
     <SectionHeader
-      actions={<button className="button-secondary" type="button" disabled={loading} onClick={() => { void load("user"); }}>{loading ? "Vernieuwen…" : "Vernieuwen"}</button>}
+      actions={<button className="ds-button" type="button" disabled={loading} onClick={refresh}>{loading ? "Controleren…" : "Opnieuw controleren"}</button>}
       description="Dit is de selectie vóór de Tdarr-voorcontrole."
       explanation={<>
         <p>Dezelfde rangorde als de automatische selectie: codecprioriteit, bronklasse en verwachte ruimtewinst.</p>
@@ -69,14 +47,28 @@ export function ProcessingCandidatePreview() {
         : <>
           {stale ? <p className="candidate-preview-stale" role="status">Verouderd: de kandidaten konden niet worden vernieuwd. Hieronder staat de laatst gecontroleerde stand.</p> : null}
           <p className="candidate-preview-context">{data.totalEligible.toLocaleString("nl-BE")} nu selecteerbaar{data.excludedUncertain > 0 ? ` · ${data.excludedUncertain.toLocaleString("nl-BE")} tijdelijk uitgesloten door een onzekere overdracht` : ""}</p>
-          {data.items.length === 0 ? <p>Er staan nu geen actuele kandidaten klaar voor de automatische voorcontrole.</p> : <ol>
-            {data.items.map(item => <li key={item.mediaId}>
-              <span className="candidate-preview-rank" aria-label={`Rang ${item.rank}`}>{item.rank}</span>
-              <div><strong>{item.title}{item.secondaryTitle ? ` · ${item.secondaryTitle}` : ""}</strong><span>{formatCodec(item.codec)} · {item.sourceTier} · {item.sizeBytes == null ? "Omvang onbekend" : formatBytes(item.sizeBytes)}</span>
-                <details><summary>Waarom deze prioriteit?</summary><p>{item.reason}</p></details></div>
-            </li>)}
-          </ol>}
-          <p className="candidate-preview-context">Gecontroleerd om {new Date(data.checkedAt).toLocaleTimeString("nl-BE", { hour: "2-digit", minute: "2-digit" })}. De preview plant geen taken in.</p>
+          {data.items.length === 0 ? <p>Er staan nu geen actuele kandidaten klaar voor de automatische voorcontrole.</p> : <>
+            <div className="candidate-shelf" ref={shelfRef}>
+              <Shelf items={spines} label="Volgende kandidaten op grootte" onSelect={setChosen} selectedKey={picked ? chosen : null} size="library" />
+            </div>
+            {picked ? <section aria-label={titleOf(picked)} className="candidate-pick" onKeyDown={escape}>
+              <p className="candidate-pick__title">{titleOf(picked)}</p>
+              <p>Rang {picked.rank} in de automatische selectie</p>
+              <dl>
+                <div><dt>Bron</dt><dd>{sourceOf(picked)}</dd></div>
+                <div><dt>Waarom</dt><dd>{picked.reason}</dd></div>
+              </dl>
+              <button className="ds-button" onClick={close} type="button">Sluiten</button>
+            </section> : null}
+            <ol>
+              {data.items.map(item => <li key={item.mediaId}>
+                <span className="candidate-preview-rank" aria-label={`Rang ${item.rank}`}>{item.rank}</span>
+                <div><strong>{item.title}{item.secondaryTitle ? ` · ${item.secondaryTitle}` : ""}</strong><span>{formatCodec(item.codec)} · {item.sourceTier} · {item.sizeBytes == null ? "Omvang onbekend" : formatBytes(item.sizeBytes)}</span>
+                  <details><summary>Waarom deze prioriteit?</summary><p>{item.reason}</p></details></div>
+              </li>)}
+            </ol>
+          </>}
+          <p className="candidate-preview-context">Gecontroleerd om {new Date(data.checkedAt).toLocaleTimeString("nl-BE", { hour: "2-digit", minute: "2-digit" })}. Dit overzicht start geen taken.</p>
         </>}
   </section>;
 }

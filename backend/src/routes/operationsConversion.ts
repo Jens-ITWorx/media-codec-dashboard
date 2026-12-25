@@ -3,6 +3,7 @@ import type { Router } from "express";
 import { z } from "zod";
 
 import { recoveredDeliveryDetail } from "../domain/dutchCount";
+import { normalizeMediaPath } from "../domain/pathMappings";
 import { TdarrQueueHandoffError, type TdarrQueueTarget } from "../integrations/tdarrClient";
 import type { ReconciledConversionBatchStatus } from "../repositories/operationsRepository";
 import { arrayAdmissionBlocker } from "../services/unraidArrayState";
@@ -20,7 +21,7 @@ type ConversionRouteDeps = Pick<
     | "finishConversionBatchAttempt"
     | "getOrCreateConversionBatch"
     | "reconcileConversionBatch"
-  >;
+  > & Pick<OperationsRouteDeps["repository"], "getUnresolvedConversionTargets">;
 };
 
 const previewSchema = z.object({
@@ -280,6 +281,38 @@ export function registerConversionRoutes(router: Router, deps: ConversionRouteDe
       res.status(409).json({ error: lateArrayBlocker, batchId: previewBatch.batchId, status: previewBatch.status });
       return;
     }
+    // The automation's own gates hold for a manual handoff too (2026-12-24): a source whose
+    // earlier handoff is still uncertain (also one the automation is submitting right now) stays
+    // quarantined, and the storage floor and Tdarr's global pause refuse it just the same.
+    const normalize = (path: string) => normalizeMediaPath(path).toLowerCase();
+    let unresolved;
+    try {
+      unresolved = deps.repository.getUnresolvedConversionTargets?.()
+        ?? { mediaIds: new Set<number>(), sourcePaths: new Set<string>(), tdarrPaths: new Set<string>() };
+    } catch {
+      res.status(409).json({
+        error: "Een eerdere onzekere overdracht heeft geen leesbaar doelbewijs; controleer die overdracht in Verwerking voor een nieuwe indiening.",
+        batchId: previewBatch.batchId,
+        status: previewBatch.status,
+      });
+      return;
+    }
+    const uncertain = items.filter((item) => unresolved.mediaIds.has(item.id) || unresolved.sourcePaths.has(normalize(item.path)))
+      .concat(items.filter((item) => tdarrTargets.some((target) => target.id === item.id && unresolved.tdarrPaths.has(normalize(target.tdarrPath)))));
+    if (uncertain.length > 0) {
+      const count = new Set(uncertain.map((item) => item.id)).size;
+      res.status(409).json({
+        error: `${count === 1 ? "1 bron wacht" : `${count} bronnen wachten`} op controle van een onzekere overdracht; maak een nieuw voorstel zonder ${count === 1 ? "die bron" : "die bronnen"}.`,
+        batchId: previewBatch.batchId,
+        status: previewBatch.status,
+      });
+      return;
+    }
+    const admissionBlocker = await deps.tdarr?.automation?.manualAdmissionBlocker?.(items);
+    if (admissionBlocker) {
+      res.status(409).json({ error: admissionBlocker, batchId: previewBatch.batchId, status: previewBatch.status });
+      return;
+    }
 
     const batch = deps.repository.claimConversionBatch(previewBatch.batchId, createdAt, candidatePayloadJson);
     if (!batch) {
@@ -341,26 +374,33 @@ export function registerConversionRoutes(router: Router, deps: ConversionRouteDe
         }
       }
     } catch (error) {
+      let recoveryFailure: string | null = null;
       if (deps.tdarr?.queueService.probeDelivery) {
-        const probe = await deps.tdarr.queueService.probeDelivery(tdarrTargets);
-        const confirmedIds = new Set(probe.confirmed.map((target) => target.id));
-        if (probe.confirmed.length > 0) {
-          const confirmedPayload = payload.items.filter((item) => confirmedIds.has(item.id));
-          deps.tdarr.queueService.recordSubmission(
-            batch.batchId,
-            probe.confirmed,
-            new Map(confirmedPayload.map((item) => [item.id, item.sourceSizeBytes ?? null])),
-            new Map(confirmedPayload.map((item) => [item.id, item.codec ?? null])),
-            new Map(confirmedPayload.map((item) => [item.id, item.sourceImportedAt ?? null])),
-            payload.requestedAt,
-          );
-        }
-        if (probe.confirmed.length === tdarrTargets.length) {
-          const detail = recoveredDeliveryDetail(probe.confirmed.length);
-          deps.repository.finishConversionBatchAttempt(batch.batchId, "submitted", new Date().toISOString(), detail);
-          deps.repository.addIntegrationAudit({ integration: "tdarr", action: "queue", itemCount, status: "submitted", createdAt, detail });
-          res.status(202).json({ submitted: itemCount, batchId: batch.batchId, integration: "tdarr", recovered: true });
-          return;
+        // A probe or record that fails here must still end in the uncertain state below, never 'submitting'.
+        try {
+          const probe = await deps.tdarr.queueService.probeDelivery(tdarrTargets);
+          const confirmedIds = new Set(probe.confirmed.map((target) => target.id));
+          if (probe.confirmed.length > 0) {
+            const confirmedPayload = payload.items.filter((item) => confirmedIds.has(item.id));
+            deps.tdarr.queueService.recordSubmission(
+              batch.batchId,
+              probe.confirmed,
+              new Map(confirmedPayload.map((item) => [item.id, item.sourceSizeBytes ?? null])),
+              new Map(confirmedPayload.map((item) => [item.id, item.codec ?? null])),
+              new Map(confirmedPayload.map((item) => [item.id, item.sourceImportedAt ?? null])),
+              payload.requestedAt,
+            );
+          }
+          if (probe.confirmed.length === tdarrTargets.length) {
+            const detail = recoveredDeliveryDetail(probe.confirmed.length);
+            deps.repository.finishConversionBatchAttempt(batch.batchId, "submitted", new Date().toISOString(), detail);
+            deps.repository.addIntegrationAudit({ integration: "tdarr", action: "queue", itemCount, status: "submitted", createdAt, detail });
+            res.status(202).json({ submitted: itemCount, batchId: batch.batchId, integration: "tdarr", recovered: true });
+            return;
+          }
+        } catch (recoveryError) {
+          // Fall through to the uncertain handoff, keeping why the recovery failed in its detail.
+          recoveryFailure = recoveryError instanceof Error ? recoveryError.message.slice(0, 200) : "onbekende fout";
         }
       }
       const aborted = error instanceof Error && error.name === "AbortError";
@@ -369,7 +409,7 @@ export function registerConversionRoutes(router: Router, deps: ConversionRouteDe
         ? "Conversion handoff timed out; downstream acceptance is unknown"
         : definitelyNotSubmitted
           ? `${error.message}; no Tdarr queue mutation was started`
-          : `${error instanceof Error ? error.message : "Conversion handoff failed"}; downstream acceptance may be unknown`;
+          : `${error instanceof Error ? error.message : "Conversion handoff failed"}; downstream acceptance may be unknown${recoveryFailure ? ` (recovery check failed: ${recoveryFailure})` : ""}`;
       const failureStatus = definitelyNotSubmitted ? "failed" : "indeterminate";
       deps.repository.finishConversionBatchAttempt(batch.batchId, failureStatus, new Date().toISOString(), detail);
       deps.repository.addIntegrationAudit({

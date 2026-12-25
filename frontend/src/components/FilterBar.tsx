@@ -4,6 +4,8 @@ import { useEffect, useId, useState, type ChangeEvent, type ReactNode } from "re
 
 import { formatBytes, formatCount } from "../lib/formatters";
 import type { DashboardFilters } from "../lib/types";
+import { Search } from "lucide-react";
+import { Icon } from "./ui";
 import "./LibraryWorkspaceRegie.css";
 
 type FilterBarProps = {
@@ -12,6 +14,8 @@ type FilterBarProps = {
   hasActiveFilters: boolean;
   /** Placed first in the row: the Films / Series switch of the screen. */
   lead?: ReactNode;
+  ranking?: ReactNode;
+  viewSlot?: ReactNode;
   loading?: boolean;
   showMediaTypeFilter?: boolean;
   showSourceFilter?: boolean;
@@ -198,6 +202,8 @@ export function FilterBar({
   filters,
   hasActiveFilters,
   lead,
+  ranking,
+  viewSlot,
   loading = false,
   showMediaTypeFilter = true,
   showSourceFilter = true,
@@ -324,8 +330,9 @@ export function FilterBar({
             Reeds AV1
           </button>
         </div>
-        <label className="bib-field">
-          <span>Videocodec</span>
+        {/* Hybride v3: the codec choice stands in the row, as in the mockup; the refinements stay behind Filters. */}
+        <label className="bib-field bib-field--codec">
+          <span className="ds-visually-hidden">Videocodec</span>
           <select value={filters.codec === "all" ? filters.status : filters.codec} onChange={(event) => onChange(event.target.value === "non-av1"
             ? { ...filters, codec: "all", status: "non-av1" }
             : applyCodecFilter(filters, event.target.value as DashboardFilters["codec"]))}>
@@ -338,6 +345,7 @@ export function FilterBar({
             <option value="unknown">Codec onbekend</option>
           </select>
         </label>
+        <div className="bib-extra">
         {hasSecondaryToggle ? (
           <button
             aria-expanded={showSecondaryFilters}
@@ -351,8 +359,10 @@ export function FilterBar({
         {/* Where the Bron/Type button already is called "Meer filters", the refinements keep their own name. */}
         <LibraryRefinementControls filters={filters} onChange={onChange} summary={!hasSecondaryToggle ? "Meer filters" : undefined} />
         </div>
+        </div>
         <label className="bib-field bib-field--search">
-          <span>Titel zoeken</span>
+          <span className="ds-visually-hidden">Titel zoeken</span>
+          <Icon icon={Search} />
           <input
             value={filters.search}
             onChange={(event: ChangeEvent<HTMLInputElement>) => update("search", event.target.value)}
@@ -360,9 +370,11 @@ export function FilterBar({
             type="search"
           />
         </label>
-        <div className="bib-filters__more" id={`${filtersId}-sort`}>
+        <div className="bib-filters__more bib-sort" id={`${filtersId}-sort`}>
+        {ranking}
+
         <label className="bib-field">
-          <span>Sorteren</span>
+          <span className="ds-visually-hidden">Sorteren</span>
           <select value={filters.sort} onChange={(event) => update("sort", event.target.value as DashboardFilters["sort"])}>
             <option value="default">Aanbevolen volgorde</option>
             <option value="title">Titel</option>
@@ -388,51 +400,59 @@ export function FilterBar({
           {showMediaTypeFilter ? mediaTypeSelect : null}
         </div>
       ) : null}
-      {activeFilterChips.length > 0 ? (
-        <div className="bib-chips" role="group" aria-label="Actieve filters">
-          {activeFilterChips.map((chip) => (
-            <button
-              aria-label={chip.removeLabel}
-              className="bib-chip"
-              key={chip.key}
-              onClick={() => clearFilter(chip.key)}
-              type="button"
-            >
-              <span>{chip.label}</span>
-              <span className="bib-chip__value">{chip.value}</span>
-              <span aria-hidden="true">×</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
+      {/* One row holds what narrows the list: the active filters (the search stays in its own field), the saved views
+          and the reset. Nothing active and nothing saved: no row. */}
       {hasActiveFilters || personalViews.length > 0 ? (
-        <div className="bib-chips" role="group" aria-label="Mijn filterweergaven">
-          <span>Mijn weergaven</span>
+        <div className="bib-chips bib-chips--line">
+          {activeFilterChips.some((chip) => chip.key !== "search") ? (
+            <div className="bib-chips" role="group" aria-label="Actieve filters">
+              {activeFilterChips.filter((chip) => chip.key !== "search").map((chip) => (
+                <button
+                  aria-label={chip.removeLabel}
+                  className="bib-chip"
+                  key={chip.key}
+                  onClick={() => clearFilter(chip.key)}
+                  type="button"
+                >
+                  <span>{chip.label}</span>
+                  <span className="bib-chip__value">{chip.value}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <div className="bib-chips" role="group" aria-label="Mijn filterweergaven">
+            <span>Mijn weergaven</span>
+            {hasActiveFilters ? (
+              <button className="bib-chip bib-chip--plain" onClick={savePersonalView} type="button">
+                Huidige weergave opslaan
+              </button>
+            ) : null}
+            {personalViews.map((view) => (
+              <span className="bib-preset" key={view.id}>
+                <button className="bib-chip" onClick={() => onChange(view.filters)} type="button">
+                  {view.label}
+                </button>
+                <button aria-label={`Verwijder opgeslagen weergave ${view.label}`} className="bib-chip bib-chip--short" onClick={() => removePersonalView(view.id)} type="button">
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          {/* Nothing to reset without an active filter: no button then. */}
           {hasActiveFilters ? (
-            <button className="bib-chip bib-chip--plain" onClick={savePersonalView} type="button">
-              Huidige weergave opslaan
+            <button className="ds-button bib-filters__reset" onClick={onReset} type="button">
+              Filters wissen
             </button>
           ) : null}
-          {personalViews.map((view) => (
-            <span className="bib-preset" key={view.id}>
-              <button className="bib-chip" onClick={() => onChange(view.filters)} type="button">
-                {view.label}
-              </button>
-              <button aria-label={`Verwijder opgeslagen weergave ${view.label}`} className="bib-chip bib-chip--short" onClick={() => removePersonalView(view.id)} type="button">
-                ×
-              </button>
-            </span>
-          ))}
         </div>
       ) : null}
       <div className="bib-filters__foot">
-        <p aria-live="polite">{loading ? "Filter wordt toegepast…" : `${formatCount(visibleCount)} resultaten van ${formatCount(totalCount)} ${entityLabel}`}</p>
-        {/* Nothing to reset without an active filter: no button then. */}
-        {hasActiveFilters ? (
-          <button className="ds-button bib-filters__reset" onClick={onReset} type="button">
-            Filters wissen
-          </button>
-        ) : null}
+        <p aria-live="polite">{loading ? "Filter wordt toegepast…" : visibleCount === totalCount
+          ? `${formatCount(visibleCount)} ${entityLabel}`
+          : `${formatCount(visibleCount)} resultaten van ${formatCount(totalCount)} ${entityLabel}`}</p>
+        {/* Hybride v3: the view switch stands with the count, so the filter row keeps the mockup's one line. */}
+        {viewSlot}
       </div>
     </section>
   );

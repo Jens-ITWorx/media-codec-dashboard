@@ -4,8 +4,7 @@
    (enforced by designSystemBudget.test.ts). */
 
 .media-evidence-header {
-  display: grid; gap: .6rem; padding: .85rem 1rem; border: 1px solid var(--ds-line-soft); border-radius: var(--ds-radius);
-  background: var(--ds-raised);
+  display: grid; gap: var(--ds-space-2); padding: var(--ds-space-3) 0; border-top: 1px solid var(--ds-line);
 }
 .media-evidence-header p { margin: 0; }
 .media-evidence-header__summary { color: var(--ds-text); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); overflow-wrap: anywhere; }

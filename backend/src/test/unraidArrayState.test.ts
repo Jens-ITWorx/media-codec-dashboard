@@ -7,7 +7,7 @@ import { createArrayStateReader, parseArrayState, readArrayState } from "../serv
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-/** The live Tower layout: parity in slot 0, data disks 1..14, empty slots, parity2 (29) deliberately unassigned. */
+/** The live array layout: parity in slot 0, data disks 1..14, empty slots, parity2 (29) deliberately unassigned. */
 function liveSample(overrides: Record<string, string> = {}, header: Record<string, string> = {}) {
   const lines: string[] = [];
   const top = { mdState: "STARTED", mdNumDisabled: "1", mdNumInvalid: "1", mdNumMissing: "0", mdResyncAction: "check P", ...header };

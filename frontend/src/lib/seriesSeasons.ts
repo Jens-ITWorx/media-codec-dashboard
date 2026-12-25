@@ -75,11 +75,3 @@ function seasonRank(number: number | null): number {
   return number === null ? Number.POSITIVE_INFINITY : number === 0 ? Number.MAX_SAFE_INTEGER : number;
 }
 
-/**
- * The season that opens by default: the first regular season with episodes still to convert, otherwise the latest
- * regular one. The specials open only when they are all the filter shows.
- */
-export function defaultOpenSeason(groups: SeasonGroup[]): string | null {
-  const regular = groups.filter((group) => group.number !== 0);
-  return (regular.find((group) => group.nonAv1 > 0) ?? regular.at(-1) ?? groups.at(-1))?.key ?? null;
-}

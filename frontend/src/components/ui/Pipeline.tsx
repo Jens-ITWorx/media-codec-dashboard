@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react";
 
-import "./regiekamer.css";
+import "./ui.css";
 
 export type PipelineStage = { current?: boolean; href: string; key: string; label: string; note?: string; value: number | null };
 

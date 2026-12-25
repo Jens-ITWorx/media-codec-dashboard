@@ -30,6 +30,7 @@ export function useQualityReport(options: {
   const collectionStep = preferredCollectionStep();
   const [collectionLimit, setCollectionLimit] = useState(collectionStep);
   const [debouncedSearch, setDebouncedSearch] = useState(options.filters.search);
+  const loadedQueryRef = useRef<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
   const dataRef = useRef<QualityReportWorkspace | null>(null);
@@ -123,13 +124,24 @@ export function useQualityReport(options: {
 
   useEffect(() => {
     if (!options.enabled) {
+      loadedQueryRef.current = null;
       controllerRef.current?.abort();
       inFlightRef.current = null;
       setLoading(false);
       setRefreshing(false);
       return;
     }
-    void load({ page: 0 });
+    const filtersKey = JSON.stringify(effectiveFilters);
+    if (loadedQueryRef.current === filtersKey) {
+      // Only the selected file changed: fetch its dossier on the page the operator is on. If these filters never
+      // loaded (their first load failed or was cut short), the page still belongs to the old filters: start at 1.
+      void load({ background: true, ...(loadedFiltersKey === filtersKey ? {} : { page: 0 }) });
+    } else {
+      // New filters start on page 1 with the first step of titles, not the count grown under the old filters.
+      loadedQueryRef.current = filtersKey;
+      setCollectionLimit(collectionStep);
+      void load({ page: 0, collectionLimit: collectionStep });
+    }
     return () => controllerRef.current?.abort();
   }, [options.enabled, effectiveFilters, options.selectedId]);
 
@@ -193,10 +205,6 @@ export function useQualityReport(options: {
     collectionStep,
     page,
     refresh: () => load(),
-    loadMore: async () => {
-      setLoadingMore(true);
-      await load({ incremental: true, page: page + 1 });
-    },
     goToPage: (nextPage: number) => load({ page: nextPage }),
     loadMoreCollections: async () => {
       const nextLimit = Math.min(240, collectionLimit + collectionStep);

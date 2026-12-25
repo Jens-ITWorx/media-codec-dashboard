@@ -22,7 +22,7 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: ${APP_PIDS_LIMIT:-256}
-    # Tower's Host_Resource_Guard enforces 3g with a 512m reservation on this
+    # The host's resource guard enforces 3g with a 512m reservation on this
     # container every minute; matching it keeps deploy and guard from fighting.
     # Swap equals the limit, so the control plane never swaps.
     mem_limit: ${APP_MEMORY_LIMIT:-3072m}
@@ -54,7 +54,7 @@ services:
         max-size: ${APP_LOG_MAX_SIZE:-10m}
         max-file: ${APP_LOG_MAX_FILES:-5}
     volumes:
-      # On Tower the data lives on the cache pool; mounting /mnt/cache directly
+      # On Unraid the data lives on the cache pool; mounting /mnt/cache directly
       # avoids the shfs FUSE layer for SQLite (about 2x faster random reads).
       - ${APP_DATA_HOST_DIR:-./data}:/app/data
       - ./secrets:/run/secrets:ro

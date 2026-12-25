@@ -90,7 +90,7 @@ describe("quality-control workspaces", () => {
     expect(screen.getByRole("button", { name: "Pauzeer node" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Beheren" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("region", { name: "Herstel van eerdere verwerkingspogingen" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Fouten en herstel" }));
+    openMainTab("Problemen");
     expect(problemsTab()).toHaveAttribute("aria-selected", "true");
     const recovery = screen.getByRole("region", { name: "Herstel van eerdere verwerkingspogingen" });
     expect(recovery).toBeVisible();
@@ -123,7 +123,7 @@ describe("quality-control workspaces", () => {
     render(<ProcessingWorkspace data={data} error={null} loading={false} />);
     expect(screen.getByText("av1_nvenc · CQ 23 · p7")).toBeInTheDocument();
     expect(screen.getByText(/70% bespaard/)).toBeInTheDocument();
-    expect(screen.getByText("XPSNR 44.20 · 5×8s · 0 afgekeurd")).toBeInTheDocument();
+    expect(screen.getByText("XPSNR 44,20 · 5×8s · 0 afgekeurd")).toBeInTheDocument();
     expect(screen.getByText("Gevalideerd")).toBeInTheDocument();
     expect(screen.getByText("Dynamische HDR → HDR10 · statische metadata en 10-bit uitvoer gevalideerd")).toBeInTheDocument();
   });
@@ -184,12 +184,14 @@ describe("quality-control workspaces", () => {
 
     fireEvent.click(manage);
     expect(manage).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("dialog", { name: "Automatisering en uitzonderingen" })).toBeVisible();
-    expect(screen.getByText("Automatisering en uitzonderingen")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sluiten" })).toHaveFocus();
-    expect(document.body.style.overflow).toBe("hidden");
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Automatisering en uitzonderingen" })).not.toBeInTheDocument();
+    // De plank: Handmatig beheer opens in place under its button, not in a column beside the page or a modal drawer.
+    const management = screen.getByRole("region", { name: "Automatisering en uitzonderingen" });
+    expect(management).toBeVisible();
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(document.body.style.overflow).toBe("");
+    fireEvent.keyDown(within(management).getByRole("link", { name: "Automatisering instellen" }), { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Automatisering en uitzonderingen" })).not.toBeInTheDocument();
     expect(manage).toHaveFocus();
     expect(document.body.style.overflow).toBe("");
   });
@@ -239,13 +241,42 @@ describe("quality-control workspaces", () => {
     row.focus();
     fireEvent.keyDown(row, { key: "Enter" });
 
-    const drawer = screen.getByRole("dialog", { name: "Misleading ready title" });
+    const drawer = screen.getByRole("region", { name: "Misleading ready title" });
     expect(drawer).toHaveTextContent("H.264/AVC-prioriteit");
     expect(drawer).toHaveTextContent("Tdarr heeft geen betrouwbare positie gemeld");
     expect(drawer).toHaveTextContent("/movies/verified.mkv");
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Misleading ready title" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Misleading ready title" })).not.toBeInTheDocument();
     expect(row).toHaveFocus();
+  });
+
+  it("closes a task's details when its tab is left, and Beheren's when Beheer is left", () => {
+    const queued: LiveOperations = { ...live, tdarr: { configured: true, reachable: true, checkedAt: "2026-09-13T01:10:00.000Z", error: null, nodes: [], queue: [{
+      id: 43, batchId: "batch-43", mediaId: 43, externalRunId: "tdarr-43", title: "Wachtende titel", sourcePath: "/movies/wacht.mkv",
+      tdarrPath: "/mnt/media/movies/wacht.mkv", tdarrLibraryId: "movies", tdarrLibraryName: "Films", sourceCodec: "h264",
+      sourceSizeBytes: 8_285_256_172, status: "queued", tdarrStatus: "Queued", submittedAt: "2026-09-13T00:00:00.000Z",
+      lastCheckedAt: "2026-09-13T01:10:00.000Z", error: null,
+    }] } } as LiveOperations;
+    render(<ProcessingWorkspace data={data} error={null} live={queued} loading={false} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Wachtrij/ }));
+    const panel = screen.getByRole("tabpanel", { name: /Wachtrij/ });
+    fireEvent.click(within(panel).getByRole("button", { name: /Wachtende titel\. Details openen/ }));
+    expect(screen.getByRole("region", { name: "Wachtende titel" })).toBeInTheDocument();
+
+    // Another sub-tab of Nu, then another main tab: the details of the hidden row do not stay behind.
+    fireEvent.click(screen.getByRole("tab", { name: /^Recent/ }));
+    expect(screen.queryByRole("region", { name: "Wachtende titel" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Wachtrij/ }));
+    fireEvent.click(within(panel).getByRole("button", { name: /Wachtende titel\. Details openen/ }));
+    openMainTab("Problemen");
+    expect(screen.queryByRole("region", { name: "Wachtende titel" })).not.toBeInTheDocument();
+
+    openMainTab("Beheer");
+    fireEvent.click(screen.getByRole("button", { name: "Beheren" }));
+    expect(screen.getByRole("region", { name: "Automatisering en uitzonderingen" })).toBeInTheDocument();
+    openMainTab("Nu");
+    expect(screen.queryByRole("region", { name: "Automatisering en uitzonderingen" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
   });
 
   it("shows exact worker telemetry for an active queue row and avoids a second queue row", () => {
@@ -365,12 +396,12 @@ describe("quality-control workspaces", () => {
 
     render(<ProcessingWorkspace data={activeData} error={null} live={withObservedAnalysis} loading={false} />);
 
-    expect(screen.getByText("Werkelijke signalen uit de actieve run")).toBeInTheDocument();
-    const timeline = within(screen.getByRole("region", { name: "Verwerkingsfasen" }));
-    expect(timeline.getByText("AV1 encode").closest("li")).toHaveClass("processing-timeline__step--unknown");
-    expect(timeline.getByText("Kwaliteitssteekproef").closest("li")).toHaveClass("processing-timeline__step--active");
-    expect(timeline.getByText("Streamvalidatie").closest("li")).toHaveTextContent("Geen signaal");
-    expect(timeline.getByText("Veilige vervanging").closest("li")).toHaveTextContent("Geen signaal");
+    // De plank: the six steps lie under the spine, in plain words (getProcessSteps keeps the rules).
+    const timeline = within(screen.getByRole("list", { name: "Stappen van de omzetting" }));
+    expect(timeline.getByText("Omzetten naar AV1").closest("li")).toHaveClass("pw-steps__step--unknown");
+    expect(timeline.getByText("Kwaliteit meten").closest("li")).toHaveClass("pw-steps__step--active");
+    expect(timeline.getByText("Beeld en geluid controleren").closest("li")).toHaveTextContent("geen signaal");
+    expect(timeline.getByText("Origineel veilig vervangen").closest("li")).toHaveTextContent("geen signaal");
   });
 
   it("presents automatic handoff as the default and manual submission as an exception", () => {
@@ -416,12 +447,13 @@ describe("quality-control workspaces", () => {
     expect(screen.getByRole("heading", { name: "Goedgekeurde bronnen lopen vanzelf door" })).toBeInTheDocument();
     expect(screen.getByText("6 vrij van 10")).toBeInTheDocument();
     expect(screen.getByText("Laatste 24 uur afgerond")).toBeInTheDocument();
-    openMainTab("Beheer");
-    fireEvent.click(screen.getByRole("button", { name: "Beheren" }));
-    expect(screen.getByText("Handmatige tussenkomst")).toBeInTheDocument();
     const activeWork = document.querySelector(".processing-stage");
     expect(activeWork).not.toBeNull();
     expect(within(screen.getByRole("tabpanel", { name: /Recent/, hidden: true })).getByRole("table", { name: "Recente resultaten", hidden: true })).toBeInTheDocument();
+    openMainTab("Beheer");
+    fireEvent.click(screen.getByRole("button", { name: "Beheren" }));
+    expect(screen.getByText("Handmatige tussenkomst")).toBeInTheDocument();
+    expect(document.querySelector(".processing-stage")).toBeNull();
     expect(document.querySelector(".automation-settings")).toBeNull();
     expect(screen.getByRole("link", {name:"Automatisering instellen"})).toHaveAttribute("href","/settings#automation");
 
@@ -534,7 +566,7 @@ describe("quality-control workspaces", () => {
       problems: [failure("job-a", "/tdarr/a.mkv", "encoder"), failure("job-b", "/tdarr/b.mkv", "encoder"), failure("job-c", "/tdarr/c.mkv", "quality-gate")],
     } };
     render(<ProcessingWorkspace data={data} error={null} live={withFailures} loading={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "Fouten en herstel" }));
+    openMainTab("Problemen");
     expect(screen.getByText("2 getroffen bestanden · group:problem:tdarr:encoder:0")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Bestanden en exacte taakdetails (2)"));
     const group = screen.getByText("2 getroffen bestanden · group:problem:tdarr:encoder:0").closest("article")!;
@@ -553,7 +585,7 @@ describe("quality-control workspaces", () => {
       ],
     } };
     render(<ProcessingWorkspace data={data} error={null} live={withIssues} loading={false} />);
-    fireEvent.click(screen.getByRole("button", { name: "Fouten en herstel" }));
+    openMainTab("Problemen");
     fireEvent.change(screen.getByRole("combobox", { name: "Opvolging" }), { target: { value: "all" } });
     expect(screen.getByText("Opslag geblokkeerd")).toBeInTheDocument();
     expect(screen.getByText("1–10 van 12 problemen")).toBeInTheDocument();
@@ -583,6 +615,25 @@ describe("quality-control workspaces", () => {
     expect(problemsTab()).toHaveAccessibleName("Problemen onbekend");
   });
 
+  it("keeps an unreadable or old Tdarr status on every tab, and a good one on Nu", () => {
+    const good: LiveOperations = { ...live, tdarr: { configured: true, reachable: true, queue: [], error: null, nodes: [], version: "3.10.00" } };
+    const view = (props: Partial<Parameters<typeof ProcessingWorkspace>[0]>) => <ProcessingWorkspace data={data} error={null} live={good} loading={false} {...props} />;
+    const { rerender } = render(view({}));
+    openMainTab("Nu");
+    expect(screen.getByText("Live · Tdarr 3.10.00")).toBeVisible();
+    for (const tab of ["Problemen", "Volgende", "Beheer"] as const) {
+      rerender(view({}));
+      openMainTab(tab);
+      expect(screen.queryByText("Live · Tdarr 3.10.00"), tab).not.toBeInTheDocument();
+      rerender(view({ live: { ...live, tdarr: null }, liveError: "De Tdarr-status is niet beschikbaar" }));
+      expect(screen.getByText("Status niet beschikbaar"), tab).toBeVisible();
+      rerender(view({ live: { ...live, tdarr: { ...good.tdarr!, reachable: false } } }));
+      expect(screen.getByText("Tdarr offline"), tab).toBeVisible();
+      rerender(view({ tdarrStale: true }));
+      expect(screen.getByText("Tdarr-status verouderd"), tab).toBeVisible();
+    }
+  });
+
   it("keeps hook order stable from loading to data and opens unknown processing on Problemen", () => {
     const unavailable: LiveOperations = {
       ...live,
@@ -601,7 +652,9 @@ describe("quality-control workspaces", () => {
 
     expect(problemsTab()).toHaveAttribute("aria-selected", "true");
     expect(problemsTab()).toHaveAccessibleName("Problemen onbekend");
-    expect(screen.getByRole("tab", { name: /Actief/, hidden: true })).toHaveTextContent("Actief —");
+    expect(screen.queryByRole("tab", { name: /Actief/, hidden: true })).toBeNull();
+    openMainTab("Nu");
+    expect(screen.getByRole("tab", { name: /Actief/ })).toHaveTextContent("Actief —");
   });
 
   it("keeps processing activity unknown when Tdarr is unreachable", () => {
@@ -622,6 +675,7 @@ describe("quality-control workspaces", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Wachtrij/ }));
     expect(screen.getByText("Platformtaken onbekend")).toBeInTheDocument();
     expect(screen.getByText(/wachtrij wordt bewust niet als leeg gepresenteerd/i)).toBeInTheDocument();
+    openMainTab("Problemen");
     expect(screen.getByText("— op te volgen")).toBeInTheDocument();
     expect(screen.queryByText("Geen platformtaken actief")).not.toBeInTheDocument();
   });

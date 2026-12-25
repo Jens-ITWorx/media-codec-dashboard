@@ -95,7 +95,7 @@ describe("read-only quality library identity", () => {
     media.upsertMany([source("1", "/media/old.mkv")]);
     const item = media.listAll()[0]!;
     operations.createSourceUpgradeRequest({ mediaId: item.id, source: item.source, instanceId: item.instanceId, externalMediaId: item.externalMediaId, title: item.title, baselinePath: item.path, baselineSizeBytes: item.sizeBytes, baselineImportedAt: item.lastImportedAt, requestedAt: "2026-10-11T00:00:00.000Z" });
-    media.upsertMany([source("1", "/media/new.mkv")]);
+    media.upsertMany([{ ...source("1", "/media/new.mkv"), lastImportedAt: "2026-10-11T00:04:00.000Z" }]);
     const before = database.prepare("SELECT total_changes() AS changes").get();
     expect(resolve(["/media/new.mkv"]).get("/media/new.mkv")?.sourceUpgrade).toMatchObject({ status: "searching", baselinePath: "/media/old.mkv", baselineSizeBytes: 123 });
     expect(database.prepare("SELECT total_changes() AS changes").get()).toEqual(before);

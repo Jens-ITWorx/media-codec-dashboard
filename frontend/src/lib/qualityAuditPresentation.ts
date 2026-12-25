@@ -95,6 +95,8 @@ export function sourceEvidenceLevel(reasonCode: string | undefined): string {
   if (reasonCode === "source-analysis-error" || reasonCode === "codec-unknown") return "Technische analyse · niet vastgesteld";
   if (reasonCode === "source-evidence-incomplete" || reasonCode === "source-confidence-low") return "Bronbewijs ontbreekt of is onvolledig";
   if (reasonCode?.startsWith("source-risk-")) return "Heuristische bronrisicoscore";
+  if (reasonCode === "av1-samples-suspect") return "Beeldsteekproeven zonder bronvergelijking";
+  if (reasonCode === "conversion-verified") return "Gemeten tegen de eigen bron";
   if (reasonCode === "source-replacement-signal") return "Deterministische broncontrole";
   if (reasonCode === "no-source-alarm") return "Broncontrole zonder blokkerend signaal";
   return "Bewijsniveau onbekend";

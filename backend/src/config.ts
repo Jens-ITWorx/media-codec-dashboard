@@ -22,6 +22,7 @@ const configSchema = z.object({
   FRONTEND_POLL_MS: z.coerce.number().int().positive(),
   ARTWORK_CACHE_DIR: z.string().min(1).optional(),
   QUALITY_REPORT_PATH: z.string().min(1).optional(),
+  REMUX_ADVICE_PATH: z.string().min(1).optional(),
   QUALITY_RUNTIME_DIR: z.string().min(1).optional(),
   QUALITY_SCAN_RETENTION_COUNT: z.coerce.number().int().min(2).max(365).optional(),
   FRONTEND_DIST_PATH: z.string().min(1).optional(),
@@ -56,6 +57,9 @@ const configSchema = z.object({
   NODE_ENV: z.string().optional(),
   SESSION_TTL_MS: z.coerce.number().int().min(300000).optional(),
   SESSION_MAX_LIFETIME_MS: z.coerce.number().int().min(300000).optional(),
+  // "Dit apparaat onthouden": 0 turns it off; unset keeps 30 days idle, 90 days at most.
+  SESSION_REMEMBER_TTL_MS: z.coerce.number().int().min(0).optional(),
+  SESSION_REMEMBER_MAX_LIFETIME_MS: z.coerce.number().int().min(300000).optional(),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).optional(),
   WEBHOOK_EVENT_RETENTION: z.coerce.number().int().min(100).optional(),
   OPERATIONS_HISTORY_RETENTION: z.coerce.number().int().min(100).optional(),
@@ -100,6 +104,7 @@ export type Config = {
   frontendPollMs: number;
   artworkCacheDir: string;
   qualityReportPath: string;
+  remuxAdvicePath: string;
   qualityRuntimeDir: string;
   qualityScanRetentionCount: number;
   frontendDistPath: string | null;
@@ -133,6 +138,8 @@ export type Config = {
   allowInsecureIntegrationUrls: boolean;
   sessionTtlMs: number;
   sessionMaxLifetimeMs: number;
+  rememberedSessionTtlMs: number;
+  rememberedSessionMaxLifetimeMs: number;
   trustedProxyHops: number;
   retention: { webhookEvents: number; operationsHistory: number; snapshots: number };
   backupRetentionCount: number;
@@ -197,6 +204,7 @@ export function parseConfig(raw: Record<string, string | undefined>): Config {
     frontendPollMs: parsed.FRONTEND_POLL_MS,
     artworkCacheDir: parsed.ARTWORK_CACHE_DIR ?? join(dirname(parsed.SQLITE_PATH), "artwork-cache"),
     qualityReportPath: parsed.QUALITY_REPORT_PATH ?? join(dirname(parsed.SQLITE_PATH), "quality-audit", "library-quality-audit.json"),
+    remuxAdvicePath: parsed.REMUX_ADVICE_PATH ?? join(dirname(parsed.SQLITE_PATH), "remux-advice", "remux-advice.json"),
     qualityRuntimeDir: parsed.QUALITY_RUNTIME_DIR ?? join(dirname(parsed.SQLITE_PATH), "quality-runtime"),
     qualityScanRetentionCount: parsed.QUALITY_SCAN_RETENTION_COUNT ?? 8,
     frontendDistPath: parsed.FRONTEND_DIST_PATH ?? null,
@@ -230,6 +238,8 @@ export function parseConfig(raw: Record<string, string | undefined>): Config {
     allowInsecureIntegrationUrls: parsed.ALLOW_INSECURE_INTEGRATION_URLS === "true",
     sessionTtlMs: parsed.SESSION_TTL_MS ?? 8 * 60 * 60 * 1000,
     sessionMaxLifetimeMs: parsed.SESSION_MAX_LIFETIME_MS ?? 7 * 24 * 60 * 60 * 1000,
+    rememberedSessionTtlMs: parsed.SESSION_REMEMBER_TTL_MS ?? 30 * 24 * 60 * 60 * 1000,
+    rememberedSessionMaxLifetimeMs: parsed.SESSION_REMEMBER_MAX_LIFETIME_MS ?? 90 * 24 * 60 * 60 * 1000,
     trustedProxyHops: parsed.TRUST_PROXY_HOPS ?? 0,
     retention: {
       webhookEvents: parsed.WEBHOOK_EVENT_RETENTION ?? 5_000,
@@ -247,6 +257,10 @@ export function readSecretFile(path: string): string {
 
   if (!secret) {
     throw new Error(`Secret file is empty or whitespace-only: ${path}`);
+  }
+  // Two lines, or UTF-16 text from a Windows editor: it would fail later as an invalid header or a refused key.
+  if (/[\p{Cc}\p{Zl}\p{Zp}]/u.test(secret)) {
+    throw new Error(`Secret file contains a line break or another control character: ${path}`);
   }
 
   return secret;

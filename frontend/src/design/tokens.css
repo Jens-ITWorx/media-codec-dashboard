@@ -1,42 +1,86 @@
 /* Design system tokens. The single source for new and migrated UI.
-   Values follow the Regiekamer design; see docs/DESIGN_SYSTEM.md.
+   Values follow the design De plank; see docs/DESIGN_SYSTEM.md.
 
    Breakpoints (media queries cannot read variables): phone ≤ 780px,
-   compact ≤ 1180px, wide ≥ 1181px. Use only these. */
+   compact ≤ 1180px, wide ≥ 1181px. Use only these, plus the compact
+   bar/shelf query (max-width: 1360px), (max-height: 760px). */
 :root {
-  /* Surfaces. Canvas and surface are equal: panels are not lifted as cards. */
-  --ds-canvas: #12151c;
-  --ds-sidebar: #12151c;
-  --ds-surface: #12151c;
-  --ds-raised: #181c26;
-  --ds-overlay: #1f2430;
+  /* Native controls and scrollbars follow the light. */
+  color-scheme: light;
+
+  /* Hybride v3 (Architecturaal & Open): warm steen/papier in licht, diep obsidian in donker.
+     Secties ademen op het doek en worden gescheiden door witruimte, 1px haarlijnen en subtiel posterlicht. */
+  --ds-canvas: #f6f5f1;
+  --ds-raised: #eae8e1;
+  --ds-frosted: rgba(246, 245, 241, .84);
+  --ds-bloom: rgba(5, 102, 68, .08);
+  --ds-sidebar: var(--ds-canvas);
+  --ds-surface: var(--ds-canvas);
+  --ds-overlay: var(--ds-raised);
   /* The dimming behind a drawer or dialog: the page stays visible underneath. */
-  --ds-scrim: rgba(4, 6, 10, .68);
-  --ds-line: #2a3040;
-  --ds-line-soft: #222734;
+  --ds-scrim: rgba(20, 22, 20, .5);
+  /* The hairline separates sections cleanly; controls use --ds-line-strong. */
+  --ds-line: #d4d1c7;
+  --ds-line-strong: var(--ds-text-muted);
+  --ds-line-soft: var(--ds-line);
 
-  /* Text: primary, secondary, tertiary. All three pass AA on every surface. */
-  --ds-text: #e9ecf2;
-  --ds-text-muted: #c4cad6;
-  --ds-text-subtle: #a9b1c1;
+  /* Text: deep ink and one quieter stone tone. Both pass WCAG AA on every surface. */
+  --ds-text: #141614;
+  --ds-text-muted: #4b4f4a;
+  --ds-text-subtle: var(--ds-text-muted);
 
-  /* One accent: the current location, what is running now, the primary action. */
-  --ds-accent: #7fb0ff;
-  --ds-accent-soft: rgba(127, 176, 255, .1);
-  --ds-on-accent: #0c1220;
+  /* Emerald: what runs now and the current location. Coral red: only what is stuck or failed. */
+  --ds-accent: #056644;
+  --ds-accent-soft: var(--ds-raised);
+  --ds-on-accent: var(--ds-canvas);
+  /* Hybride v3 details: amber for estimates and attention, sky for what runs now; light and shade for glow and depth. */
+  --ds-amber: #e8913a;
+  --ds-sky: #4aa8e8;
+  --ds-shade: rgb(0 0 0 / 0.5);
+  --ds-shade-deep: rgb(0 0 0 / 0.85);
+  --ds-sheen: rgb(255 255 255 / 0.06);
+  --ds-sheen-strong: rgb(255 255 255 / 0.26);
+  --ds-black: #000;
+  --ds-yield: var(--ds-text);
+  --ds-yield-soft: var(--ds-raised);
+  /* The primary action is ink on the canvas; pointed at, it takes the accent. */
+  --ds-action: var(--ds-text);
+  --ds-on-action: var(--ds-canvas);
 
-  /* Status. Same meaning everywhere, always paired with an icon or label.
-     Green means "in order" only; info is the accent. */
-  --ds-ok: #58c98b;
-  --ds-ok-soft: rgba(88, 201, 139, .12);
-  --ds-warning: #f0b354;
-  --ds-warning-soft: rgba(240, 179, 84, .1);
-  --ds-danger: #f0817a;
-  --ds-danger-soft: rgba(240, 129, 122, .12);
+  /* Status. Same meaning everywhere, always paired with a shape or label. */
+  --ds-ok: var(--ds-text-subtle);
+  --ds-ok-soft: var(--ds-raised);
+  --ds-warning: var(--ds-danger);
+  --ds-warning-soft: var(--ds-danger-soft);
+  --ds-danger: #b5211a;
+  --ds-danger-soft: var(--ds-raised);
   --ds-info: var(--ds-accent);
   --ds-info-soft: var(--ds-accent-soft);
-  --ds-unknown: #98a1b3;
-  --ds-unknown-soft: rgba(152, 161, 179, .12);
+  --ds-unknown: var(--ds-text-subtle);
+  --ds-unknown-soft: var(--ds-raised);
+
+  /* The shelf: compact, architectural showcase rail and free space left by conversions. */
+  --ds-shelf: #141614;
+  --ds-free: #c9c6bc;
+  /* The cap on a spine that is AV1 already: a neutral light band, never the green of what runs now. At least 3:1 on
+     every quiet spine (spineColor.quietSpine keeps those dark enough for white text). */
+  --ds-done: #e2e2e0;
+  /* The cabinet of the wall: a dark lacquered object, also in the light theme. Lacquer is a gradient pair (--ds-cabinet to
+     --ds-cabinet-deep); the todo stripes mark what is not AV1 yet (HEVC pale, H.264 salmon) and reach 3:1 on the niche. */
+  --ds-cabinet: #11161d;
+  --ds-cabinet-deep: #0b0f14;
+  --ds-cabinet-niche: #06080b;
+  --ds-cabinet-board: #1d2530;
+  --ds-cabinet-niche-deep: #030507;
+  --ds-cabinet-board-deep: #151b23;
+  --ds-cabinet-ink: #f3f5f7;
+  --ds-todo-hevc: #f3e6c4;
+  --ds-todo-h264: #ff7a66;
+  --ds-shelf-height: 220px;
+
+  /* Bar and page margin (compact and phone below). */
+  --ds-bar: 72px;
+  --ds-side: 40px;
 
   /* Spacing on a 4px grid. */
   --ds-space-1: 4px;
@@ -46,20 +90,22 @@
   --ds-space-5: 24px;
   --ds-space-6: 32px;
 
-  /* Type (readability round, 20 Nov 2026): the condensed face for UI chrome (navigation, buttons, labels, rows,
-     numbers, tags, headings), the regular face for running text (descriptions, explanations, empty states), the
-     mono face for identifiers. 13px is the floor. Only the weights 400, 500 and 600 are loaded. */
-  --ds-font: "IBM Plex Sans Condensed", "Segoe UI", sans-serif;
-  --ds-font-text: "IBM Plex Sans", "Segoe UI", sans-serif;
-  --ds-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  /* Type: Archivo for everything, one variable family that ships with the app. Wide for headings, narrow for the
+     titles on the spines. 13px is the floor for every text. */
+  --ds-font: "Archivo Variable", "Segoe UI", sans-serif;
+  --ds-font-text: var(--ds-font);
+  --ds-font-mono: var(--ds-font);
+  --ds-stretch-head: 112%;
+  --ds-stretch-spine: 70%;
   --ds-text-xs: 13px;
   --ds-text-sm: 14px;
   --ds-text-base: 16px;
   --ds-text-md: 17px;
   --ds-text-lg: 21px;
   --ds-text-xl: 28px;
-  --ds-weight-regular: 500;
-  --ds-weight-strong: 600;
+  --ds-weight-regular: 400;
+  --ds-weight-heading: 620;
+  --ds-weight-strong: 650;
   /* Headings and one-line controls; running text; rows, tables and dense lists. */
   --ds-leading-tight: 1.2;
   --ds-leading-body: 1.55;
@@ -67,11 +113,10 @@
   /* Running text does not grow wider than this, also on a wide screen. */
   --ds-measure: 70ch;
 
-  /* Shape and depth. Angular; the only shadow is for dialogs and drawers. */
-  --ds-radius-sm: 4px;
-  --ds-radius: 6px;
+  /* Shape: architectural and sharp (0-2px), no generic rounded SaaS cards. */
+  --ds-radius-sm: 2px;
+  --ds-radius: 0;
   --ds-radius-pill: 999px;
-  --ds-shadow-2: 0 12px 32px rgba(0, 0, 0, .34);
 
   /* Page frame: every routed page sits in one centred column of at most this width (Afwerking spec, section 3). */
   --ds-page-max: 1600px;
@@ -87,13 +132,93 @@
   --ds-icon: 16px;
   --ds-icon-lg: 20px;
   --ds-duration: 120ms;
-  --ds-focus: 0 0 0 2px var(--ds-canvas), 0 0 0 4px var(--ds-accent);
+  --ds-focus: 0 0 0 3px var(--ds-canvas), 0 0 0 6px var(--ds-accent);
 }
 
-/* High contrast (Instellingen > Weergave): brighter secondary text and stronger hairlines, for every screen. */
+/* Compact: smaller bar and shelf from 1360 px wide or 760 px high down, so 1280×720 is compact.
+   The one window query besides the three width breakpoints (designSystemBudget). */
+@media (max-width: 1360px), (max-height: 760px) {
+  :root {
+    --ds-bar: 60px;
+    --ds-shelf-height: 184px;
+  }
+}
+
+/* Phone: after compact, because a phone matches both. */
+@media (max-width: 780px) {
+  :root {
+    --ds-bar: 58px;
+    --ds-side: 18px;
+    --ds-shelf-height: 172px;
+  }
+}
+
+/* Light off (Instellingen > Weergave): Hybride v3 deep obsidian canvas. Only base colours change; the aliases follow. */
+html[data-light="off"] {
+  color-scheme: dark;
+  --ds-canvas: #090b0e;
+  --ds-raised: #13171d;
+  --ds-frosted: rgba(9, 11, 14, .82);
+  --ds-bloom: rgba(16, 185, 129, .14);
+  --ds-scrim: rgba(0, 0, 0, .68);
+  --ds-line: #232933;
+  --ds-text: #f3f5f7;
+  --ds-text-muted: #9aa4b2;
+  --ds-accent: #10b981;
+  --ds-danger: #f87171;
+  --ds-shelf: #1c222b;
+  --ds-free: #2a323e;
+  --ds-done: #dcdcda;
+  --ds-cabinet: #11161d;
+  --ds-cabinet-deep: #0b0f14;
+  --ds-cabinet-niche: #06080b;
+  --ds-cabinet-board: #1d2530;
+  --ds-cabinet-niche-deep: #030507;
+  --ds-cabinet-board-deep: #151b23;
+  --ds-cabinet-ink: #f3f5f7;
+  --ds-todo-hevc: #f3e6c4;
+  --ds-todo-h264: #ff7a66;
+}
+
+/* High contrast (Instellingen > Weergave), for every screen. */
 html[data-contrast="high"] {
-  --ds-text-muted: #edf4fc;
-  --ds-text-subtle: #c3c7d1;
-  --ds-line: #87919f;
-  --ds-line-soft: #69717f;
+  --ds-canvas: #ffffff;
+  --ds-raised: #ffffff;
+  --ds-line: #000000;
+  --ds-text: #000000;
+  --ds-text-muted: #1c1c1c;
+  --ds-accent: #004a2c;
+  --ds-danger: #8a0000;
+  --ds-done: #ffffff;
+  --ds-cabinet: #33423c;
+  --ds-cabinet-deep: #26322d;
+  --ds-cabinet-niche: #000000;
+  --ds-cabinet-board: #ffffff;
+  --ds-cabinet-niche-deep: #000000;
+  --ds-cabinet-board-deep: #ffffff;
+  --ds-cabinet-ink: #ffffff;
+  --ds-todo-hevc: #f3e6c4;
+  --ds-todo-h264: #ff7a66;
+}
+
+/* Both: last, and repeats every colour high contrast sets, so no light value leaks through. */
+html[data-contrast="high"][data-light="off"] {
+  --ds-canvas: #000000;
+  --ds-raised: #111111;
+  --ds-line: #ffffff;
+  --ds-text: #ffffff;
+  --ds-text-muted: #eeeeee;
+  --ds-accent: #7ff0b8;
+  --ds-danger: #ffb0a6;
+  --ds-shelf: #ffffff;
+  --ds-done: #ffffff;
+  --ds-cabinet: #33423c;
+  --ds-cabinet-deep: #26322d;
+  --ds-cabinet-niche: #000000;
+  --ds-cabinet-board: #ffffff;
+  --ds-cabinet-niche-deep: #000000;
+  --ds-cabinet-board-deep: #ffffff;
+  --ds-cabinet-ink: #ffffff;
+  --ds-todo-hevc: #f3e6c4;
+  --ds-todo-h264: #ff7a66;
 }

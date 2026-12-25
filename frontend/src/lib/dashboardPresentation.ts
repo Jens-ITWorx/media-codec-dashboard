@@ -49,13 +49,19 @@ export function hasActiveFilters(filters: DashboardFilters): boolean {
   );
 }
 
+/**
+ * The source status (Sonarr, Radarr and their sync). `shellError` is a failed read of that status: then it is not
+ * confirmed, which is not the same as a source warning. Read errors of the dashboard's own data are not passed here;
+ * each workspace names them once.
+ */
 export function getPlatformHealth(
   loading: boolean,
-  error: string | null,
+  shellError: string | null,
   syncState: DashboardSyncState,
   warnings: string[],
 ): PlatformHealth {
-  if (error || syncState.status === "error" || syncState.status === "degraded" || warnings.length > 0) {
+  if (shellError) return "unknown";
+  if (syncState.status === "error" || syncState.status === "degraded" || warnings.length > 0) {
     return "attention";
   }
 

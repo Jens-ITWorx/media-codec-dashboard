@@ -1,21 +1,60 @@
 /* Page header placement in the app shell. Tokens only. */
-.route-header { display: grid; gap: var(--ds-space-3); margin-bottom: var(--ds-space-4); }
+.route-header { display: grid; gap: var(--ds-space-3); }
 .route-header .ds-page-header__actions { align-items: center; }
 /* The top bar carries the source status on wide screens; phones show it here instead. */
 .route-header__phone-status { display: none; }
+/* The active destination already names the page. Keep its heading accessible. */
+.route-header .ds-page-header h1, .ins .ds-page-header h1 {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.route-header .ds-page-header__copy p { margin: 0; font-size: var(--ds-text-xs); }
+.route-header .ds-page-header__actions .ds-button { background: transparent; border-color: transparent; color: var(--ds-text-muted); }
+/* Read-only is a property of the page, not a state: quiet text, no green (green is what runs now). */
+.route-header .ds-status--info { --tone: var(--ds-text-muted); --tone-soft: transparent; }
+.route-header .ds-page-header__actions .ds-button:hover { color: var(--ds-accent); border-color: var(--ds-line-strong); }
+
+  .route-header { margin-bottom: var(--ds-space-2); }
+  .route-header > .ds-page-header { align-items: center; min-height: 32px; }
+  .route-header .ds-page-header__actions .ds-button { min-height: 32px; padding: 0 var(--ds-space-2); }
+
+/* Every page but Overzicht (its hero) names itself in large type above
+   its tabs, as Verwerking does on the mockup; a phone keeps its compact header. Instellingen has its own header. */
+:is(.dashboard--processing, .dashboard--quality, .dashboard--statistics, .dashboard--ledger, .dashboard--library, .dashboard--wall, .dashboard--lab) .route-header .ds-page-header h1,
+.dashboard--settings .ins > .ds-page-header h1 {
+  position: static; width: auto; height: auto; overflow: visible; clip-path: none;
+  margin: 0 0 var(--ds-space-1); font-size: var(--ds-text-xl); font-weight: var(--ds-weight-strong); line-height: 1.1;
+}
+@media (max-width: 780px) { :is(.dashboard--processing, .dashboard--quality, .dashboard--statistics, .dashboard--ledger, .dashboard--library, .dashboard--wall, .dashboard--lab) .route-header .ds-page-header h1, .dashboard--settings .ins > .ds-page-header h1 { margin: 0; font-size: var(--ds-text-lg); } }
+/* Instellingen: the freshness under the title and a quiet refresh, as on every other page. */
+.dashboard--settings .ins > .ds-page-header { align-items: center; margin-bottom: var(--ds-space-4); padding-bottom: var(--ds-space-3); border-bottom: 1px solid var(--ds-line); }
+.dashboard--settings .ins > .ds-page-header p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.dashboard--settings .ins > .ds-page-header .ds-button { min-height: 32px; padding: 0 var(--ds-space-2); border-color: transparent; background: transparent; color: var(--ds-text-muted); }
+.dashboard--settings .ins > .ds-page-header .ds-button:hover { border-color: var(--ds-line-strong); color: var(--ds-accent); }
+/* One line on every page: the title left; the age of the data and Vernieuwen together at the right. */
+:is(.route-header, .ins) > .ds-page-header .ds-page-header__copy { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--ds-space-4); }
+/* A page with tabs draws its line under the tabs, not under the title too. */
+:is(.dashboard--statistics, .dashboard--ledger, .dashboard--library, .dashboard--wall, .dashboard--processing) > .route-header .ds-page-header { padding-bottom: 0; border-bottom: 0; }
+/* The last quiet button lines up with the right edge of the page. */
+.route-header .ds-page-header__actions > .ds-button:last-child, .ins > .ds-page-header .ds-page-header__actions > .ds-button:last-child { margin-right: calc(-1 * var(--ds-space-2)); }
 @media (max-width: 780px) {
   /* Two tidy rows: the title with the icon buttons, then the freshness with the source status. The copy and the
      actions give their children to one grid, so a second button never wraps to a row of its own and the freshness
      keeps the width of its row. */
   .route-header .ds-page-header { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--ds-space-2); }
   .route-header :is(.ds-page-header__copy, .ds-page-header__actions) { display: contents; }
+  .route-header > .ds-page-header .ds-page-header__copy { display: contents; }
   .route-header .ds-page-header h1 { grid-area: 1 / 1; min-width: 0; overflow-wrap: anywhere; }
   /* One action sits in the last column; with two, the first one stands before it. A source status wider than
      the buttons widens both columns: the buttons keep their own size, at the end of their column. */
   .route-header .ds-page-header__actions > .ds-button { grid-row: 1; grid-column: 2; justify-self: end; }
-  .route-header .ds-page-header__actions > .ds-button:last-child { grid-column: 3; }
+  .route-header .ds-page-header__actions > .ds-button:last-child { grid-column: 3; margin-right: 0; }
   .route-header .ds-page-header p { grid-area: 2 / 1; min-width: 0; margin: 0; }
   .route-header .route-header__phone-status { display: inline-flex; grid-area: 2 / 2 / auto / -1; justify-self: end; }
   /* The read-only mark of Grootste besparing takes a row of its own. */
   .route-header .ds-page-header__actions > .ds-status { grid-area: 3 / 1 / auto / -1; justify-self: start; }
+  .ins > .ds-page-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--ds-space-1) var(--ds-space-2); }
+  .ins > .ds-page-header :is(.ds-page-header__copy, .ds-page-header__actions) { display: contents; }
+  .ins > .ds-page-header h1 { grid-area: 1 / 1; }
+  .ins > .ds-page-header .ds-page-header__actions > .ds-button { grid-area: 1 / 2; margin-right: 0; min-height: var(--ds-tap-target); padding: 0; }
+  .ins > .ds-page-header p { grid-area: 2 / 1 / auto / -1; }
 }

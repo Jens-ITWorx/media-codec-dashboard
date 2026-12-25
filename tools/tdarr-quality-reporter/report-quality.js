@@ -4,7 +4,7 @@ const REPORTER_VERSION = "media-fidelity-reporter-2026.11";
 function rejectionOutput(verdict, validationPassed) {
   return verdict.failureCode === "quality-threshold-failed" && validationPassed ? 2 : 4;
 }
-const FINAL_VERIFICATION_VERSION = "media-fidelity-final-output-2026.16+frame-alignment-2026.30";
+const FINAL_VERIFICATION_VERSION = "media-fidelity-final-output-2026.16+frame-alignment-2026.30+video-end-2026.41";
 const FRAME_ALIGNMENT_VERSION = "media-fidelity-frame-alignment-2026.30";
 
 function comparisonTiming(sourceVideo, outputVideo) {
@@ -26,10 +26,14 @@ function comparisonTiming(sourceVideo, outputVideo) {
   const sourceStart = Number(sourceVideo.start_time);
   const outputStart = Number(outputVideo.start_time);
   if (sourceVideo.start_time == null || outputVideo.start_time == null || ![sourceStart, outputStart].every(Number.isFinite)) throw new Error("Missing video timestamp origin; source preserved");
-  return { fps, timebase: sourceVideo.r_frame_rate.split("/").reverse().join("/"), sourceStart, outputStart };
+  const interlaced = ["tt", "bb", "tb", "bt"].includes(String(sourceVideo.field_order || "").toLowerCase());
+  return { fps, timebase: sourceVideo.r_frame_rate.split("/").reverse().join("/"), sourceStart, outputStart, ...(interlaced ? { interlaced } : {}) };
 }
 
-function validateComparisonFrames(frames, expected) {
+function validateComparisonFrames(frames, frameCount, interlaced = false) {
+  // Interlaced video can be reported at field rate (1080i25 as 50/1): both sides then decode to exactly half the frames.
+  const half = frameCount / 2;
+  const expected = interlaced && frameCount % 2 === 0 && frames.dist.length === half && frames.ref.length === half ? half : frameCount;
   for (const name of ["dist", "ref"]) {
     if (frames[name].length !== expected || frames[name].some((pts, index) => pts !== index)) {
       throw new Error(`Unreliable ${name} frame alignment (${frames[name].length}/${expected}); source preserved`);
@@ -72,8 +76,8 @@ function comparisonArguments(source, output, metric, start, duration, sourceStre
   // off after that point; the caller only tries a shift when a sample is below target.
   const chain = (stream, origin, name, from) => `[${stream}]format=${format},settb=AVTB,setpts=floor((PTS*TB-(${origin}))*${timing.fps}+0.25)/(${timing.fps}*TB),settb=expr=${timing.timebase},trim=start_pts=${from}:end_pts=${from + count},setpts=PTS-${from},showinfo@${name}=checksum=0[${name}]`;
   const filter = metric === "xpsnr" ? "[ref][dist]xpsnr=shortest=1:repeatlast=0" : "[dist][ref]libvmaf=model=version=vmaf_v0.6.1:n_threads=2:shortest=1:repeatlast=0";
-  return ["-hide_banner", "-nostdin", "-copyts", "-threads", "2", "-seek_timestamp", "1", "-ss", String(seek(timing.outputStart)), "-t", String(duration + 4), "-i", output,
-    "-threads", "2", "-seek_timestamp", "1", "-ss", String(seek(timing.sourceStart)), "-t", String(duration + 4), "-i", source,
+  return ["-hide_banner", "-nostdin", "-copyts", "-threads", "2", "-seek_timestamp", "1", "-ss", String(seek(timing.outputStart)), "-t", String(duration + 25), "-i", output,
+    "-threads", "2", "-seek_timestamp", "1", "-ss", String(seek(timing.sourceStart)), "-t", String(duration + 25), "-i", source,
     "-filter_complex_threads", "2", "-filter_complex",
     `${chain(`0:${outputStream}`, timing.outputStart, "dist", first + distShift)};${chain(`1:${sourceStream}`, timing.sourceStart, "ref", first)};${filter}`,
     "-an", "-sn", "-f", "null", "-"];
@@ -102,6 +106,69 @@ async function bestAlignedSample(runSample, retryBelow) {
     } catch (_) { /* a shifted window that fails its own frame check does not count */ }
   }
   return best;
+}
+
+// Identical frames have an infinite XPSNR, stored as 100. A black sample says nothing about the encode, so it must not
+// lift the mean of the samples that do show a difference. VMAF has no such value: 100 is an ordinary score there.
+function meanMeasuredScore(metric, scores) {
+  const measured = metric === "xpsnr" ? scores.filter(score => score < 100) : scores;
+  const counted = measured.length > 0 ? measured : scores;
+  return counted.reduce((sum, score) => sum + score, 0) / counted.length;
+}
+
+function highestTimestamp(csv) {
+  let highest = null;
+  for (const line of csv.split(/\r?\n/)) {
+    // "pts,dts": some containers (AVI) carry no pts.
+    const value = line.split(",").map(part => part.trim() === "" ? NaN : Number(part)).find(Number.isFinite);
+    if (value !== undefined && (highest === null || value > highest)) highest = value;
+  }
+  return highest;
+}
+
+function readLastVideoTimestamp(binary, input, streamIndex, from) {
+  const { spawn } = require("child_process");
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, ["-v", "error", "-select_streams", String(streamIndex), "-read_intervals", `${from}%`,
+      "-show_entries", "packet=pts_time,dts_time", "-of", "csv=p=0", input], { stdio: ["ignore", "pipe", "pipe"] });
+    let highest = null;
+    let pending = "";
+    let stderr = "";
+    let timedOut = false;
+    const take = text => { const value = highestTimestamp(text); if (value !== null && (highest === null || value > highest)) highest = value; };
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, 10 * 60 * 1000);
+    child.stdout.on("data", chunk => {
+      const lines = (pending + chunk).split(/\r?\n/);
+      pending = lines.pop();
+      take(lines.join("\n"));
+    });
+    child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-2000); });
+    child.on("error", error => { clearTimeout(timer); reject(error); });
+    child.on("close", code => {
+      clearTimeout(timer);
+      if (code !== 0 || timedOut) return reject(new Error(`Video end check failed (${code}, timeout=${timedOut}): ${stderr}`));
+      take(pending);
+      resolve(highest !== null && highest >= from ? highest : null);
+    });
+  });
+}
+
+// The samples end at about 90% of the running time, and audio alone keeps the container's duration intact. Neither
+// notices a picture that stops early, so the last video timestamps of both files are compared as well.
+const MAX_VIDEO_END_GAP_SECONDS = 2;
+
+async function compareVideoEnds({ source, output, duration, readLast }) {
+  // Near the end first; a source whose own picture ends well before its audio needs a wider look.
+  for (const margin of [30, 600, Infinity]) {
+    const from = Math.max(0, duration - margin);
+    const sourceLast = await readLast(source.path, from, source.index);
+    if (sourceLast === null) continue;
+    const outputLast = await readLast(output.path, from, output.index);
+    const relative = (last, start) => last === null ? null : Number((last - start).toFixed(3));
+    const ends = { sourceEnd: relative(sourceLast, source.start), outputEnd: relative(outputLast, output.start) };
+    return { passed: ends.outputEnd !== null && ends.sourceEnd - ends.outputEnd <= MAX_VIDEO_END_GAP_SECONDS, ...ends };
+  }
+  throw new Error("Video end of the source could not be determined; source preserved");
 }
 
 async function compareFinalOutput(binary, source, output, metric, duration, sourceStream, outputStream, pixelFormat, timing, retryBelow = NaN) {
@@ -134,7 +201,7 @@ async function compareFinalOutput(binary, source, output, metric, duration, sour
         clearTimeout(timer);
         if (code !== 0 || timedOut) return reject(new Error(`Final comparison failed (${code}, timeout=${timedOut}): ${stderr.slice(-2000)}`));
         try {
-          validateComparisonFrames(frames, Math.max(1, Math.floor(sampleDuration * timing.fps)));
+          validateComparisonFrames(frames, Math.max(1, Math.floor(sampleDuration * timing.fps)), timing.interlaced);
           resolve(parseFinalScore(metric, stderr));
         } catch (error) { reject(error); }
       });
@@ -143,7 +210,7 @@ async function compareFinalOutput(binary, source, output, metric, duration, sour
     scores.push(best.score);
     offsets.push(best.shift);
   }
-  return { score: scores.reduce((sum, score) => sum + score, 0) / scores.length, scores, offsets, sampleCount: scores.length, sampleDurationSeconds: sampleDuration };
+  return { score: meanMeasuredScore(metric, scores), scores, offsets, sampleCount: scores.length, sampleDurationSeconds: sampleDuration };
 }
 
 function createWebhookRequest(endpoint, secret, body, timeoutMs, overrides = {}) {
@@ -171,7 +238,6 @@ function createWebhookRequest(endpoint, secret, body, timeoutMs, overrides = {})
       headers: {
         "content-type": "application/json",
         "content-length": Buffer.byteLength(body),
-        "x-media-codec-webhook-secret": secret,
         "x-media-codec-webhook-timestamp": timestamp,
         "x-media-codec-webhook-nonce": nonce,
         "x-media-codec-webhook-signature": signature,
@@ -190,16 +256,16 @@ function sendWebhookAttempt(endpoint, secret, body, timeoutMs) {
   return new Promise((resolve, reject) => {
     const { transport, options } = createWebhookRequest(endpoint, secret, body, timeoutMs);
     const request = transport.request(options, (response) => {
+      // The status line is the whole answer. Waiting for the body could hang on a connection that is cut off halfway.
+      response.on("error", () => {});
       response.resume();
-      response.on("end", () => {
-        const status = Number(response.statusCode || 0);
-        if (status >= 200 && status < 300) {
-          resolve();
-          return;
-        }
-        const retryable = status === 408 || status === 425 || status === 429 || status >= 500 || status === 0;
-        reject(webhookRequestError(`Media Fidelity webhook returned HTTP ${status || "unknown"}`, retryable));
-      });
+      const status = Number(response.statusCode || 0);
+      if (status >= 200 && status < 300) {
+        resolve();
+        return;
+      }
+      const retryable = status === 408 || status === 425 || status === 429 || status >= 500 || status === 0;
+      reject(webhookRequestError(`Media Fidelity webhook returned HTTP ${status || "unknown"}`, retryable));
     });
     request.on("timeout", () => request.destroy(webhookRequestError("Media Fidelity webhook timed out")));
     request.on("error", reject);
@@ -209,8 +275,9 @@ function sendWebhookAttempt(endpoint, secret, body, timeoutMs) {
 
 async function postJsonWithRetry(endpoint, secret, body, options = {}) {
   const timeoutMs = options.timeoutMs ?? 15_000;
-  const maxAttempts = options.maxAttempts ?? 3;
-  const delaysMs = options.delaysMs ?? [750, 2_000];
+  // Close to three minutes in total: a release restarts the dashboard, and a lost report costs a finished encode.
+  const maxAttempts = options.maxAttempts ?? 8;
+  const delaysMs = options.delaysMs ?? [750, 2_000, 5_000, 15_000, 30_000, 60_000, 60_000];
   const sleep = options.sleep ?? ((delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)));
   let lastError;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -367,7 +434,9 @@ const reportQuality = async (args) => {
 
     const sourceAudio = sourceStreams.filter((stream) => stream.codec_type === "audio").map(streamSignature);
     const outputAudio = outputStreams.filter((stream) => stream.codec_type === "audio").map(streamSignature);
-    const sourceSubtitles = sourceStreams.filter((stream) => stream.codec_type === "subtitle").map(subtitleSignature);
+    // The flow drops subtitle streams without a known codec: Matroska cannot hold them.
+    const sourceSubtitles = sourceStreams.filter((stream) => stream.codec_type === "subtitle"
+      && !["", "none", "unknown"].includes(String(stream.codec_name || "").trim().toLowerCase())).map(subtitleSignature);
     const outputSubtitles = outputStreams.filter((stream) => stream.codec_type === "subtitle").map(subtitleSignature);
     const audioPassed = sameMultiset(sourceAudio, outputAudio);
     const subtitlesPassed = sameMultiset(sourceSubtitles, outputSubtitles);
@@ -398,9 +467,15 @@ const reportQuality = async (args) => {
     const meanScore = finalComparison.score;
     if (!Number.isFinite(meanScore)) throw new Error(`${metric.toUpperCase()} score is missing`);
     const threshold = qualityThreshold(metric);
+    const videoEnds = await compareVideoEnds({
+      source: { path: sourcePath, index: sourceVideo.index, start: timing.sourceStart },
+      output: { path: outputPath, index: outputVideo.index, start: timing.outputStart },
+      duration: Math.min(sourceDuration, outputDuration),
+      readLast: (input, from, index) => readLastVideoTimestamp(FFPROBE, input, index, from),
+    });
     const sampleCount = finalComparison.sampleCount;
     const sampleDurationSeconds = finalComparison.sampleDurationSeconds;
-    const validationPassed = av1Passed && hdrMetadataPassed && audioPassed && subtitlesPassed && containerPassed;
+    const validationPassed = av1Passed && hdrMetadataPassed && audioPassed && subtitlesPassed && containerPassed && videoEnds.passed;
     const outputGenerationKey = createHash("sha256").update(`${sourcePath}\n${outputPath}\n${outputStat.mtimeMs}\n${outputStat.size}`).digest("hex");
     const runId = `tdarr-flow:${outputGenerationKey}`;
     const hdrPolicy = describeHdrPolicy(user);
@@ -412,6 +487,7 @@ const reportQuality = async (args) => {
       `subtitles=${subtitlesPassed} (${sourceSubtitles.length}/${outputSubtitles.length})`,
       `container=${containerPassed}`,
       `durationRatio=${durationRatio.toFixed(6)}`,
+      `videoEnd=${videoEnds.passed} (${videoEnds.sourceEnd}/${videoEnds.outputEnd} s)`,
     ].join("; ");
     const verdict = createQualityVerdict(metric, meanScore, threshold, validationPassed, details);
     const calibration = describeSampleCalibration(metric, user, meanScore);
@@ -457,7 +533,8 @@ const reportQuality = async (args) => {
         hdrMetadataPassed: av1Passed && hdrMetadataPassed,
         audioPassed,
         subtitlesPassed,
-        containerPassed,
+        // The dashboard knows four checks; a picture that ends early is a broken file, like a wrong duration.
+        containerPassed: containerPassed && videoEnds.passed,
         details,
       },
     };
@@ -506,5 +583,9 @@ reportQuality.validateComparisonFrames = validateComparisonFrames;
 reportQuality.describeSampleCalibration = describeSampleCalibration;
 reportQuality.compareFinalOutput = compareFinalOutput;
 reportQuality.parseFinalScore = parseFinalScore;
+reportQuality.meanMeasuredScore = meanMeasuredScore;
+reportQuality.highestTimestamp = highestTimestamp;
+reportQuality.readLastVideoTimestamp = readLastVideoTimestamp;
+reportQuality.compareVideoEnds = compareVideoEnds;
 reportQuality.sourceFingerprint = sourceFingerprint;
 module.exports = reportQuality;

@@ -32,7 +32,7 @@ export type SourceFileIo = {
   opendir: (path: string) => Promise<Dir>;
 };
 
-/** Folders listed at the same time by `prepare`: the user share barely gains from more (measured on Tower). */
+/** Folders listed at the same time by `prepare`: the user share barely gains from more (measured on the server). */
 export const SOURCE_FOLDER_LIST_CONCURRENCY = 8;
 
 /**

@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { useSourceProblemCount, useSourceProblems } from "../hooks/useSourceProblems";
+import { sourceProblemCount, useSourceProblemCount, useSourceProblems } from "../hooks/useSourceProblems";
 import { apiFetch } from "../lib/auth";
 
 vi.mock("../lib/auth", async (load) => ({ ...await load<typeof import("../lib/auth")>(), apiFetch: vi.fn() }));
@@ -16,7 +16,7 @@ it("is undefined while loading, then the number of files that need a new source"
   expect(vi.mocked(apiFetch)).toHaveBeenCalledWith("/api/operations/tdarr/source-problems");
 });
 
-it("keeps the last known count through a failed refresh, and is null only when it never loaded", async () => {
+it("keeps the last list through a failed refresh, and the count is null when it never loaded", async () => {
   vi.mocked(apiFetch).mockResolvedValueOnce(response({ items: [{ queueItemId: 1 }] }));
   const { result } = renderHook(() => useSourceProblems(true));
   await waitFor(() => expect(result.current.items).toHaveLength(1));
@@ -39,4 +39,30 @@ it("forgets the count when it is switched off, and does not ask while off", asyn
   const calls = vi.mocked(apiFetch).mock.calls.length;
   renderHook(() => useSourceProblemCount(false));
   expect(vi.mocked(apiFetch).mock.calls.length).toBe(calls);
+});
+
+it("source problem count is unknown after a failed read", async () => {
+  vi.mocked(apiFetch).mockResolvedValueOnce(response({ items: [{ queueItemId: 1 }, { queueItemId: 2 }, { queueItemId: 3 }] }));
+  const { result } = renderHook(() => useSourceProblems(true));
+  await waitFor(() => expect(sourceProblemCount(result.current)).toBe(3));
+  vi.mocked(apiFetch).mockResolvedValueOnce(response({}, 503));
+  await act(async () => { await result.current.reload(); });
+  // The old list may stay on screen under Problemen, but its number is no longer confirmed.
+  expect(result.current.items).toHaveLength(3);
+  expect(sourceProblemCount(result.current)).toBeNull();
+});
+
+it("never lets an older answer overwrite a newer one", async () => {
+  let answerOld!: (value: Response) => void;
+  vi.mocked(apiFetch).mockResolvedValueOnce(response({ items: [] }));
+  const { result } = renderHook(() => useSourceProblems(true));
+  await waitFor(() => expect(result.current.items).toEqual([]));
+  vi.mocked(apiFetch)
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { answerOld = resolve; }))
+    .mockResolvedValueOnce(response({ items: [{ queueItemId: 7 }] }));
+  let older!: Promise<boolean>;
+  await act(async () => { older = result.current.reload(); await result.current.reload(); });
+  expect(result.current.items).toEqual([{ queueItemId: 7 }]);
+  await act(async () => { answerOld(response({ items: [{ queueItemId: 1 }, { queueItemId: 2 }] })); await older; });
+  expect(result.current.items).toEqual([{ queueItemId: 7 }]);
 });

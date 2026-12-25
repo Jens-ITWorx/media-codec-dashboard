@@ -1,5 +1,6 @@
 import type { DatabaseConnection } from "../db/connection";
 import { createTableWriteRevision } from "../db/tableWriteRevision";
+import { reportedElsewhereSql } from "./jobResults";
 import { createMediaTimelineReader } from "./mediaTimeline";
 
 /** Every table LEDGER_CTES reads: a write to any of them can change a ledger row. */
@@ -56,6 +57,7 @@ export type LedgerPage = {
 export type AttemptQuery = { limit: number; offset: number; completedFrom?: string; completedBefore?: string;
   outcome?: "completed" | "retained" | "failed" | "processing" | "queued"; failureCode?: string; search?: string; direction?: "asc" | "desc" };
 
+// One job, one attempt: the same runs as the statistics count, whose days link to this list.
 const ATTEMPT_ROWS = `WITH attempts AS (
   SELECT tr.external_run_id AS id, tr.media_id AS mediaId, COALESCE(m.title, tr.source_path) AS title,
     tr.source_path AS sourcePath, tr.state, COALESCE(tr.completed_at, tr.updated_at) AS activityAt,
@@ -66,6 +68,7 @@ const ATTEMPT_ROWS = `WITH attempts AS (
     CASE WHEN tr.terminal_outcome = 'retained' OR (tr.state = 'failed' AND (tr.preservation_reason IS NOT NULL OR tr.error LIKE 'Bewust behouden:%')) THEN 'retained'
       ELSE tr.state END AS outcome
   FROM transcode_runs tr LEFT JOIN media_items m ON m.id = tr.media_id
+  WHERE NOT ${reportedElsewhereSql("tr")}
 )`;
 const ATTEMPT_FILTER = `WHERE (@completedFrom IS NULL OR julianday(activityAt) >= julianday(@completedFrom))
   AND (@completedBefore IS NULL OR julianday(activityAt) < julianday(@completedBefore))
@@ -408,7 +411,8 @@ export function createConversionLedgerRepository(database: DatabaseConnection) {
       const items = database.prepare(`${ATTEMPT_ROWS} SELECT * FROM attempts ${ATTEMPT_FILTER}
         ORDER BY julianday(activityAt) ${direction}, id ${direction} LIMIT @limit OFFSET @offset`).all(params);
       const { total } = database.prepare(`${ATTEMPT_ROWS} SELECT COUNT(*) AS total FROM attempts ${ATTEMPT_FILTER}`).get(params) as { total: number };
-      const failureCodes = (database.prepare("SELECT DISTINCT COALESCE(failure_code, 'unspecified') AS code FROM transcode_runs WHERE state='failed' AND preservation_reason IS NULL AND COALESCE(error,'') NOT LIKE 'Bewust behouden:%' ORDER BY code").all() as { code: string }[]).map(row => row.code);
+      const failureCodes = (database.prepare(`SELECT DISTINCT COALESCE(tr.failure_code, 'unspecified') AS code FROM transcode_runs tr
+        WHERE tr.state='failed' AND tr.preservation_reason IS NULL AND COALESCE(tr.error,'') NOT LIKE 'Bewust behouden:%' AND NOT ${reportedElsewhereSql("tr")} ORDER BY code`).all() as { code: string }[]).map(row => row.code);
       return { items, failureCodes, page: { limit: query.limit, offset: query.offset, returned: items.length, total, hasMore: query.offset + items.length < total } };
     },
     // Chronological story per media item; see mediaTimeline.ts.

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CircleAlert, CircleCheck, Info, ShieldCheck, TriangleAlert } from "lucide-react";
-import { formatBytes, formatCount, formatDateTime, formatCodec, titleWithEpisode } from "../lib/formatters";
+import { formatBytes, formatCodec, formatCount, formatDateTime, formatScore, titleWithEpisode } from "../lib/formatters";
 import { getPreservationReasonLabel } from "../lib/statusDictionary";
 import type { Av1HealthStatus, QualityAuditItem } from "../lib/types";
 import { MediaEvidenceHeader } from "./MediaEvidenceHeader";
@@ -39,9 +39,9 @@ function Av1HealthPanel({ item }: { item: QualityAuditItem }) {
     <header><div><span>AV1-gezondheid · {health.mode === "reference" ? "Bronvergelijking" : health.mode === "no-reference" ? "Zonder originele bron" : "Metadata"}</span><h3>{health.label}</h3></div><b>{health.confidence === "high" ? "Sterk bewijs" : health.confidence === "medium" ? "Indicatief bewijs" : "Nog op te bouwen"}</b></header>
     <p>{health.summary}</p>
     <div className="av1-health-panel__proof">
-      {health.metric ? <article><small>Objectieve vergelijking</small><strong>{health.metric.toUpperCase()} {health.metricScore?.toFixed(2) ?? "—"}</strong><span>{health.sampleCount ? `${health.sampleCount} × ${health.sampleDurationSeconds ?? "?"} sec.` : health.evidenceScope === "full-file" ? "Volledig bestand" : "Steekproeven"}</span></article> : null}
+      {health.metric ? <article><small>Objectieve vergelijking</small><strong>{health.metric.toUpperCase()} {formatScore(health.metricScore, 2)}</strong><span>{health.sampleCount ? `${health.sampleCount} × ${health.sampleDurationSeconds ?? "?"} sec.` : health.evidenceScope === "full-file" ? "Volledig bestand" : "Steekproeven"}</span></article> : null}
       <article><small>Beeldsteekproeven</small><strong>{item.deepAnalyzed ? sampleExplanation(item) : "Nog niet uitgevoerd"}</strong><span>{item.deepAnalyzed ? "Blokvorming en onscherpte zijn inhoudsafhankelijke signalen." : "De geplande auditor vult dit automatisch gefaseerd aan."}</span></article>
-      <article><small>Vergelijkbare AV1-bestanden</small><strong>{health.densityPercentile != null ? `${health.densityPercentile.toFixed(1)}e percentiel` : "Nog onvoldoende cohortdata"}</strong><span>{health.cohort ? `${health.cohort} · ${formatCount(health.cohortSize)} bestanden` : "Bitrate alleen bepaalt nooit de kwaliteit."}</span></article>
+      <article><small>Vergelijkbare AV1-bestanden</small><strong>{health.densityPercentile != null ? `${formatScore(health.densityPercentile, 1)}e percentiel` : "Nog onvoldoende cohortdata"}</strong><span>{health.cohort ? `${health.cohort} · ${formatCount(health.cohortSize)} bestanden` : "Bitrate alleen bepaalt nooit de kwaliteit."}</span></article>
     </div>
     {health.reasons.length > 0 ? <ul>{health.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
     <footer>{health.mode === "reference" ? "Dit resultaat kan de definitieve post-encode kwaliteitsgate onderbouwen." : "Zonder originele bron kan het platform afwijkingen vinden, maar nooit bewijzen dat alle oorspronkelijke details behouden zijn."}</footer>
@@ -51,7 +51,7 @@ function Av1HealthPanel({ item }: { item: QualityAuditItem }) {
 const VERDICT_ICONS = { danger: CircleAlert, neutral: Info, ok: CircleCheck, warning: TriangleAlert } as const;
 
 /** The dossier of one file: what it is, the verdict of the scan, the guarded action, its path, then the evidence. */
-export function QualityDetail({ headingId, item, intelligence, onTogglePilot, pilotSelected }: { headingId?: string; item: QualityAuditItem | null; intelligence: IntelligenceState; onTogglePilot?: (item: PilotItem) => void; pilotSelected?: boolean }) {
+export function QualityDetail({ headingId, item, intelligence, onMutated, onTogglePilot, pilotSelected }: { headingId?: string; item: QualityAuditItem | null; intelligence: IntelligenceState; onMutated?: () => void; onTogglePilot?: (item: PilotItem) => void; pilotSelected?: boolean }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   if (!item) {
     return <article className="kw-dossier kw-dossier--empty"><EmptyState title="Selecteer een bestand">Kies een titel of bestand in de lijst om het advies en de onderliggende signalen te bekijken.</EmptyState></article>;
@@ -93,7 +93,7 @@ export function QualityDetail({ headingId, item, intelligence, onTogglePilot, pi
       </section>
       {item.probeError ? <p className="quality-detail__error" role="alert">Analysefout: {item.probeError}</p> : null}
       {offersSourceSearch || offersPilot ? <div className="kw-dossier__actions">
-        {offersSourceSearch ? <SourceUpgradeAction item={item} /> : null}
+        {offersSourceSearch ? <SourceUpgradeAction item={item} onMutated={onMutated} /> : null}
         {offersPilot ? <button className="ds-button" onClick={() => onTogglePilot(item)} type="button">{pilotSelected ? "Verwijder uit pilot" : "Voeg toe aan veilige pilot"}</button> : null}
       </div> : null}
       <dl className="kw-facts">
@@ -108,7 +108,7 @@ export function QualityDetail({ headingId, item, intelligence, onTogglePilot, pi
         {isAv1 ? <div><dt>AV1-gezondheid</dt><dd>{item.av1Health.label}{item.av1Health.summary ? <small>{item.av1Health.summary}</small> : null}</dd></div> : null}
       </dl>
       {steps ? <StepBar label="Weg van dit bestand" steps={steps} /> : null}
-      {item.library?.sourceUpgrade ? <details className="quality-source-followup"><summary>Opvolging bronvervanging · {{ requested: "Aangevraagd", searching: "Zoekopdracht gestart", detected: "Nieuwe import gemeld", failed: "Zoekopdracht mislukt", cancelled: "Zoekopdracht geannuleerd" }[item.library.sourceUpgrade.status]}</summary><p>Deze status komt uit de bestaande bronzoekopdracht. Een nieuwe import betekent nog niet dat de vervanging goedgekeurd of het afspeelprobleem opgelost is.</p><dl><div><dt>Aangevraagd</dt><dd>{formatDateTime(item.library.sourceUpgrade.requestedAt)}</dd></div><div><dt>Nieuwe import gemeld</dt><dd>{formatDateTime(item.library.sourceUpgrade.detectedAt)}</dd></div><div><dt>Oorspronkelijke bron</dt><dd>{item.library.sourceUpgrade.baselinePath}</dd></div><div><dt>Oorspronkelijke import</dt><dd>{formatDateTime(item.library.sourceUpgrade.baselineImportedAt)}</dd></div><div><dt>Oorspronkelijke grootte</dt><dd>{item.library.sourceUpgrade.baselineSizeBytes == null ? "Onbekend" : formatBytes(item.library.sourceUpgrade.baselineSizeBytes)}</dd></div></dl><small>De zoekstatus alleen bewijst geen geslaagde hercontrole van de nieuwe bestandsversie. Raadpleeg Vervangingen opvolgen voor het generatiegebonden bewijs. Het bron- en afspeeladvies hieronder geldt voor de getoonde scan.</small></details> : null}
+      {item.library?.sourceUpgrade ? <details className="quality-source-followup"><summary>Opvolging bronvervanging · {{ requested: "Aangevraagd", searching: "Zoekopdracht gestart", detected: "Nieuwe import gemeld", failed: "Zoekopdracht mislukt", cancelled: "Geen nieuwe bron gevonden" }[item.library.sourceUpgrade.status]}</summary><p>Deze status komt uit de bestaande bronzoekopdracht. Een nieuwe import betekent nog niet dat de vervanging goedgekeurd of het afspeelprobleem opgelost is.</p><dl><div><dt>Aangevraagd</dt><dd>{formatDateTime(item.library.sourceUpgrade.requestedAt)}</dd></div><div><dt>Nieuwe import gemeld</dt><dd>{formatDateTime(item.library.sourceUpgrade.detectedAt)}</dd></div><div><dt>Oorspronkelijke bron</dt><dd>{item.library.sourceUpgrade.baselinePath}</dd></div><div><dt>Oorspronkelijke import</dt><dd>{formatDateTime(item.library.sourceUpgrade.baselineImportedAt)}</dd></div><div><dt>Oorspronkelijke grootte</dt><dd>{item.library.sourceUpgrade.baselineSizeBytes == null ? "Onbekend" : formatBytes(item.library.sourceUpgrade.baselineSizeBytes)}</dd></div></dl><small>De zoekstatus alleen bewijst geen geslaagde hercontrole van de nieuwe bestandsversie. Raadpleeg Vervangingen opvolgen voor het generatiegebonden bewijs. Het bron- en afspeeladvies hieronder geldt voor de getoonde scan.</small></details> : null}
       <details className="kw-disc">
         <summary>Technisch bewijs en metingen</summary>
         <div className="kw-disc__body">
@@ -128,7 +128,7 @@ export function QualityDetail({ headingId, item, intelligence, onTogglePilot, pi
         <div className="quality-evidence__meters">
           <div><span><strong>Bronrisico</strong><b>{item.redownloadPriority}/100</b></span><i><em style={{ width: `${item.redownloadPriority}%` }} /></i></div>
           <div><span><strong>Videobitrate</strong><b>{formatBitrate(item.videoBitrateBps)}</b></span><i><em style={{ width: `${signalPercent(item.videoBitrateBps, 80_000_000)}%` }} /></i></div>
-          <div><span><strong>Codec-dichtheid</strong><b>{item.equivalentH264Bppf.toFixed(4)}</b></span><i><em style={{ width: `${signalPercent(item.equivalentH264Bppf, 0.2)}%` }} /></i></div>
+          <div><span><strong>Codec-dichtheid</strong><b>{formatScore(item.equivalentH264Bppf, 4)}</b></span><i><em style={{ width: `${signalPercent(item.equivalentH264Bppf, 0.2)}%` }} /></i></div>
         </div>
         <p>Signaalbalken tonen alleen gemeten brondata; ze zijn geen VMAF-score en geven geen automatische toestemming voor conversie.</p>
       </section>
@@ -136,13 +136,13 @@ export function QualityDetail({ headingId, item, intelligence, onTogglePilot, pi
         <summary>Technische signalen bekijken</summary>
         <dl className="quality-detail__grid">
           <div><dt>Video</dt><dd>{formatCodec(item.codec)} · {item.profile || "onbekend profiel"}</dd></div>
-          <div><dt>Resolutie</dt><dd>{item.width}×{item.height} · {item.fps.toFixed(3)} fps</dd></div>
+          <div><dt>Resolutie</dt><dd>{item.width}×{item.height} · {formatScore(item.fps, 3)} fps</dd></div>
           <div><dt>Bitrate</dt><dd>{formatBitrate(item.videoBitrateBps)}</dd></div>
-          <div><dt>Hoeveelheid beelddata</dt><dd>{densityExplanation(item.equivalentH264Bppf)}<small>Technische waarde: {item.equivalentH264Bppf.toFixed(4)} H.264-equivalent bits per pixel per frame</small></dd></div>
+          <div><dt>Hoeveelheid beelddata</dt><dd>{densityExplanation(item.equivalentH264Bppf)}<small>Technische waarde: {formatScore(item.equivalentH264Bppf, 4)} H.264-equivalent bits per pixel per frame</small></dd></div>
           <div><dt>HDR / kleurdiepte</dt><dd>{item.hdrType} · {item.bitDepth}-bit</dd></div>
           <div><dt>Audio</dt><dd>{item.audioCodecs || "onbekend"} · {item.maxAudioChannels || 0} kanalen</dd></div>
           <div><dt>Ondertitels</dt><dd>{formatCount(item.subtitleStreams)}</dd></div>
-          <div><dt>Visuele beeldsteekproef</dt><dd>{sampleExplanation(item)}{item.deepAnalyzed ? <small>Technische waarden: blokvorming {item.blockMean?.toFixed(3) ?? "n.v.t."} · onscherpte {item.blurMean?.toFixed(2) ?? "n.v.t."}</small> : null}</dd></div>
+          <div><dt>Visuele beeldsteekproef</dt><dd>{sampleExplanation(item)}{item.deepAnalyzed ? <small>Technische waarden: blokvorming {(item.blockMean == null ? "n.v.t." : formatScore(item.blockMean, 3))} · onscherpte {(item.blurMean == null ? "n.v.t." : formatScore(item.blurMean, 2))}</small> : null}</dd></div>
         </dl>
         <div className="quality-detail__path"><span>Alleen-lezen pad</span><code>{item.path}</code></div>
       </details>

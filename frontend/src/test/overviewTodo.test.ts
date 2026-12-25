@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { getOverviewStatusSentence, getRecentGroupStatus, groupRecentImports, seriesIdFor } from "../lib/overviewPresentation";
 import { parseMediaFileName } from "../lib/formatters";
 import { getOverviewTodo } from "../lib/overviewTodo";
+import { getSystemSignal } from "../lib/systemSignal";
 import type { DashboardItem, DashboardShellSnapshot, LiveOperations, QualityControlWorkspace } from "../lib/types";
 
 const states = {
@@ -73,7 +74,7 @@ describe("Te doen", () => {
   it("aggregates every source with a count and the place where it is solved", () => {
     const live = liveWith({ nodes: [gpuNode(true)], problems: [problem("a"), problem("b")], queue: [failedQueueItem(1, "source-damaged"), failedQueueItem(2, "source-damaged")] });
     const shell = shellWith({ warnings: ["Radarr onbereikbaar"], operations: { webhooks: { recent: [], pending: 3, failed: 1 } } });
-    const items = getOverviewTodo({ ...data, summary: { ...data.summary, needsAttention: 42 } }, live, shell, 5);
+    const items = getOverviewTodo({ ...data, summary: { ...data.summary, needsAttention: 42, states: { ...states, "source-review": 42 } } }, live, shell, 5);
     expect(items.map((item) => [item.title, item.count, item.severity, item.target])).toEqual([
       ["Tdarr-node staat gepauzeerd", undefined, "danger", { route: "processing", tab: "beheer" }],
       ["Verwerking mislukt", 2, "danger", { route: "processing", tab: "problemen" }],
@@ -82,6 +83,12 @@ describe("Te doen", () => {
       ["Bronnen vragen aandacht", 1, "warning", { route: "settings", section: "source-monitoring" }],
       ["Bronevents wachten op verwerking", 3, "info", { route: "settings", section: "source-monitoring" }],
     ]);
+  });
+
+  it("says what a paused node does under its title instead of the same words again", () => {
+    const [paused] = getOverviewTodo(data, liveWith({ nodes: [gpuNode(true)] }), shellWith(), 0);
+    expect(paused?.title).toBe("Tdarr-node staat gepauzeerd");
+    expect(paused?.detail).toBe("Nieuwe taken starten pas na hervatten; wat al loopt, rondt af.");
   });
 
   it("counts a failed job with a source cause once, as a file that needs a new source", () => {
@@ -103,7 +110,7 @@ describe("Te doen", () => {
       qualityReporting: { ready: false, configuredFlows: 0, requiredFlows: 2, missingLibraries: [], error: "Reporter ontbreekt" },
       alerts: [{ id: "indexing-stalled", severity: "warning", title: "Indexering staat stil", message: "Al een uur niet bijgewerkt.", action: "Controleer" }],
     });
-    const items = getOverviewTodo({ ...data, summary: { ...data.summary, needsAttention: 1 } }, live, shellWith(), 0);
+    const items = getOverviewTodo({ ...data, summary: { ...data.summary, needsAttention: 1, states: { ...states, "source-review": 1 } } }, live, shellWith(), 0);
     expect(items.map((item) => item.title)).toEqual(["Kwaliteitsrapportage niet gereed", "Indexering staat stil", "Bronbeslissingen in Kwaliteit"]);
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
     expect(items[0]!.detail).toBe("Reporter ontbreekt");
@@ -118,7 +125,7 @@ describe("status sentence and Te doen agree", () => {
   it("counts exactly the lines of Te doen", () => {
     const live = liveWith({ problems: [problem("a")] });
     const shell = shellWith({ warnings: ["Radarr onbereikbaar"] });
-    const reviewData = { ...data, summary: { ...data.summary, needsAttention: 6787 } };
+    const reviewData = { ...data, summary: { ...data.summary, needsAttention: 6787, states: { ...states, "source-review": 6787 } } };
     const lines = getOverviewTodo(reviewData, live, shell, 0).length;
     expect(lines).toBe(3);
     // The screen computes Te doen once and hands its length to the sentence.
@@ -185,5 +192,38 @@ describe("short title from a file name", () => {
   it("turns a film file name into its title and year, and leaves an unknown name readable", () => {
     expect(parseMediaFileName("Dune (2021) Bluray-2160p Remux HEVC.mkv")).toEqual({ title: "Dune (2021)", episodeTitle: null });
     expect(parseMediaFileName("two.mkv")).toEqual({ title: "two", episodeTitle: null });
+  });
+});
+
+describe("source sync without warnings", () => {
+  const sync = (status: string, lastError: string | null = null) => shellWith({ syncState: { status, lastFullSyncAt: null, lastError } });
+
+  it("is a blocking line when the sync is blocked and a warning when it is degraded, both opening Bronnen & events", () => {
+    const blocked = getOverviewTodo(data, liveWith(), sync("error", "Radarr weigert de sleutel."), 0);
+    expect(blocked).toEqual([expect.objectContaining({ key: "source-sync", severity: "danger", title: "Bronsynchronisatie geblokkeerd", detail: "Radarr weigert de sleutel.", target: { route: "settings", section: "source-monitoring" } })]);
+    const degraded = getOverviewTodo(data, liveWith(), sync("degraded"), 0);
+    expect(degraded).toEqual([expect.objectContaining({ key: "source-sync", severity: "warning", title: "Bronsynchronisatie vraagt aandacht" })]);
+  });
+
+  it("adds nothing when the sync is fine or when a warning already names it", () => {
+    for (const status of ["idle", "running"]) expect(getOverviewTodo(data, liveWith(), sync(status), 0)).toEqual([]);
+    const named = getOverviewTodo(data, liveWith(), shellWith({ warnings: ["Radarr onbereikbaar"], syncState: { status: "error", lastFullSyncAt: null, lastError: null } }), 0);
+    expect(named.map((item) => item.key)).toEqual(["source-warnings"]);
+  });
+
+  it("is not the event of every route: a blocked sync does not halt admission", () => {
+    const signal = getSystemSignal(data, liveWith(), sync("error"), 0);
+    expect(signal.todo.map((item) => item.key)).toContain("source-sync");
+    expect(signal.event).toBeNull();
+  });
+});
+
+describe("the detail of a failed conversion", () => {
+  it("names every file once, without the name of the category", () => {
+    const items = getOverviewTodo(data, liveWith({ queue: [failedQueueItem(1, "encoder"), { ...failedQueueItem(2, "webhook-timeout"), title: "Bestand 1" }] }), shellWith(), 0);
+    expect(items.find((item) => item.key === "failed-conversions")?.detail).toBe("Bestand 1");
+    // Four files with one cause are one problem: their names are said, not the category of the problem.
+    const many = getOverviewTodo(data, liveWith({ queue: [1, 2, 3, 4, 5].map((id) => failedQueueItem(id, "encoder")) }), shellWith(), 0);
+    expect(many.find((item) => item.key === "failed-conversions")).toMatchObject({ count: 5, detail: "Bestand 1, Bestand 2, Bestand 3 en 2 andere titels" });
   });
 });

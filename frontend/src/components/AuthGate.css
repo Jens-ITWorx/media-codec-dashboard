@@ -1,71 +1,74 @@
-/* Login screen.
-   Regiekamer slice 9: these classes kept their names; their rules were rewritten in place on
-   the design tokens. Tokens only: no literal colours, no !important, only the system breakpoints
-   (enforced by designSystemBudget.test.ts). */
+/* Sign-in: a wall of shelves that runs off every edge, and on the middle one the form as the one case that faces you,
+   lit from above. The spines around it are blank and stand in the dark. Static. The room scrolls by itself: from 781 px
+   wide the document does not. */
+.auth-gate.auth-shell { --case-w: 400px; --case-h: 500px; --board: 12px; height: 100dvh; overflow: hidden auto; background: var(--ds-cabinet-niche-deep); color: var(--ds-text); font-family: var(--ds-font); }
+.auth-gate.auth-shell--loading { display: grid; place-items: center; background: var(--ds-canvas); }
+.auth-gate .login-loading { display: grid; justify-items: center; gap: var(--ds-space-4); color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.auth-gate .login-loading .brand-mark { color: var(--ds-text); }
 
-.auth-gate.auth-shell {
-  min-height: 100dvh; display: grid; place-items: center; overflow: auto; color: var(--ds-text);
-  grid-template-columns: minmax(0, 660px) minmax(330px, 420px); grid-template-areas: "brand brand" "intro login" "story login";
-  justify-content: center; align-content: center; align-items: start; justify-items: stretch; gap: var(--ds-space-6) 80px;
-  padding: 48px clamp(24px, 5vw, 100px);
-  background: radial-gradient(ellipse at top left, var(--ds-accent-soft), transparent 58%), var(--ds-canvas);
-}
-.auth-gate.auth-shell::before, .auth-gate.auth-shell::after { content: none; }
-.auth-gate .login-panel {
-  box-sizing: border-box; margin: 0; display: grid; border: 1px solid var(--ds-line); color: var(--ds-text); grid-area: login; align-self: center;
-  width: 100%; padding: 36px; border-radius: var(--ds-radius); background: var(--ds-raised); gap: var(--ds-space-5);
-}
-.auth-gate .login-intro { display: grid; gap: 7px; }
-.auth-gate .login-intro h2 { margin: 0; color: var(--ds-text); line-height: 1.2; font-size: 32px; font-weight: var(--ds-weight-regular); }
-.auth-gate .login-field { display: grid; gap: var(--ds-space-2); }
-.auth-gate .login-field > label { color: var(--ds-text); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-regular); }
-.auth-gate .login-field__control { position: relative; }
-.auth-gate .login-field__control input {
-  box-sizing: border-box; width: 100%; min-height: 52px; padding: 11px 74px 11px var(--ds-space-3); border: 1px solid var(--ds-line);
-  border-radius: var(--ds-radius); background: var(--ds-canvas); color: var(--ds-text); font: inherit; font-size: var(--ds-text-base);
-}
-.auth-gate .login-field__control input:focus-visible,
-.auth-gate .login-field__control button:focus-visible,
-.auth-gate .login-submit:focus-visible,
-.auth-gate .login-retry:focus-visible {
-  outline: 3px solid var(--ds-accent); outline-offset: 2px;
-}
-.auth-gate .login-field__control button {
-  position: absolute; top: 4px; right: 5px; bottom: 4px; min-width: 56px; padding: 0 9px; border: 1px solid var(--ds-line);
-  border-radius: var(--ds-radius); background: transparent; color: var(--ds-text); font: inherit; font-size: var(--ds-text-xs); cursor: pointer;
-}
-.auth-gate .login-submit {
-  padding: 0 var(--ds-space-4); border: 1px solid var(--ds-accent); border-radius: var(--ds-radius); font: inherit; font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong);
-  cursor: pointer; min-height: 52px; background: var(--ds-accent); border-color: var(--ds-accent); color: var(--ds-on-accent);
-}
-.auth-gate .login-submit:disabled, .auth-gate .login-retry:disabled { cursor: wait; opacity: .7; }
-.auth-gate .login-error {
-  margin: 0; padding: 11px var(--ds-space-3); border: 1px solid var(--ds-danger); border-radius: var(--ds-radius); background: transparent;
-  color: var(--ds-danger); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text);
-}
-.auth-gate .login-session-error { display: grid; gap: 9px; }
-.auth-gate .login-retry {
-  min-height: 44px; justify-self: start; padding: 0; border: 0; background: transparent; color: var(--ds-text-muted); font: inherit;
-  font-size: var(--ds-text-sm); text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
-}
-.auth-gate .login-loading { color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
-.auth-gate .login-help { margin: -12px 0 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
-.auth-gate .splash-brand { grid-area: brand; display: flex; align-items: center; gap: var(--ds-space-3); margin-bottom: var(--ds-space-3); }
-.auth-gate .splash-brand strong { font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); color: var(--ds-text); }
-.auth-gate .splash-intro { grid-area: intro; min-width: 0; }
-.auth-gate .splash-intro h1 { margin: 0 0 var(--ds-space-3); font-size: clamp(36px, 4.35vw, 62px); line-height: 1.06; font-weight: var(--ds-weight-strong); color: var(--ds-text); }
-.auth-gate .splash-description { margin: 0; max-width: 490px; font-size: var(--ds-text-md); line-height: var(--ds-leading-body); color: var(--ds-text-muted); font-family: var(--ds-font-text); }
-.auth-gate .splash-story { grid-area: story; min-width: 0; }
-.auth-gate .login-submit:hover:not(:disabled) { background: var(--ds-text); border-color: var(--ds-text); }
-.auth-gate.auth-shell--loading { grid-template-areas: none; grid-template-columns: 1fr; place-items: center; }
-@media (max-width: 1180px) {
-  .auth-gate.auth-shell { grid-template-columns: minmax(0, 600px); grid-template-areas: "brand" "intro" "login" "story"; gap: var(--ds-space-5); padding: 28px 22px; }
-  .auth-gate .splash-brand { margin: 0; }
-  .auth-gate .splash-intro h1 { font-size: clamp(33px, 7.5vw, 48px); margin: var(--ds-space-3) 0; }
-  .auth-gate .splash-description { font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); }
-  .auth-gate .login-panel { padding: 26px; gap: 20px; }
-  .auth-gate .login-intro h2 { font-size: 27px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .auth-gate *, .auth-gate *::before, .auth-gate *::after { animation: none; }
-}
+.auth-gate__room { position: relative; isolation: isolate; display: grid; grid-template-rows: minmax(56px, 1fr) auto minmax(56px, 1fr); min-height: 100%; overflow: hidden; }
+/* The light: it falls on the case in the middle and dies out towards the edges. */
+.auth-gate__room::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(max(46%, 380px) 70% at 50% 44%, transparent 30%, color-mix(in srgb, var(--ds-cabinet-niche-deep) 62%, transparent) 72%, color-mix(in srgb, var(--ds-cabinet-niche-deep) 90%, transparent)); }
+
+/* A shelf: a dark niche, its cases, and a board whose top and lip catch the light. */
+.auth-gate__shelf { position: relative; display: flex; align-items: flex-end; min-width: 0; padding: 30px 0 var(--board);
+  background: linear-gradient(180deg, var(--ds-cabinet-niche-deep), transparent 70px), radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--ds-cabinet-ink) 13%, transparent), transparent), var(--ds-cabinet-niche); }
+.auth-gate__shelf::after { content: ""; position: absolute; inset: auto 0 0; height: var(--board);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ds-cabinet-ink) 24%, var(--ds-cabinet-board)), color-mix(in srgb, var(--ds-cabinet-ink) 12%, var(--ds-cabinet-board)) 4px, color-mix(in srgb, var(--ds-cabinet-ink) 32%, var(--ds-cabinet-board)) 5px, var(--ds-cabinet-board) 6px, var(--ds-cabinet-board-deep)); }
+.auth-gate__spines { display: flex; align-items: flex-end; justify-content: center; gap: 2px; min-width: 0; height: var(--case-h); }
+.auth-gate__spines--left, .auth-gate__spines--right { flex: 1 1 0; overflow: hidden; }
+.auth-gate__spines--left { justify-content: flex-end; }
+.auth-gate__spines--right { justify-content: flex-start; }
+/* The shelves above and below show only as much of their cases as the window leaves room for. */
+.auth-gate__shelf--above .auth-gate__spines { position: absolute; inset: auto 0 var(--board); }
+.auth-gate__shelf--below .auth-gate__spines { position: absolute; inset: 30px 0 auto; }
+.auth-gate__shelf:is(.auth-gate__shelf--above, .auth-gate__shelf--below) { overflow: hidden; }
+
+/* A blank case: rounded by the light, a dark cap, a stripe where the title belongs and a small tag at its foot. */
+.auth-gate__spine { position: relative; flex: none; border-radius: 2px 2px 1px 1px;
+  background:
+    linear-gradient(color-mix(in srgb, var(--ds-cabinet-ink) 22%, transparent) 0 0) center bottom 16px / 40% 9px no-repeat,
+    linear-gradient(90deg, color-mix(in srgb, var(--ds-black) 55%, transparent), color-mix(in srgb, var(--ds-cabinet-ink) 20%, transparent) 14%, transparent 36%, transparent 64%, color-mix(in srgb, var(--ds-black) 62%, transparent)),
+    linear-gradient(180deg, color-mix(in srgb, var(--tint) 88%, var(--ds-black)), color-mix(in srgb, var(--tint) 48%, var(--ds-black)));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ds-cabinet-ink) 24%, transparent); }
+.auth-gate__spine::before { content: ""; position: absolute; inset: 0 0 auto; height: 22px; border-radius: inherit; border-bottom: 1px solid color-mix(in srgb, var(--ds-cabinet-ink) 16%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--ds-cabinet-ink) 18%, var(--ds-black)), var(--ds-black)); }
+.auth-gate__spine::after { content: ""; position: absolute; top: 44px; left: 50%; width: clamp(5px, 20%, 12px); height: var(--title); border-radius: 1px; background: color-mix(in srgb, var(--ds-cabinet-ink) 26%, transparent); transform: translateX(-50%); }
+/* A leaning case rests its top against the neighbour nearer to the form. */
+.auth-gate__spines--left .auth-gate__spine--lean { margin-right: calc(var(--case-h) * .07); transform: rotate(4deg); transform-origin: 100% 100%; }
+.auth-gate__spines--right .auth-gate__spine--lean { margin-left: calc(var(--case-h) * .07); transform: rotate(-4deg); transform-origin: 0 100%; }
+
+/* The case that faces you. */
+.auth-gate .login-panel { position: relative; z-index: 2; box-sizing: border-box; display: flex; flex: none; flex-direction: column; gap: var(--ds-space-5); width: min(var(--case-w), 100% - 48px); min-height: var(--case-h); margin: 0 4px; padding: 0 var(--ds-space-6) var(--ds-space-6) 44px; border-radius: 3px; background: var(--ds-raised);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-cabinet-ink) 14%, transparent), 0 0 70px color-mix(in srgb, var(--ds-cabinet-ink) 9%, transparent), 0 18px 34px -10px var(--ds-black); }
+/* The fold between its spine and its cover. */
+.auth-gate .login-panel::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 13px; border-radius: 3px 0 0 3px; background: linear-gradient(90deg, color-mix(in srgb, var(--ds-black) 30%, transparent), color-mix(in srgb, var(--ds-cabinet-ink) 14%, transparent) 70%, color-mix(in srgb, var(--ds-black) 45%, transparent) 92%, transparent); }
+.auth-gate__band { --brand-accent: color-mix(in srgb, var(--ds-accent) 62%, var(--ds-cabinet-ink)); display: flex; flex: none; align-items: center; gap: 10px; height: 48px; margin: 0 calc(-1 * var(--ds-space-6)) 0 -44px; padding-left: 44px; border-radius: 3px 3px 0 0; background: linear-gradient(180deg, var(--ds-cabinet-board), var(--ds-cabinet)); color: var(--ds-cabinet-ink); font-size: var(--ds-text-base); font-weight: var(--ds-weight-strong); line-height: 1; }
+.auth-gate h1 { margin: var(--ds-space-2) 0 auto; color: var(--ds-text); font-size: 40px; font-weight: var(--ds-weight-strong); font-stretch: var(--ds-stretch-head); line-height: 1; }
+
+.auth-gate .login-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-2); }
+.auth-gate .login-field > label { color: var(--ds-text); font-size: var(--ds-text-base); font-weight: var(--ds-weight-strong); }
+.auth-gate .login-field__control { display: flex; align-items: stretch; min-height: 52px; border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-sm); background: var(--ds-canvas); }
+.auth-gate .login-field__control:hover { border-color: var(--ds-text); }
+.auth-gate .login-field__control:focus-within { border-color: var(--ds-accent); }
+.auth-gate .login-field__control input { box-sizing: border-box; flex: 1 1 auto; min-width: 0; padding: 0 var(--ds-space-4); border: 0; background: transparent; color: var(--ds-text); font: inherit; font-size: var(--ds-text-base); }
+.auth-gate .login-field__control button { flex: none; min-width: 84px; padding: 0 var(--ds-space-3); border: 0; background: transparent; color: var(--ds-text-muted); font: inherit; font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); cursor: pointer; }
+.auth-gate .login-field__control button:hover { color: var(--ds-text); }
+.auth-gate .login-field__control input:focus-visible { outline: none; box-shadow: inset 0 0 0 3px var(--ds-accent); }
+.auth-gate .login-field__control button:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: -3px; }
+.auth-gate :is(.login-submit, .login-retry):focus-visible { outline: 3px solid var(--ds-accent); outline-offset: 3px; }
+.auth-gate .login-help { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); }
+.auth-gate .login-remember { display: flex; gap: var(--ds-space-3); align-items: flex-start; color: var(--ds-text); font-size: var(--ds-text-base); line-height: var(--ds-leading-dense); cursor: pointer; }
+.auth-gate .login-remember input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--ds-accent); cursor: inherit; }
+.auth-gate .login-remember input:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: 3px; }
+.auth-gate .login-remember small { display: block; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.auth-gate .login-submit { width: 100%; min-height: 52px; padding: 0 var(--ds-space-5); border: 1px solid var(--ds-action); border-radius: var(--ds-radius-sm); font: inherit; font-size: var(--ds-text-base); font-weight: var(--ds-weight-strong); cursor: pointer; background: var(--ds-action); color: var(--ds-on-action); }
+.auth-gate .login-submit:hover:not(:disabled) { border-color: var(--ds-accent); background: var(--ds-accent); color: var(--ds-on-accent); }
+.auth-gate :is(.login-submit, .login-retry):disabled { cursor: wait; opacity: .7; }
+.auth-gate .login-error { margin: 0; padding-left: var(--ds-space-3); border-left: 3px solid var(--ds-danger); color: var(--ds-danger); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-body); }
+.auth-gate .login-session-error { display: grid; gap: var(--ds-space-1); }
+.auth-gate .login-retry { min-height: var(--ds-tap-target); justify-self: start; padding: 0; border: 0; background: transparent; color: var(--ds-text); font: inherit; font-size: var(--ds-text-sm); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* Compact and phone: a lower case, so the shelves above and below stay in view. */
+@media (max-width: 1360px), (max-height: 760px) { .auth-gate.auth-shell { --case-h: 460px; } .auth-gate .login-panel { gap: 20px; } }
+@media (max-width: 780px) { .auth-gate.auth-shell { --case-h: 480px; } .auth-gate .login-panel { padding: 0 var(--ds-space-5) var(--ds-space-5) 34px; } .auth-gate__band { margin: 0 calc(-1 * var(--ds-space-5)) 0 -34px; padding-left: 34px; } }

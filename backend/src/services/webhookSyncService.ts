@@ -1,5 +1,6 @@
 import type { MediaRecordInput, MediaSource } from "../repositories/mediaRepository";
 import type { SyncStateRecord } from "../repositories/syncStateRepository";
+import { emptyAnswerWarning, type PruneSourceRecords, type SourceDeletion } from "../sourceRecordPruning";
 import {
   createCoalescingWorkQueue,
   type SyncCoordinator,
@@ -19,7 +20,7 @@ export type WebhookSyncServiceDeps = {
   mediaRepository: {
     upsertMany: (records: MediaRecordInput[]) => number;
   };
-  pruneSourceRecords: (source: MediaSource, retainedExternalIds: string[], instanceId?: string) => number;
+  pruneSourceRecords: PruneSourceRecords;
   syncStateRepository: {
     get: () => SyncStateRecord | null;
     save: (record: SyncStateRecord) => void;
@@ -172,47 +173,53 @@ export function getWebhookMediaContext(source: MediaSource, payload: unknown): {
   return { mediaTitle, mediaPath };
 }
 
-function toPendingState(
-  currentState: SyncStateRecord | null,
-  receivedAt: string,
-): SyncStateRecord {
-  return {
-    id: 1,
-    status: "running",
-    lastFullSyncAt: currentState?.lastFullSyncAt ?? null,
-    lastEventAt: receivedAt,
-    lastSuccessfulUpdateAt: currentState?.lastSuccessfulUpdateAt ?? null,
-    lastError: null,
-  };
+/**
+ * The titles a webhook reports as deleted, so that a source with nothing left can be told from one that lost sight of
+ * its files. A file that is only missing from disk was not deleted by anyone.
+ */
+function getDeletion(source: MediaSource, eventType: string, payload: WebhookPayload, externalIds: string[]): SourceDeletion | null {
+  if (payload.deleteReason === "missingFromDisk") return null;
+  if (source === "sonarr" && eventType === "SeriesDelete") {
+    const id = nestedRecord(payload.series)?.id;
+    return typeof id === "number" || typeof id === "string" ? { externalMediaIds: [], seriesExternalId: String(id) } : null;
+  }
+  const deletes = source === "sonarr" ? eventType === "EpisodeFileDelete" : eventType === "MovieDelete" || eventType === "MovieFileDelete";
+  return deletes ? { externalMediaIds: externalIds, seriesExternalId: null } : null;
 }
 
-function toCompletedState(
-  currentState: SyncStateRecord | null,
-  receivedAt: string,
-  processedAt: string,
-): SyncStateRecord {
-  return {
-    id: 1,
-    status: "idle",
-    lastFullSyncAt: currentState?.lastFullSyncAt ?? null,
-    lastEventAt: receivedAt,
-    lastSuccessfulUpdateAt: processedAt,
-    lastError: null,
-  };
+/**
+ * The stored sync state has one line for all errors. A webhook starts its error with the name of its source, so that the
+ * next good webhook of that source takes exactly that part away. The rest was written by a full sync, which read both
+ * sources, and stays until a full sync replaces the whole line.
+ */
+type StandingErrors = { fullSync: string | null } & Record<MediaSource, string | null>;
+const WEBHOOK_LABELS: Record<MediaSource, string> = { sonarr: "Sonarr-webhook: ", radarr: "Radarr-webhook: " };
+
+function readErrors(lastError: string | null): StandingErrors {
+  const errors: StandingErrors = { fullSync: null, sonarr: null, radarr: null };
+  for (const part of lastError?.split(/ \| (?=(?:Sonarr|Radarr)-webhook: )/) ?? []) {
+    if (part.startsWith(WEBHOOK_LABELS.sonarr)) errors.sonarr = part;
+    else if (part.startsWith(WEBHOOK_LABELS.radarr)) errors.radarr = part;
+    else errors.fullSync = part;
+  }
+  return errors;
 }
 
-function toFailedState(
+function toState(
   currentState: SyncStateRecord | null,
   receivedAt: string,
-  message: string,
+  errors: StandingErrors,
+  outcome: { running?: boolean; updatedAt?: string } = {},
 ): SyncStateRecord {
+  const lastError = [errors.fullSync, errors.sonarr, errors.radarr].filter((error) => error !== null).join(" | ") || null;
   return {
     id: 1,
-    status: "error",
+    status: outcome.running ? "running" : lastError === null ? "idle" : "error",
     lastFullSyncAt: currentState?.lastFullSyncAt ?? null,
     lastEventAt: receivedAt,
-    lastSuccessfulUpdateAt: currentState?.lastSuccessfulUpdateAt ?? null,
-    lastError: message,
+    // While another source still fails, the library as a whole is no fresher than it was.
+    lastSuccessfulUpdateAt: (lastError === null ? outcome.updatedAt : undefined) ?? currentState?.lastSuccessfulUpdateAt ?? null,
+    lastError,
   };
 }
 
@@ -237,7 +244,9 @@ export function createWebhookSyncService(deps: WebhookSyncServiceDeps) {
       status: "pending",
     });
 
-    deps.syncStateRepository.save(toPendingState(currentState, receivedAt));
+    const standing = readErrors(currentState?.lastError ?? null);
+
+    deps.syncStateRepository.save(toState(currentState, receivedAt, standing, { running: true }));
 
     try {
       if (isTestEvent(eventType)) {
@@ -247,7 +256,8 @@ export function createWebhookSyncService(deps: WebhookSyncServiceDeps) {
           processedAt,
           status: "processed",
         });
-        deps.syncStateRepository.save(toCompletedState(currentState, receivedAt, processedAt));
+        // A test reads nothing from the source: it neither updates the library nor solves an error.
+        deps.syncStateRepository.save(toState(currentState, receivedAt, standing));
         return;
       }
 
@@ -258,23 +268,28 @@ export function createWebhookSyncService(deps: WebhookSyncServiceDeps) {
         ? deps.mediaRepository.upsertMany(allRecords)
         : 0;
       const instances = client.consumeSuccessfulInstances?.() ?? ["default"];
+      const deletion = getDeletion(source, eventType, normalizedPayload, externalIds);
+      const warnings: string[] = [];
       for (const instanceId of instances) {
-        changedRecords += deps.pruneSourceRecords(
+        const { removed, kept } = deps.pruneSourceRecords(
           source,
           allRecords.filter((record) => (record.instanceId ?? "default") === instanceId).map((record) => record.externalMediaId),
           instanceId,
+          deletion,
         );
+        changedRecords += removed;
+        if (kept > 0) warnings.push(emptyAnswerWarning(source, instanceId, kept));
       }
       if (changedRecords > 0) deps.onMediaChanged?.();
-      const connectorWarnings = client.consumeWarnings?.() ?? [];
-      if (connectorWarnings.length > 0) throw new Error(connectorWarnings.join(" | "));
+      warnings.push(...client.consumeWarnings?.() ?? []);
+      if (warnings.length > 0) throw new Error(warnings.join(" | "));
 
       const processedAt = getNow();
       deps.webhookEventRepository.updateProcessingState(event.id, {
         processedAt,
         status: "processed",
       });
-      deps.syncStateRepository.save(toCompletedState(currentState, receivedAt, processedAt));
+      deps.syncStateRepository.save(toState(currentState, receivedAt, { ...standing, [source]: null }, { updatedAt: processedAt }));
     } catch (error) {
       const processedAt = getNow();
       const message = error instanceof Error ? error.message : "Unknown webhook sync error";
@@ -283,7 +298,7 @@ export function createWebhookSyncService(deps: WebhookSyncServiceDeps) {
         processedAt,
         status: "failed",
       });
-      deps.syncStateRepository.save(toFailedState(currentState, receivedAt, message));
+      deps.syncStateRepository.save(toState(currentState, receivedAt, { ...standing, [source]: `${WEBHOOK_LABELS[source]}${message}` }));
       throw error;
     }
   }

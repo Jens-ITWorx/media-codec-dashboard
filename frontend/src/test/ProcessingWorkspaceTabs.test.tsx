@@ -58,14 +58,17 @@ const mainTabs = () => screen.getByRole("tablist", { name: "Verwerking" });
 const mainTab = (name: RegExp) => within(mainTabs()).getByRole("tab", { name });
 
 describe("Verwerking in four tabs (Afwerking slice 1)", () => {
-  it("shows Nu, Problemen, Volgende and Beheer, with Nu chosen and the conditions above the tabs", () => {
+  it("shows Nu, Problemen, Volgende and Beheer, with Nu chosen and the conditions above every tab panel", () => {
     render(<ProcessingWorkspace data={data} error={null} live={live(tdarr())} loading={false} />);
     expect(within(mainTabs()).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\s+\d+$|\s+—$/, ""))).toEqual(["Nu", "Problemen", "Volgende", "Beheer"]);
     expect(mainTab(/^Nu/)).toHaveAttribute("aria-selected", "true");
-    expect(follows(screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" }), mainTabs())).toBe(true);
-    // Nu holds what runs now, its four sub-views and the flow summary.
+    // Hybride v3: the tabs stand under the title; the conditions and what runs now stay outside every tab panel.
+    const conditions = screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" });
+    const lead = screen.getByRole("region", { name: "Lopende taak" });
+    expect(follows(mainTabs(), conditions)).toBe(true);
+    expect(conditions.closest("[role=tabpanel]")).toBeNull();
+    expect(lead.closest("[role=tabpanel]")).toBeNull();
     const now = screen.getByRole("tabpanel", { name: /^Nu/ });
-    expect(within(now).getByRole("region", { name: "Lopende taak" })).toBeVisible();
     expect(within(now).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\s+[\d—]+$/, ""))).toEqual(["Actief", "Wachtrij", "Verifiëren", "Recent"]);
     expect(within(now).getByRole("region", { name: "Automatische Tdarr-doorstroming" })).toBeVisible();
   });
@@ -77,7 +80,8 @@ describe("Verwerking in four tabs (Afwerking slice 1)", () => {
       const line = screen.getByRole("list", { name: "Voorwaarden" });
       expect(line).toBeVisible();
       expect(within(line).getAllByRole("listitem")[0]).toHaveTextContent("Worker: Tdarr-node is gepauzeerd");
-      expect(follows(line, mainTabs())).toBe(true);
+      expect(follows(mainTabs(), line)).toBe(true);
+      expect(line.closest("[role=tabpanel]")).toBeNull();
     }
   });
 
@@ -112,7 +116,7 @@ describe("Verwerking in four tabs (Afwerking slice 1)", () => {
     expect(screen.getByRole("button", { name: "Fouten opnieuw beoordelen" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Zoek afrondbare overdrachten" })).toBeVisible();
     fireEvent.click(mainTab(/^Volgende/));
-    expect(screen.getByRole("button", { name: /Vernieuwen/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^(Opnieuw controleren|Controleren…)$/ })).toBeInTheDocument();
     fireEvent.click(mainTab(/^Beheer/));
     expect(screen.getByRole("button", { name: "Start omzettingen" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Pauzeer node" })).toBeVisible();
@@ -186,8 +190,9 @@ describe("Verwerking in four tabs (Afwerking slice 1)", () => {
     const alerts = [{ id: "storage", severity: "critical" as const, title: "Opslag geblokkeerd", message: "Ruimte op", action: "Controleer opslag" }];
     render(<ProcessingWorkspace data={data} error={null} live={live(tdarr({ alerts } as Partial<TdarrWorkspace>))} loading={false} pilotReportIds={["r1", "r2"]} />);
     expect(mainTab(/^Beheer/)).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Beheren" }));
+    // The chosen files are in view at once, without a second click on Beheren.
     expect(screen.getByText("Gekozen items handmatig versnellen")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Sluit beheren" })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("moves between the tabs with the arrow keys", () => {
@@ -256,5 +261,23 @@ describe("Verwerking in four tabs (Afwerking slice 1)", () => {
     expect(mainTab(/^Problemen/)).toHaveAccessibleName("Problemen onbekend");
     expect(mainTab(/^Problemen/).querySelector(".detail-tab__badge--warning")).not.toBeNull();
     expect(mainTab(/^Problemen/)).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("Nu names the next candidates when the queue is empty (Hybride v3 details pass 2)", () => {
+  it("lists the selection's next files, says they are not in the queue yet, and keeps the conditions", async () => {
+    vi.mocked(apiFetch).mockImplementation(async (url) => {
+      const path = String(url);
+      if (path.endsWith("/automation/candidates")) return response({ checkedAt: "2026-11-18T12:00:00Z", totalEligible: 2, excludedUncertain: 0, items: [
+        { mediaId: 7, title: "Dune", secondaryTitle: null, codec: "hevc", sourceTier: "bluray", sizeBytes: 48_200_000_000, rank: 1, reason: "groot" },
+        { mediaId: 8, title: "Severance", secondaryTitle: "S01E01", codec: "h264", sourceTier: "web", sizeBytes: 4_000_000_000, rank: 2, reason: "groot" },
+      ] });
+      return response({ error: "niet in deze test" }, 404);
+    });
+    render(<ProcessingWorkspace data={data} error={null} live={live(tdarr())} loading={false} />);
+    const list = await screen.findByRole("region", { name: "Volgende kandidaten" });
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["DuneHEVC48,2 GB", "Severance · S01E01H.2644 GB"]);
+    expect(list).toHaveTextContent("De wachtrij is leeg; de automatische toelating biedt deze pas aan na haar eigen controle.");
+    expect(screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" })).toBeVisible();
   });
 });

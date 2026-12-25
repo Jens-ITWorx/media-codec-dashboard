@@ -82,6 +82,8 @@ export function createTdarrQueueService(deps: {
   activeScanLimit?: number;
   staleAfterMs?: number;
   now?: () => string;
+  /** Called when the settlement closed run records, so derived snapshots (statistics) can refresh. */
+  onRunsSettled?: () => void;
 }): TdarrQueueService {
   const now = deps.now ?? (() => new Date().toISOString());
   const staleAfterMs = deps.staleAfterMs ?? 20 * 60_000;
@@ -195,38 +197,8 @@ export function createTdarrQueueService(deps: {
     };
   }
 
-  const service: TdarrQueueService = {
-    recordSubmission,
-    probeDelivery,
-
-    recoverTracking() {
-      const active = deps.operationsRepository.listActiveTdarrQueueItems(deps.activeScanLimit ?? 200);
-      let recovered = 0;
-      for (const item of active) {
-        const existingState = deps.qualityControlRepository.getTranscodeRunState(item.externalRunId);
-        // A reporter can persist terminal evidence before the queue monitor has
-        // updated its own row. Startup recovery must never regress that durable
-        // result back to queued/processing; the next Tdarr refresh reconciles
-        // the stale queue row independently.
-        if (existingState === "completed" || existingState === "failed") continue;
-        deps.qualityControlRepository.recordTranscodeResult({
-          externalRunId: item.externalRunId,
-          mediaId: item.mediaId,
-          sourcePath: item.sourcePath,
-          state: toRunState(item.status),
-          sourceSizeBytes: item.sourceSizeBytes,
-          sourceCodec: item.sourceCodec,
-          outputCodec: "av1",
-          pipelineVersion: "media-fidelity-2026.10",
-          policyVersion: "adaptive-av1-v2",
-          startedAt: item.submittedAt,
-        });
-        recovered += 1;
-      }
-      return { recovered };
-    },
-
-    async refreshActive() {
+  let refreshInFlight: Promise<{ checked: number; failed: number }> | null = null;
+  async function refreshActiveOnce(): Promise<{ checked: number; failed: number }> {
       const active = deps.operationsRepository.listActiveTdarrQueueItems(deps.activeScanLimit ?? 200);
       let failed = 0;
       for (let offset = 0; offset < active.length; offset += 8) {
@@ -299,9 +271,50 @@ export function createTdarrQueueService(deps: {
         }));
       }
       reconciliationState = computeReconciliationState(failed);
+      // After this pass: close the run records whose handoff closed above, or that a later run of the file superseded.
+      const settled = deps.qualityControlRepository.settleStaleRuns?.();
+      if (settled && (settled.superseded > 0 || settled.unconfirmed > 0)) deps.onRunsSettled?.();
       return { checked: active.length, failed };
+  }
+
+  const service: TdarrQueueService = {
+    recordSubmission,
+    probeDelivery,
+
+    recoverTracking() {
+      const active = deps.operationsRepository.listActiveTdarrQueueItems(deps.activeScanLimit ?? 200);
+      let recovered = 0;
+      for (const item of active) {
+        const existingState = deps.qualityControlRepository.getTranscodeRunState(item.externalRunId);
+        // A reporter can persist terminal evidence before the queue monitor has
+        // updated its own row. Startup recovery must never regress that durable
+        // result back to queued/processing; the next Tdarr refresh reconciles
+        // the stale queue row independently.
+        if (existingState === "completed" || existingState === "failed") continue;
+        deps.qualityControlRepository.recordTranscodeResult({
+          externalRunId: item.externalRunId,
+          mediaId: item.mediaId,
+          sourcePath: item.sourcePath,
+          state: toRunState(item.status),
+          sourceSizeBytes: item.sourceSizeBytes,
+          sourceCodec: item.sourceCodec,
+          outputCodec: "av1",
+          pipelineVersion: "media-fidelity-2026.10",
+          policyVersion: "adaptive-av1-v2",
+          startedAt: item.submittedAt,
+        });
+        recovered += 1;
+      }
+      return { recovered };
     },
 
+    refreshActive() {
+      // The monitor, the automation and the manual refresh all call this. Overlapping passes would
+      // check the same rows twice, and a late failure of the older pass would then write its stale
+      // status over a row the newer pass just finished: join the pass already running instead.
+      refreshInFlight ??= refreshActiveOnce().finally(() => { refreshInFlight = null; });
+      return refreshInFlight;
+    },
     // Bounded operator reconciliation for one terminal failed transport row
     // (e.g. a late notify failure after the verified replacement). It reuses
     // the exact completion proof, writes only this queue row and never the

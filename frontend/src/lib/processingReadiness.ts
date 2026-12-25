@@ -21,6 +21,8 @@ export type ProcessingReadiness = {
 };
 
 const GLOBAL_PAUSE_MAX_AGE_MS = 30_000;
+// The server stamps checkedAt with its own clock; a few seconds ahead of the browser is clock skew, not a bad status.
+const GLOBAL_PAUSE_CLOCK_SKEW_MS = 30_000;
 
 function automationGate(tdarr: TdarrWorkspace | null | undefined): ProcessingReadinessGate {
   if (!tdarr || !tdarr.reachable || !tdarr.automation) {
@@ -35,7 +37,7 @@ function platformPauseGate(tdarr: TdarrWorkspace | null | undefined): Processing
   const pause = tdarr?.globalPause;
   const checkedAt = pause?.checkedAt ? Date.parse(pause.checkedAt) : Number.NaN;
   const age = Date.now() - checkedAt;
-  if (!tdarr || !tdarr.reachable || !pause || pause.paused == null || !Number.isFinite(checkedAt) || pause.stale || age < 0 || age > GLOBAL_PAUSE_MAX_AGE_MS) {
+  if (!tdarr || !tdarr.reachable || !pause || pause.paused == null || !Number.isFinite(checkedAt) || pause.stale || age < -GLOBAL_PAUSE_CLOCK_SKEW_MS || age > GLOBAL_PAUSE_MAX_AGE_MS) {
     return {
       id: "platform-pause",
       label: "Algemene Tdarr-pauze",
@@ -50,7 +52,7 @@ function platformPauseGate(tdarr: TdarrWorkspace | null | undefined): Processing
       ? { id: "platform-pause", label: "Tdarr-transcodecache", state: "blocked", detail: "Tdarr heeft alle nodes gepauzeerd wegens de transcodecache; herstel de cacheblokkade in Tdarr" }
       : { id: "platform-pause", label: "Algemene Tdarr-pauze", state: "blocked", detail: "Hervat ‘Pause all nodes’ in Tdarr; een individuele ongepauzeerde node kan hierdoor geen nieuwe taken starten" };
   }
-  return { id: "platform-pause", label: "Algemene Tdarr-pauze", state: "ready", detail: "Algemene Tdarr-pauze is zojuist uitgelezen en staat uit" };
+  return { id: "platform-pause", label: "Algemene Tdarr-pauze", state: "ready", detail: "Staat uit, zojuist uitgelezen" };
 }
 
 const ARRAY_WAIT = "nieuwe taken wachten tot alle dataschijven in orde zijn";

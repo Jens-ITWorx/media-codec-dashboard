@@ -96,6 +96,9 @@ describe("useVisiblePolling", () => {
       await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(tick).toHaveBeenCalledTimes(1);
+      // A visibility refresh restarts the timer with the same backoff as a scheduled tick.
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(tick).toHaveBeenCalledTimes(1);
       // The scheduled tick fails too: two failures in a row, so the next one waits four intervals, not two.
       await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
       expect(tick).toHaveBeenCalledTimes(2);

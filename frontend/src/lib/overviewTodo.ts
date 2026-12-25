@@ -4,7 +4,8 @@
 // once, with a count and the place where it is solved. Nothing here performs an
 // action: every target is a navigation.
 import { getArrayAttention } from "./arrayStatus";
-import { getOverviewAlerts, getQualityActionCount } from "./overviewAlerts";
+import { getDecisionCount } from "./lifecycleProjection";
+import { getOverviewAlerts } from "./overviewAlerts";
 import { getProcessingProjection, isSourceProblemIssue } from "./processingProjection";
 import type { DashboardShellSnapshot, LiveOperations, QualityControlWorkspace } from "./types";
 
@@ -43,7 +44,7 @@ const NODE_BLOCKERS = new Set(["worker-unavailable", "platform-pause", "platform
  * - A platform blocker (a gate, a backend alert) is one line, however many places show it (HealthLine shows it too).
  * - A failed job whose cause lies in the source is counted on the "Nieuwe bron nodig" line only, never also as a
  *   failed conversion (the same rule as the Problemen tab of Verwerking, `getProblemCount`).
- * - Source decisions are one line with the count of Kwaliteit, not one line per file.
+ * - Source decisions are one line with the count of the Beslissen stage, not one line per file.
  *
  * `sourceProblemCount` is the length of the source-problems list: undefined while it loads, null when it could not
  * be read. While it loads, the files of the source-cause job groups are counted (no line when there are none); when
@@ -57,7 +58,8 @@ export function getOverviewTodo(
 ): TodoItem[] {
   const tdarr = live?.tdarr;
   const alerts = getOverviewAlerts(tdarr, data);
-  const sourceIssueIds = new Set(getProcessingProjection(tdarr, data).issues.filter(isSourceProblemIssue).map((issue) => issue.id));
+  const issues = getProcessingProjection(tdarr, data).issues;
+  const sourceIssueIds = new Set(issues.filter(isSourceProblemIssue).map((issue) => issue.id));
   const items: TodoItem[] = [];
 
   // A downed Unraid data disk comes first: files on it look gone until it is back, and no new conversion starts
@@ -99,9 +101,13 @@ export function getOverviewTodo(
     });
   }
   if (failedAlerts.length > 0) {
+    // The titles, each once: a problem with several files is itself named after its category.
+    const failedIds = new Set(failedAlerts.map((item) => item.id));
+    const titles = [...new Set(issues.filter((issue) => failedIds.has(issue.id)).flatMap((issue) => issue.members.map((member) => member.title)))];
+    const others = titles.length - 3;
     items.push({
       count: failedAlerts.reduce((total, item) => total + (item.occurrences ?? 1), 0),
-      detail: failedAlerts.map((item) => item.title).join(" · "),
+      detail: `${titles.slice(0, 3).join(", ")}${others > 0 ? ` en ${others} ${others === 1 ? "andere titel" : "andere titels"}` : ""}`,
       key: "failed-conversions",
       severity: failedAlerts.some((item) => item.severity === "critical") ? "danger" : "warning",
       target: { route: "processing", tab: "problemen" },
@@ -109,7 +115,8 @@ export function getOverviewTodo(
     });
   }
 
-  const decisions = getQualityActionCount(data);
+  // The same count as "Beslissen" in the strip: one number for one notion.
+  const decisions = getDecisionCount(data);
   if (decisions > 0) {
     items.push({ count: decisions, key: "quality-decisions", severity: "warning", target: { route: "quality" }, title: "Bronbeslissingen in Kwaliteit" });
   }
@@ -117,6 +124,19 @@ export function getOverviewTodo(
   const warnings = shell?.warnings ?? [];
   if (warnings.length > 0) {
     items.push({ count: warnings.length, detail: warnings.join(" · "), key: "source-warnings", severity: "warning", target: { route: "settings", section: "source-monitoring" }, title: "Bronnen vragen aandacht" });
+  }
+  // A failing source sync without a named warning (the route header used to show it as a banner): said in words,
+  // blocked as a blocking line, degraded as a warning. Sonarr and Radarr live under Bronnen & events.
+  const sync = shell?.syncState;
+  if (warnings.length === 0 && (sync?.status === "error" || sync?.status === "degraded")) {
+    const blocked = sync.status === "error";
+    items.push({
+      detail: sync.lastError ?? (blocked ? "Controleer de bronnen voordat de bibliotheek weer als actueel geldt." : "De bibliotheek blijft beschikbaar; een of meer bronnen vragen aandacht."),
+      key: "source-sync",
+      severity: blocked ? "danger" : "warning",
+      target: { route: "settings", section: "source-monitoring" },
+      title: blocked ? "Bronsynchronisatie geblokkeerd" : "Bronsynchronisatie vraagt aandacht",
+    });
   }
   // Waiting events are what Instellingen flags (Bronnen & events, "N wachtend"). Failed events are not: the count
   // covers every retained event, also long-settled ones (158 live on 19 November 2026), so it would never clear.

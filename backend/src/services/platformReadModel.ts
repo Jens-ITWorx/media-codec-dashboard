@@ -682,7 +682,12 @@ export function createPlatformReadModel(deps: PlatformReadModelDeps): PlatformRe
     const limit = query.limit ?? 100;
     const offset = query.offset ?? 0;
     const direction = query.direction === "desc" ? -1 : 1;
+    // A search finds a series by its own name before it finds one by an episode or a path that mentions the words.
+    const needle = query.search?.trim().toLowerCase() ?? "";
+    const titleRank = (title: string) => !needle ? 0 : title.toLowerCase().startsWith(needle) ? 0 : title.toLowerCase().includes(needle) ? 1 : 2;
     const orderedSummaries = [...projection.summaries].sort((left, right) => {
+      const byTitleMatch = titleRank(left.title) - titleRank(right.title);
+      if (byTitleMatch !== 0) return byTitleMatch;
       if (query.sort === "size" || query.sort === "priority") {
         return (left.backlogCount - right.backlogCount) * direction || left.title.localeCompare(right.title);
       }

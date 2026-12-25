@@ -1,7 +1,7 @@
 // media-fidelity-no-cpu-fallback-2026.38
 // When an NVENC encode failed, the Flow re-encoded the whole file on the CPU
 // with SVT-AV1 preset 10 ("Enable Fallback to CPU" before Begin Command, then
-// "Fallback to CPU enabled?" on the Execute error). On Tower that costs hours
+// "Fallback to CPU enabled?" on the Execute error). On the server that costs hours
 // of CPU for a file whose GPU encode failed for a reason worth looking at, and
 // the dashboard has recorded no such run since September. The enable node now
 // sets the variable to false, so an NVENC error goes straight to the failure

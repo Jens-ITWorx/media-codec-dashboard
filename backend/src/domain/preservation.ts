@@ -63,6 +63,14 @@ export function preservationMessage(reason: PreservationReasonCode, detail?: str
   return `Bewust behouden: ${explanation}. Het originele bestand is niet vervangen.`;
 }
 
+/** What each verdict on a kept file means as a decision and as a judgement of its source: one table for the report and the workspace. */
+export const PRESERVATION_VERDICT = {
+  "optimal-retain": { decision: "retained", source: "accepted" },
+  "upgrade-recommended": { decision: "source-upgrade-optional", source: "upgrade-optional" },
+  "replace-required": { decision: "replace-source", source: "replace-required" },
+  "manual-review": { decision: "manual-review", source: "invalid" },
+} as const satisfies Record<PreservationDispositionCode, { decision: string; source: string }>;
+
 const SOURCE_TIER_UPGRADE_SIGNAL = /hdtv|webrip|dvd|onbekend|unknown|lossy|re-encode|reencode/;
 
 export function classifyPreservation(input: {

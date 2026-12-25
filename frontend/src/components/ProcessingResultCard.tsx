@@ -1,4 +1,4 @@
-import { formatBytes } from "../lib/formatters";
+import { formatBytes, formatScore } from "../lib/formatters";
 import type { QualityControlItem } from "../lib/types";
 import { getPreservationReasonLabel } from "../lib/statusDictionary";
 import { StatePill } from "./processingWorkspaceHelpers";
@@ -170,7 +170,7 @@ export function ProcessingResultCard({ item }: { item: QualityControlItem }) {
               <dt>Kwaliteitssteekproef</dt>
               <dd>
                 {run.comparisonCount > 0
-                  ? `${run.comparisonMetric?.toUpperCase() ?? "QC"} ${run.comparisonScore?.toFixed(2) ?? "—"} · ${run.sampleCount ?? "?"}×${run.sampleDurationSeconds ?? "?"}s · ${run.comparisonFailures} afgekeurd`
+                  ? `${run.comparisonMetric?.toUpperCase() ?? "QC"} ${formatScore(run.comparisonScore, 2)} · ${run.sampleCount ?? "?"}×${run.sampleDurationSeconds ?? "?"}s · ${run.comparisonFailures} afgekeurd`
                   : "In afwachting"}
               </dd>
             </div>

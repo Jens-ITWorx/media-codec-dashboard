@@ -13,34 +13,31 @@
 /* Filter row: switch, status, filters, search and sort on one calm line. */
 .bib-filters { display: grid; gap: var(--ds-space-3); min-width: 0; padding-bottom: var(--ds-space-3); border-bottom: 1px solid var(--ds-line); font-family: var(--ds-font); }
 .bib-filters__row, .bib-filters__secondary { display: flex; flex-wrap: wrap; align-items: end; gap: var(--ds-space-2) var(--ds-space-4); min-width: 0; }
-/* The Filters button exists on a phone only; wider, the wrappers give their controls to the row unchanged. */
-.bib-filters__more { display: contents; }
+/* The mobile filter folds the status choices as well as the secondary controls. */
+.bib-filters__more:not(.bib-sort) { display: contents; }
+.bib-extra { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: end; gap: var(--ds-space-3); order: 2; }
 .bib-filters__count {
   min-width: var(--ds-space-4); padding: 0 var(--ds-space-1); border-radius: var(--ds-radius-sm);
   background: var(--ds-accent); color: var(--ds-on-accent); font-size: var(--ds-text-xs); font-variant-numeric: tabular-nums; text-align: center;
 }
-.bib-seg { display: inline-flex; flex: none; max-width: 100%; border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); overflow-x: auto; }
+.bib-seg { display: inline-flex; flex: none; gap: var(--ds-space-1); max-width: 100%; overflow-x: auto; }
 :is(.bib-list, .bib-filters) .bib-seg :is(button, a) {
   display: inline-flex; flex: none; align-items: center; gap: var(--ds-space-2);
   min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
-  border: 0; border-radius: 0; background: none; color: var(--ds-text-subtle);
-  font: 600 var(--ds-text-sm) / 1 var(--ds-font); text-decoration: none; white-space: nowrap; cursor: pointer;
+  border: 0; border-radius: var(--ds-radius-sm); background: none; color: var(--ds-text-muted);
+  font: var(--ds-weight-regular) var(--ds-text-sm) / 1 var(--ds-font); text-decoration: none; white-space: nowrap; cursor: pointer;
 }
-:is(.bib-list, .bib-filters) .bib-seg :is(button, a) + :is(button, a) { border-left: 1px solid var(--ds-line); }
 :is(.bib-list, .bib-filters) .bib-seg :is(button, a):hover { color: var(--ds-text); }
-:is(.bib-list, .bib-filters) .bib-seg :is(button, a):focus-visible, .bib-filters .bib-chip:focus-visible, .bib-list .bib-card:focus-visible { outline: none; box-shadow: var(--ds-focus); }
-/* The chosen segment is raised and underlined, so it does not depend on colour alone. */
-:is(.bib-list, .bib-filters) .bib-seg :is(button[aria-pressed="true"], a[aria-current="page"]) {
-  background: var(--ds-raised); color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent);
-}
+.bib-filters .bib-chip:focus-visible, .bib-list .bib-card:focus-visible { outline: none; box-shadow: var(--ds-focus); }
+/* The chosen word stands in an ink frame, as in every filter row, so it does not depend on colour alone. */
+:is(.bib-list, .bib-filters) .bib-seg :is(button[aria-pressed="true"], a[aria-current="page"]) { color: var(--ds-text); box-shadow: inset 0 0 0 1px var(--ds-text); }
 
 .bib-field { display: grid; gap: var(--ds-space-1); min-width: 0; }
 .bib-field > span { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
-.bib-field--search { flex: 1 1 200px; }
+.bib-field--search { flex: 1 1 150px; }
 .bib-filters .bib-field :is(input, select) {
   width: 100%; min-width: 0; min-height: var(--ds-control-height); padding: 0 var(--ds-space-3);
-  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
-  background: var(--ds-canvas); color: var(--ds-text);
+  border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-sm); color: var(--ds-text);
   font: var(--ds-weight-regular) var(--ds-text-sm) / 1 var(--ds-font);
 }
 .bib-filters .bib-field :is(input, select):focus-visible { outline: none; box-shadow: var(--ds-focus); }
@@ -50,7 +47,7 @@
 .bib-filters .bib-chip {
   display: inline-flex; align-items: center; gap: var(--ds-space-1); max-width: 100%;
   min-height: var(--ds-control-height); padding: var(--ds-space-1) var(--ds-space-3);
-  border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--ds-line-strong); border-radius: var(--ds-radius-sm);
   background: none; color: var(--ds-text-muted);
   font: var(--ds-weight-regular) var(--ds-text-sm) / var(--ds-leading-tight) var(--ds-font);
   text-align: left; overflow-wrap: anywhere; cursor: pointer;
@@ -58,12 +55,15 @@
 .bib-filters .bib-chip:hover { border-color: var(--ds-accent); color: var(--ds-text); }
 .bib-filters .bib-chip:is([aria-pressed="true"], [aria-expanded="true"]) { border-color: var(--ds-accent); background: var(--ds-accent-soft); color: var(--ds-text); box-shadow: inset 0 -2px 0 var(--ds-accent); }
 /* After the chosen states: a focused chosen segment or chip shows the ring, not only its underline. */
-:is(.bib-list, .bib-filters) .bib-seg :is(button[aria-pressed="true"], a[aria-current="page"]):focus-visible, .bib-filters .bib-chip:is([aria-pressed="true"], [aria-expanded="true"]):focus-visible { box-shadow: var(--ds-focus); }
+:is(.bib-list, .bib-filters) .bib-seg :is(button[aria-pressed="true"], a[aria-current="page"]):focus-visible,
+:is(.bib-list, .bib-filters) .bib-seg :is(button, a):focus-visible { box-shadow: inset 0 0 0 3px var(--ds-accent); }
+.bib-filters .bib-chip:is([aria-pressed="true"], [aria-expanded="true"]):focus-visible { box-shadow: var(--ds-focus); }
 .bib-chip__value { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
 .bib-filters .bib-chip--plain { border-color: transparent; color: var(--ds-accent); }
 .bib-filters .bib-chip--short { padding-inline: var(--ds-space-2); }
-/* After the chip rules, which would show it: the Filters button is for phones only. */
-.bib-filters .bib-filters__toggle { display: none; }
+/* Secondary filters are always a deliberate choice. */
+.bib-filters .bib-filters__toggle { display: inline-flex; }
+.bib-filters:not(.bib-filters--open) :is(.bib-extra, .bib-filters__secondary) { display: none; }
 .bib-preset { display: inline-flex; min-width: 0; }
 
 /* The opened refinements take the full width on their own line after the other controls,
@@ -72,7 +72,7 @@
 .bib-refine[open] { flex: 1 0 100%; order: 1; }
 .bib-refine > summary {
   display: inline-flex; align-items: center; gap: var(--ds-space-2); min-height: var(--ds-control-height);
-  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: 600; cursor: pointer;
+  color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-weight: var(--ds-weight-strong); cursor: pointer;
 }
 .bib-refine > summary:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
 .bib-refine__grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ds-space-3); padding-top: var(--ds-space-2); }
@@ -81,9 +81,34 @@
 .bib-filters__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ds-space-2) var(--ds-space-4); }
 .bib-filters__foot > p { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
 
-/* List on the left, detail on the right; below 1181 px the list only. */
-.bib-cols { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start; gap: var(--ds-space-6); min-width: 0; }
-.bib-cols--single { grid-template-columns: minmax(0, 1fr); }
+/* The ranking keeps its own link so a modified click can still open the server view. */
+.bib-sort { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ds-space-2); min-width: 0; }
+.bib-sort > a {
+  display: inline-flex; align-items: center; min-height: var(--ds-control-height);
+  color: var(--ds-text-muted); text-decoration: none; font-size: var(--ds-text-sm);
+}
+.bib-sort > a:is(:hover, [aria-current]) { color: var(--ds-accent); text-decoration: underline; text-underline-offset: var(--ds-space-1); }
+.bib-sort:has([aria-current]), .bib-view-slot { opacity: 1; }
+.bib-view-slot { display: flex; min-width: 0; }
+.bib-sort .bib-chip { padding-inline: var(--ds-space-2); }
+/* The sort select is as wide as its longest label ("Aanbevolen volgorde"), at every width: never cut off. */
+.bib-sort .bib-field { flex: none; }
+.bib-sort .bib-field select { width: auto; }
+.bib-filters .bib-field :is(input, select) { background: transparent; }
+.bib-filters .bib-field option { background: var(--ds-overlay); }
+.bib .bib-filters__foot > p { font-weight: var(--ds-weight-regular); }
+.bib-filters__row { align-items: center; gap: var(--ds-space-2); }
+.bib-list__head:has(> .ds-visually-hidden):not(:has(.bib-list__legend, .bib-list__note, .bib-list__updating, .bib-seg)) { position: absolute; }
+.bib-grid .bib-card { position: relative; }
+.bib-card__share {
+  position: absolute; right: var(--ds-space-1); bottom: calc(3.2em + var(--ds-space-2)); padding: 2px var(--ds-space-1);
+  background: var(--ds-canvas); color: var(--ds-yield); font-variant-numeric: tabular-nums;
+}
+.bib-card .ds-poster__badge { opacity: 0; }
+.bib-card:is(:hover, :focus-within, [aria-pressed="true"]) .ds-poster__badge,
+.bib-card[aria-pressed="true"] .ds-reveal-row,
+.bib-card:not(:has(.ds-poster img)) .bib-card__title { opacity: 1; }
+.bib-card:is(:hover, :focus-visible) .ds-poster { outline: 1px solid var(--ds-accent); outline-offset: 1px; }
 .bib-main { display: grid; gap: var(--ds-space-3); min-width: 0; }
 .bib-list { display: grid; gap: var(--ds-space-3); min-width: 0; color: var(--ds-text); font-family: var(--ds-font); }
 .bib-list__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2) var(--ds-space-3); min-width: 0; }
@@ -103,15 +128,15 @@
 
 .bib-error, .bib-stale {
   display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0; padding: var(--ds-space-3) var(--ds-space-4);
-  border: 1px solid var(--ds-danger); border-radius: var(--ds-radius-sm); font-family: var(--ds-font); overflow-wrap: anywhere;
+  border-left: 2px solid var(--ds-danger); background: var(--ds-raised); font-family: var(--ds-font); overflow-wrap: anywhere;
 }
-.bib-stale { border-color: var(--ds-warning); }
+.bib-stale { border-left-color: var(--ds-warning); }
 .bib-error p, .bib-stale p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
 
-/* Poster grid: eight per row where the column is wide enough for it, never a poster narrower than --bib-min. */
+/* Poster grid (Hybride v3): sharp-cornered posters, eight in a row on a wide screen, five beside an opened title. */
 .bib-grid {
-  --bib-cols: 8; --bib-min: 112px; --bib-gap: var(--ds-space-3);
-  display: grid; gap: var(--ds-space-4) var(--bib-gap); min-width: 0;
+  --bib-cols: 5; --bib-min: 156px; --bib-gap: var(--ds-space-4);
+  display: grid; gap: var(--ds-space-5) var(--bib-gap); min-width: 0;
   grid-template-columns: repeat(auto-fill, minmax(max(var(--bib-min), calc((100% - (var(--bib-cols) - 1) * var(--bib-gap)) / var(--bib-cols))), 1fr));
 }
 html[data-density="compact"] .bib-grid { --bib-min: 96px; --bib-gap: var(--ds-space-2); row-gap: var(--ds-space-3); }
@@ -128,15 +153,47 @@ html[data-density="compact"] .bib-grid { --bib-min: 96px; --bib-gap: var(--ds-sp
 .bib-card:hover .bib-card__line { color: var(--ds-text); }
 /* Title, then status: one line each, cut with an ellipsis, so three posters fit a 375 px row without overflow. */
 .bib-card__title, .bib-card__line { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bib-card__title { margin-top: var(--ds-space-1); color: var(--ds-text); font-weight: 600; }
+.bib-card__title { margin-top: var(--ds-space-1); color: var(--ds-text); font-weight: var(--ds-weight-strong); }
 .bib-card__line { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
 .bib-card__line--ok { color: var(--ds-ok); }
 .bib-card__line--unknown { color: var(--ds-unknown); }
-.bib-share { position: absolute; right: 0; bottom: 0; left: 0; height: 3px; background: var(--ds-line); }
-.bib-share > span { display: block; height: 100%; background: var(--ds-ok); }
+.bib-share { position: absolute; right: 0; bottom: -3px; left: 0; height: 2px; background: var(--ds-line); }
+.bib-share > span { display: block; height: 100%; background: var(--ds-yield); }
 .bib-skeleton-poster { display: block; aspect-ratio: var(--ds-poster-ratio); border-radius: var(--ds-radius-sm); background: var(--ds-overlay); }
 .bib-skeleton-rows { display: grid; min-width: 0; }
 .bib-skeleton-row { display: block; height: var(--ds-row); border-top: 1px solid var(--ds-line); background: linear-gradient(var(--ds-overlay), var(--ds-overlay)) left center / 40% 14px no-repeat; }
+
+/* De plank: films and codec chances on shelves, by size or by title. Each shelf has its own scale, so it says its
+   range in words under the board. */
+.bib-shelves, .bib-skeleton-shelves { display: grid; gap: var(--ds-space-4); min-width: 0; }
+.bib-shelf { display: grid; gap: var(--ds-space-1); min-width: 0; }
+.bib-shelf__range { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+.bib-list__note { flex: 1 0 100%; order: 1; max-width: var(--ds-measure); margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); }
+/* An empty board while the first page loads: the height of a library shelf and its edge. */
+.bib-skeleton-shelf { display: block; height: 214px; border-bottom: 9px solid var(--ds-overlay); }
+/* The block with the chosen title. On the shelves it stands in the flow right under the chosen shelf (--under): it
+   never covers the next shelf, has no scrollbar of its own and a long detail simply continues the page. Empty it
+   follows the shelves. In the covers and the list (--stick) it stays at the bottom of the view: at most 40% of the
+   height, scrolling on its own, so the posters and rows stay in view. */
+.bib-pick {
+  display: grid; gap: var(--ds-space-3); min-width: 0;
+  padding: var(--ds-space-3) 0; border-top: 2px solid var(--ds-text); background: var(--ds-canvas);
+}
+.bib-pick--stick { position: sticky; bottom: 0; z-index: 2; max-height: 40vh; overflow: auto; overscroll-behavior: contain; }
+@media (min-width: 1181px) {
+  .bib-main:has(> .bib-pick--stick) {
+    grid-template-columns: minmax(0, 1.85fr) minmax(340px, 1fr);
+    align-items: start;
+    gap: var(--ds-space-6);
+  }
+  .bib-main > .bib-pick--stick {
+    top: calc(var(--mf-topbar-height) + var(--ds-space-4)); bottom: auto;
+    max-height: calc(100vh - var(--mf-topbar-height) - var(--ds-space-6));
+    padding: 0 0 0 var(--ds-space-6); border-top: 0; border-left: 1px solid var(--ds-line);
+  }
+}
+.bib-pick__empty { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.bib-pick__top { display: flex; justify-content: flex-end; }
 
 /* List rows. */
 .bib-cell { display: grid; flex: 1 1 auto; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
@@ -145,17 +202,16 @@ html[data-density="compact"] .bib-grid { --bib-min: 96px; --bib-gap: var(--ds-sp
 /* A reason that differs from the shared one: a tag that may wrap in a narrow cell. */
 .bib-cell__tag { display: flex; min-width: 0; }
 .bib-cell__tag .ds-tag { height: auto; min-height: 22px; padding-block: 2px; line-height: var(--ds-leading-tight); white-space: normal; }
-.bib-score { display: grid; flex: none; justify-items: end; gap: 2px; font-variant-numeric: tabular-nums; }
+.bib-score { display: inline-flex; align-items: baseline; gap: var(--ds-space-2); font-variant-numeric: tabular-nums; }
 .bib-score__value { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
-.bib-score__band { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
+.bib-score__band { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
 .bib-status--av1 { color: var(--ds-ok); }
 .bib-status--unknown { color: var(--ds-unknown); }
 
 /* Detail: beside the list on a wide screen, in the drawer below that. */
-.bib-side { display: grid; gap: var(--ds-space-3); min-width: 0; padding-left: var(--ds-space-5); border-left: 1px solid var(--ds-line); }
 .bib-detail { display: grid; gap: var(--ds-space-3); min-width: 0; font-family: var(--ds-font); }
 /* Three classes: a legacy `.dashboard--library .panel` rule (two classes, loaded later) must not put the padding back. */
-.bib-side .bib-detail .detail-panel, .bib-drawer .bib-detail .detail-panel {
+.bib-drawer .bib-detail .detail-panel {
   position: static; height: auto; min-height: 0; max-height: none; padding: 0;
   border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible;
 }
@@ -167,19 +223,38 @@ html[data-density="compact"] .bib-grid { --bib-min: 96px; --bib-gap: var(--ds-sp
    The four counters stand four across where four readable tiles fit and two by two below that. The row
    always has four tracks and a counter spans two of them or one, decided by the width of the row itself:
    there is no width at which three stand next to an orphan. */
-:is(.bib-side, .bib-drawer) .bib-detail .detail-panel--series .detail-stack { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; height: auto; }
-:is(.bib-side, .bib-drawer) .bib-detail .detail-panel--series :is(.detail-hero, .series-stats, .series-inventory) { grid-column: 1; }
-:is(.bib-side, .bib-drawer) .bib-detail .detail-panel--series .series-stats {
+.bib-drawer .bib-detail .detail-panel--series .detail-stack { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; height: auto; }
+.bib-drawer .bib-detail .detail-panel--series :is(.detail-hero, .series-stats, .series-inventory) { grid-column: 1; }
+.bib-drawer .bib-detail .detail-panel--series .series-stats {
   container-type: inline-size;
   gap: var(--ds-space-2);
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-:is(.bib-side, .bib-drawer) .bib-detail .detail-panel--series .series-stats__card { grid-column: span 2; }
+.bib-drawer .bib-detail .detail-panel--series .series-stats__card { grid-column: span 2; }
 /* 472px: four tiles of 112px and three gaps of --ds-space-2. A container condition cannot read a token. */
 @container (min-width: 472px) {
-  :is(.bib-side, .bib-drawer) .bib-detail .detail-panel--series .series-stats__card { grid-column: span 1; }
+  .bib-drawer .bib-detail .detail-panel--series .series-stats__card { grid-column: span 1; }
 }
-.bib-note { margin: 0; padding: var(--ds-space-2) var(--ds-space-3); border-left: 2px solid var(--ds-line); color: var(--ds-text-subtle); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); font-family: var(--ds-font-text); }
+/* A series: one shelf per season, with real episode sizes; the chosen episode fills the block under the seasons. */
+.bib-detail .series-seasons { display: grid; gap: var(--ds-space-5); min-width: 0; }
+.bib-detail .series-season { display: grid; gap: var(--ds-space-1); min-width: 0; }
+.bib-detail .series-season__title { margin: 0; color: var(--ds-text); font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.bib-detail .series-season__meta { display: flex; flex-wrap: wrap; gap: var(--ds-space-1) var(--ds-space-3); margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+/* An episode spine shows only its number, upright; its name ("S01E05, 1,2 GB, HEVC") is the label of the spine. */
+.bib-detail .series-season .ds-spine:has(.ds-spine__short) .ds-spine__title { display: none; }
+.bib-detail .series-pick {
+  display: grid; gap: var(--ds-space-2); min-width: 0;
+  margin-top: var(--ds-space-3); padding: var(--ds-space-3) 0; border-top: 2px solid var(--ds-text); background: var(--ds-raised);
+}
+/* Only a chosen episode stays in view at the bottom of the detail; the empty prompt stays in the flow. */
+.bib-detail .series-pick--open { position: sticky; bottom: 0; z-index: 2; }
+.bib-detail .series-pick__empty { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.bib-detail .series-pick__top { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-3); min-width: 0; }
+.bib-detail .series-pick__title { margin: 0; font-size: var(--ds-text-lg); font-weight: var(--ds-weight-strong); overflow-wrap: anywhere; }
+.bib-detail .series-pick__facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ds-space-1) var(--ds-space-4); margin: 0; }
+.bib-detail .series-pick__facts > div { display: contents; }
+.bib-detail .series-pick__facts dt { color: var(--ds-text-muted); }
+.bib-detail .series-pick__facts dd { margin: 0; overflow-wrap: anywhere; }
 .bib-detail__retry { display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0; }
 .bib-detail__retry p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-body); overflow-wrap: anywhere; font-family: var(--ds-font-text); }
 
@@ -198,15 +273,21 @@ html[data-density="compact"] .bib-grid { --bib-min: 96px; --bib-gap: var(--ds-sp
 .bib-results .bib-result:focus-visible { outline: none; box-shadow: var(--ds-focus); }
 .bib-result__go { flex: none; color: var(--ds-accent); font-size: var(--ds-text-sm); }
 
-@media (min-width: 1181px) {
-  /* The detail stays beside the title that was chosen, however far down the list that title is. */
-  .bib-side {
-    position: sticky; top: calc(var(--mf-topbar-height) + var(--ds-space-3));
-    max-height: calc(100vh - var(--mf-topbar-height) - var(--ds-space-5));
-    padding-right: var(--ds-space-2); overflow-y: auto; overscroll-behavior: contain;
-  }
+/* The detail in the block keeps one column, also on a wide viewport. */
+.bib-drawer .detail-panel .detail-hero { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.bib-drawer .detail-panel :is(.detail-stack, .detail-hero__copy, .series-inventory, .series-stats__card) { min-width: 0; overflow-wrap: anywhere; }
+.bib-drawer .detail-panel .detail-hero h2 { font-size: var(--ds-text-lg); font-weight: var(--ds-weight-regular); }
+.bib-drawer .detail-panel :is(.series-stats__card, .decision-strip) {
+  border: 0; border-top: 1px solid var(--ds-line); border-radius: 0; background: none; box-shadow: none;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduced"]) .bib-card__poster { transition: transform var(--ds-duration); }
+  html:not([data-motion="reduced"]) .bib-card:hover .bib-card__poster { transform: translateY(-2px); }
+}
+@media (pointer: coarse) {
+  .bib .bib-sort, .bib .bib-card__title { opacity: 1; }
+}
 @media (max-width: 1180px) {
   .bib-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   /* The compact-density preference stays denser at every width: six here, four on a phone. */
@@ -216,6 +297,13 @@ html[data-density="compact"] .bib-grid { --bib-min: 96px; --bib-gap: var(--ds-sp
 
 @media (max-width: 780px) {
   .bib-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* Above the bottom bar of the navigation (58 px, shell.css), never under it. The page scrolls in the viewport here:
+     global.css clips body and #root sideways (clip, not hidden, so they are no scroll container) and the block sticks. */
+  .bib-pick--stick { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+  .bib-filters:not(.bib-filters--open) .bib-sort { display: none; }
+  .bib-filters .bib-sort { flex: 1 0 100%; opacity: 1; }
+  .bib-filters__row > .bib-seg[role="group"] { order: 1; }
+  .bib .bib-card__title { opacity: 1; }
   html[data-density="compact"] .bib-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   :is(.bib-list, .bib-filters) .bib-seg :is(button, a), .bib-filters .bib-chip, :is(.bib-list, .bib-filters, .bib-detail, .bib-drawer, .bib-results) .ds-button,
   .bib-list .ds-rows__select, .bib-refine > summary, .bib-results .bib-result { min-height: var(--ds-tap-target); }
@@ -231,7 +319,6 @@ html[data-density="compact"] .bib-grid { --bib-min: 96px; --bib-gap: var(--ds-sp
   .bib-field--search { flex: 1 1 160px; }
   .bib-refine__grid { grid-template-columns: minmax(0, 1fr); }
   .bib-list__keys { display: none; }
-  .bib-score { justify-items: start; }
 }
 /* A touch screen has no arrow keys to speak of: the keyboard hint is left out there. */
 @media (pointer: coarse) {
@@ -242,8 +329,90 @@ html[data-density="compact"] .bib-grid { --bib-min: 96px; --bib-gap: var(--ds-sp
    selected poster's outline (2px at offset 1px) and the focus ring, so the clip edge gets a margin. */
 @supports (content-visibility: auto) {
   .bib-grid > .bib-card { content-visibility: auto; contain-intrinsic-size: auto 260px; overflow-clip-margin: 6px; }
+  /* A shelf off screen is not drawn until it comes near: 249 px is the board, its edge, the lift and the range. */
+  .bib-shelf { content-visibility: auto; contain-intrinsic-size: auto 249px; }
   /* Table rows ignore containment; on a phone the list rows are flex boxes and can be deferred. */
   @media (max-width: 780px) {
     .bib-list .ds-rows__row { content-visibility: auto; contain-intrinsic-size: auto 72px; overflow-clip-margin: 6px; }
   }
+}
+
+/* The views as underlined tabs on their own line, then one quiet filter line
+   of underlined fields, the count as a small note; Bestandscontrole steps back to a plain text toggle. */
+.bib-lead { display: grid; flex: 1 0 100%; min-width: 0; margin-bottom: var(--ds-space-2); border-bottom: 1px solid var(--ds-line); }
+.bib .bib-filters .bib-filters__toggle { border-color: transparent; background: none; }
+.bib .bib-filters__foot > p { color: var(--ds-text-subtle); font-size: var(--ds-text-sm); }
+.bib-filters__foot { order: 0; }
+.bib .bib-integrity:not(:has(> .bib-integrity__toggle[aria-expanded="true"])) { justify-self: end; padding: 0; border: 0; background: none; }
+/* Closed, it shares the line of the count above it instead of taking a line of its own (not on a phone). */
+.bib .bib-integrity:not(:has(> .bib-integrity__toggle[aria-expanded="true"])) { margin-top: calc(-1 * var(--ds-space-4) - var(--ds-control-height)); }
+@media (max-width: 780px) { .bib .bib-integrity:not(:has(> .bib-integrity__toggle[aria-expanded="true"])) { margin-top: 0; } }
+.bib .bib-integrity .bib-integrity__toggle[aria-expanded="false"] { display: inline-flex; align-items: center; gap: var(--ds-space-1); min-height: var(--ds-control-height); padding: 0; border: 0; background: none; color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-sm) / 1.2 var(--ds-font); cursor: pointer; }
+.bib .bib-integrity .bib-integrity__toggle[aria-expanded="false"]:hover { color: var(--ds-text); }
+/* Every poster names its title and file under it, as in the mockup; nothing waits for a pointer. */
+.bib .bib-grid .bib-card :is(.bib-card__title, .bib-card__line) { opacity: 1; }
+/* One rule under the tabs is enough: the section and filter rules step back. */
+.bib.ds-section { border-top: 0; }
+.bib .bib-filters { border-bottom: 0; padding-bottom: 0; }
+
+/* Covers keep one size, with or without the detail beside them. */
+@media (min-width: 1181px) {
+  .bib .bib-grid { --bib-cols: 8; --bib-min: 120px; }
+  html[data-density="compact"] .bib .bib-grid { --bib-cols: 11; --bib-min: 96px; }
+  .bib .bib-main:has(> .bib-pick--stick) .bib-grid { --bib-cols: 5; }
+  html[data-density="compact"] .bib .bib-main:has(> .bib-pick--stick) .bib-grid { --bib-cols: 7; }
+}
+.bib-card__size { color: var(--ds-text-subtle); font-weight: var(--ds-weight-regular); }
+/* A cover lifts a little under the pointer; the chosen one has a green frame that glows. */
+.bib .bib-grid .bib-card__poster, .bib .bib-grid .bib-card img { transition: transform 0.3s cubic-bezier(.22, 1, .36, 1), box-shadow 0.3s; }
+.bib .bib-grid .bib-card:hover :is(.bib-card__poster, img) { transform: translateY(-4px); box-shadow: 0 14px 28px var(--ds-shade); }
+.bib .bib-grid .bib-card[aria-pressed="true"] :is(.bib-card__poster, img) { outline: 2px solid var(--ds-accent); outline-offset: 2px; box-shadow: 0 0 22px color-mix(in srgb, var(--ds-accent) 45%, transparent); }
+.bib .bib-grid .bib-card[aria-pressed="true"] .bib-card__title { color: var(--ds-text); }
+
+/* The title under a cover is plain, the meta quiet, as on a shop shelf. */
+.bib .bib-grid .bib-card__title { font-weight: var(--ds-weight-regular); }
+.dashboard--library > .route-header ~ .bib { padding-top: 0; }
+
+/* The still in the side column has a thin edge, like the mockup's. */
+.bib-pick--stick .detail-hero__artwork img:not(.detail-hero__glow) { outline: 1px solid var(--ds-sheen-strong); outline-offset: -1px; }
+
+/* Covers are prints with a faint rim and a shadow under them; the chosen one
+   has a green frame and a soft green light, no tag on the art. */
+.bib .bib-grid .ds-poster { border-radius: 2px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ds-text) 9%, transparent), 0 12px 24px -12px var(--ds-black); }
+.bib .bib-grid .bib-card .ds-poster__badge { display: none; }
+.bib .bib-grid .bib-card[aria-pressed="true"] .ds-poster { outline: 2px solid var(--ds-accent); outline-offset: 0; filter: drop-shadow(0 0 12px color-mix(in srgb, var(--ds-accent) 45%, transparent)); }
+.bib .bib-grid .bib-card[aria-pressed="true"] :is(.bib-card__poster, img) { outline-color: transparent; }
+/* The detail: the still sits on its own light; the title is set firmly; closing is a quiet word, not a box. */
+.bib-pick .detail-panel--media .detail-hero__copy h2,
+.bib-drawer .detail-panel--media .detail-hero h2 { font-size: var(--ds-text-lg); font-weight: var(--ds-weight-heading); line-height: 1.2; }
+.bib-pick .detail-hero__artwork img:not(.detail-hero__glow) { border-radius: 2px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ds-text) 10%, transparent), 0 24px 44px -18px var(--ds-black); }
+.bib-pick__top .ds-button { border-color: transparent; background: none; color: var(--ds-text-muted); }
+.bib-pick__top .ds-button:hover { color: var(--ds-text); }
+/* After the switch, search, then status, codec and sort on one quiet line; Filters
+   closes it. The view switch stands with the count under it. */
+.bib-filters__row > .bib-field--search { flex: 0 1 220px; }
+.bib-filters__row .bib-seg[role="group"] { order: 1; }
+.bib-filters__row .bib-field--codec { order: 2; flex: none; }
+.bib-filters__row .bib-field--codec select { width: auto; }
+.bib-filters__row > .bib-sort { order: 4; margin-left: auto; }
+.bib-filters__row .bib-filters__toggle { order: 5; }
+.bib-filters__foot .bib-view-slot { margin-right: auto; }
+/* Codec, sort and its direction read as quiet words in the row, as
+   "Alle codecs" and "Sorteren" do in the mockup; their frame shows when pointed at or focused. */
+.bib-filters__row :is(.bib-field--codec, .bib-sort .bib-field) select,
+.bib-filters__row .bib-sort .bib-chip { border-color: transparent; color: var(--ds-text-muted); cursor: pointer; }
+.bib-filters__row :is(.bib-field--codec, .bib-sort .bib-field) select:hover,
+.bib-filters__row .bib-sort .bib-chip:hover { border-color: var(--ds-line-strong); color: var(--ds-text); }
+
+/* What narrows the list stands on one line: active filters, saved views, and the reset at its end. */
+.bib-chips--line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-3) var(--ds-space-5); }
+.bib-chips--line > .bib-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2); margin: 0; }
+.bib-chips--line > .bib-filters__reset { margin-left: auto; }
+/* A phone: the opened title is a sheet over the whole width, so no cover or its glow shows beside it. */
+@media (max-width: 780px) {
+  .bib-main > .bib-pick--stick {
+    margin-inline: -26px; padding: 0 26px var(--ds-space-4); border-top: 1px solid var(--ds-line-strong);
+    box-shadow: 0 -18px 32px -12px var(--ds-shade);
+  }
+  .bib-pick--stick .bib-pick__top { position: sticky; top: 0; z-index: 1; margin-inline: -26px; padding-inline: var(--ds-space-4); background: var(--ds-canvas); }
 }

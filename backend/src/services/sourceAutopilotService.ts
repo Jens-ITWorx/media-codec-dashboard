@@ -1,4 +1,5 @@
 import type { MediaSelector } from "../domain/mediaSelector";
+import { DEFAULT_SEARCH_COOLDOWN_DAYS } from "../domain/sourceUpgrades";
 import type { MediaRecord } from "../repositories/mediaRepository";
 import type { createOperationsRepository, SourceAutopilotSettings } from "../repositories/operationsRepository";
 import type { QualityControlRepository } from "../repositories/qualityControlRepository";
@@ -6,6 +7,8 @@ import type { QualityReportStore } from "./qualityReportStore";
 
 type OperationsRepository = ReturnType<typeof createOperationsRepository>;
 const MAX_EVIDENCE_AGE_MS = 6 * 60 * 60_000;
+/** A call that Sonarr or Radarr refused searched for nothing: its title waits a day, so that one bad title cannot use up every run. */
+const FAILED_SEARCH_RETRY_DAYS = 1;
 
 export type SourceAutopilotCandidate = {
   reportItemId: string;
@@ -61,7 +64,7 @@ export function createSourceAutopilotService(deps: {
 }): SourceAutopilotService {
   const now = deps.now ?? (() => new Date().toISOString());
   const intervalMs = deps.intervalMs ?? 30 * 60_000;
-  const defaults = { enabled: false, minimumPriority: 60, maxSearchesPerRun: 2, maxSearchesPerDay: 5, cooldownDays: 14 };
+  const defaults = { enabled: false, minimumPriority: 60, maxSearchesPerRun: 2, maxSearchesPerDay: 5, cooldownDays: DEFAULT_SEARCH_COOLDOWN_DAYS };
   let settings = deps.operationsRepository.getSourceAutopilotSettings(defaults);
   let running = false;
   let state: SourceAutopilotState = {
@@ -97,7 +100,11 @@ export function createSourceAutopilotService(deps: {
     const mediaById = new Map(deps
       .getMediaItems({ ids: linked.flatMap((item) => item.mediaId == null ? [] : [item.mediaId]) })
       .map((item) => [item.id, item]));
-    const activity = new Map(deps.operationsRepository.listSourceUpgradeActivity(daysAgo(timestamp, settings.cooldownDays)).map((item) => [item.mediaId, item]));
+    // Ends the searches that found a new source or are past the cooldown, so that they no longer hold their title.
+    deps.operationsRepository.reconcileSourceUpgradeRequests(timestamp);
+    const blocked = deps.operationsRepository.listSourceSearchBlocks({
+      since: daysAgo(timestamp, settings.cooldownDays), failedSince: daysAgo(timestamp, FAILED_SEARCH_RETRY_DAYS),
+    });
     const candidates = reportItems.flatMap((item): SourceAutopilotCandidate[] => {
       if (item.codec.toLocaleLowerCase() === "av1" && item.av1Health.status !== "probable-loss") return [];
       const qualityItem = linkedById.get(item.id);
@@ -106,8 +113,7 @@ export function createSourceAutopilotService(deps: {
       if (!qualityItem || qualityItem.workflowState !== "source-review") return [];
       const media = qualityItem?.mediaId == null ? null : mediaById.get(qualityItem.mediaId);
       if (!media || !media.externalMediaId || (media.source !== "sonarr" && media.source !== "radarr")) return [];
-      const previous = activity.get(media.id);
-      if (previous?.active || (previous && previous.latestRequestedAt >= daysAgo(timestamp, settings.cooldownDays))) return [];
+      if (blocked.has(media.id)) return [];
       return [{
         reportItemId: item.id,
         mediaId: media.id,

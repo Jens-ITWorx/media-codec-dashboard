@@ -1,161 +1,308 @@
-/* Overzicht (Regiekamer spec 6.1, Afwerking slice 5). Tokens only: no literal colours, no !important,
-   only the three system breakpoints (designSystemBudget.test.ts). */
-
+/* Overzicht (De plank): finished, now and next on one shelf; under it the heading with one sentence on the left and
+   Voor jou on the right. The shelf itself is ui/shelf.css; a blocker is the heading here, not a line under the bar. */
 .ov {
-  display: grid; gap: var(--ds-space-5); min-width: 0;
+  display: grid; gap: var(--ds-space-4); min-width: 0;
+  /* A soft glow behind the hero that fades out before every edge of the page. */
+  background: radial-gradient(24% 180px at 24% 180px, var(--ds-bloom), transparent);
   color: var(--ds-text); font: var(--ds-weight-regular) var(--ds-text-base) / var(--ds-leading-body) var(--ds-font);
+  font-variant-numeric: tabular-nums;
 }
-
-/* The operating state and current worker share one surface, with admission conditions along its foot. */
-.ov-board {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-  grid-template-areas: "summary task" "conditions task";
-  background: var(--ds-raised); border: 1px solid var(--ds-line); border-radius: var(--ds-radius);
-}
-.ov-board__summary {
-  grid-area: summary;
-  display: flex; align-items: flex-start; gap: var(--ds-space-3);
-  padding: var(--ds-space-5); min-width: 0;
-}
-.ov-board__icon {
-  display: grid; place-items: center; flex-shrink: 0;
-  width: var(--ds-control-height); height: var(--ds-control-height);
-  background: var(--ds-accent-soft); color: var(--ds-accent); border-radius: var(--ds-radius);
-}
-.ov-board .ds-now, .ov-board .ov-idle { grid-area: task; border-inline-start: 1px solid var(--ds-line); }
-.ov-board .ds-now {
-  grid-template-columns: auto minmax(0, 1fr); gap: var(--ds-space-2) var(--ds-space-4);
-  align-content: center;
-}
-.ov-board .ds-now > .ds-poster { grid-row: span 2; }
-.ov-board .ds-now__aside { grid-column: 2; min-width: 0; }
-.ov-board .ds-steps__label { white-space: normal; overflow-wrap: anywhere; }
-.ov-board .ds-health {
-  grid-area: conditions; align-content: start; padding: var(--ds-space-3) var(--ds-space-5);
-  background: var(--ds-canvas); border-top: 1px solid var(--ds-line);
-  border-radius: 0 0 0 var(--ds-radius);
-}
-.ov-say {
-  margin: 0; color: var(--ds-text-muted); line-height: var(--ds-leading-body);
-  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
-}
-.ov-say__lead {
-  display: block; margin-bottom: var(--ds-space-1); color: var(--ds-text);
-  font-size: var(--ds-text-xl); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight);
-}
-.ov-say__attention {
-  display: inline-flex; align-items: center; gap: var(--ds-space-1); padding: 0; border: 0; background: none; color: var(--ds-warning);
-  font: inherit; font-weight: var(--ds-weight-strong); text-align: start; cursor: pointer;
-  text-decoration: underline; text-underline-offset: .18em;
-}
-.ov-say__attention .ds-icon { vertical-align: middle; }
-.ov-todo:focus { outline: 2px solid var(--ds-accent); outline-offset: var(--ds-space-1); }
-
-/* A failed refresh: the last overview stays, with one note and a retry. */
+.ov button:focus-visible { outline: 3px solid var(--ds-accent); outline-offset: 3px; }
 .ov-stale {
-  display: grid; justify-items: start; gap: var(--ds-space-2); min-width: 0; padding: var(--ds-space-3) var(--ds-space-4);
-  border: 1px solid var(--ds-warning); border-radius: var(--ds-radius-sm); overflow-wrap: anywhere;
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2); padding-inline: var(--ds-space-3);
+  border-left: 1px solid var(--ds-warning); overflow-wrap: anywhere;
 }
-.ov-stale p { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
-
-/* Te doen left (the wider column), Straks right; hairlines instead of cards. */
-.ov-duo {
-  display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: start;
-  gap: var(--ds-space-5) var(--ds-space-6);
-  padding-bottom: var(--ds-space-5); border-bottom: 1px solid var(--ds-line);
-}
-.ov-duo > * { min-width: 0; }
-
-.ov-block { display: grid; align-content: start; gap: var(--ds-space-3); min-width: 0; }
-.ov-block__note { margin: 0; color: var(--ds-text-subtle); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
-.ov-block .ds-empty { padding: var(--ds-space-3) 0; }
-.ov-block > .ov-link { justify-self: start; }
-
+.ov-stale p, .ov-calm, .ov-shelf-failure { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
 .ov-link {
-  display: inline-flex; align-items: center; min-height: var(--ds-control-height); padding: 0;
+  display: inline-flex; align-items: center; min-height: var(--ds-space-5); padding: 0;
   border: 0; background: none; color: var(--ds-accent);
-  font: 600 var(--ds-text-sm) / 1 var(--ds-font); cursor: pointer;
+  font: var(--ds-weight-regular) var(--ds-text-sm) / 1 var(--ds-font); cursor: pointer;
 }
-.ov-link:hover { text-decoration: underline; }
-.ov-link:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
+.ov-link:hover, .ov-sentence__attention:hover { text-decoration: underline; text-underline-offset: .18em; }
 
-/* An idle worker keeps a compact summary with its specific wait reason. */
-.ov-idle {
-  display: grid; align-content: center; justify-items: start; gap: var(--ds-space-1); min-width: 0;
-  padding: var(--ds-space-4) var(--ds-space-5); overflow-wrap: anywhere;
+/* What runs now: its cover beside its spine, with the progress as a gauge that rises from the shelf. */
+.ov-run {
+  position: relative; display: flex; align-items: flex-end; height: 100%; margin: 0 var(--ds-space-2) 0 var(--ds-space-5); padding: 0;
+  border: 0; background: none; color: inherit; cursor: pointer;
 }
-.ov-idle__eyebrow { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: 600; }
-.ov-idle__title { margin: 0; font-size: var(--ds-text-base); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
-.ov-idle__reason { color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
+.ov-run__gauge { position: relative; width: 6px; height: 100%; margin-left: var(--ds-space-1); background: var(--ds-free); }
+.ov-run__fill { position: absolute; right: 0; bottom: 0; left: 0; height: var(--ov-progress, 0%); background: var(--ds-accent); }
+/* The gauge glides to the measured value, only while the shelf says that motion is allowed. */
+.ds-shelf--moving .ov-run__fill { transition: height 1s linear; }
 
-/* Te doen: icon, one-line title, count and one button per line. */
+.ov-caption {
+  display: flex; justify-content: space-between; gap: var(--ds-space-4); margin: 0; padding-inline: var(--ds-space-2);
+  color: var(--ds-text-muted);
+}
+.ov-shelf-failure { padding-inline: var(--ds-space-2); }
+
+.ov-under {
+  display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr); align-items: start;
+  gap: var(--ds-space-6) var(--ds-space-6); padding: var(--ds-space-4) 0 0;
+}
+.ov-lead { display: grid; justify-items: start; gap: var(--ds-space-3); min-width: 0; }
+.ov-lead--hero { align-items: start; }
+.ov-lead__poster { display: block; width: 100%; aspect-ratio: var(--ds-poster-ratio); object-fit: cover; }
+.ov-lead__body { display: grid; justify-items: start; gap: var(--ds-space-3); min-width: 0; }
+.ov-shelf-sec { display: grid; gap: var(--ds-space-3); min-width: 0; padding-top: var(--ds-space-5); border-top: 1px solid var(--ds-line); }
+.ov-lead__title {
+  max-width: 19em; margin: 0; overflow-wrap: anywhere; text-wrap: balance;
+  font-size: clamp(var(--ds-text-xl), 3.2vw, 48px); font-stretch: var(--ds-stretch-head); font-weight: var(--ds-weight-heading); line-height: 1.04;
+}
+.ov-lead__title--blocked { color: var(--ds-danger); }
+.ov-lead__eyebrow { margin: 0; color: var(--ds-accent); font-size: var(--ds-text-xs); font-weight: var(--ds-weight-strong); }
+.ov-lead__eyebrow--blocked { color: var(--ds-danger); }
+.ov-lead__meta { margin: 0; font-size: var(--ds-text-sm); font-variant-numeric: tabular-nums; }
+.ov-lead__text { max-width: 58ch; margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-md); }
+.ov-steps { grid-template-columns: repeat(6, minmax(0, 1fr)); width: 100%; max-width: 520px; margin: 0; padding: 0; list-style: none; color: var(--ds-text-muted); }
+.ov-steps__done { border-top-color: var(--ds-text); }
+.ov-steps__active { border-top-color: var(--ds-accent); }
+.ov-sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--ds-space-2) var(--ds-space-4); }
+.ov-sec-head__title { margin: 0; font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
+.ov-sec-head__meta { color: var(--ds-text-muted); font-size: var(--ds-text-xs); font-variant-numeric: tabular-nums; }
+.ov-legend { display: flex; flex-wrap: wrap; gap: var(--ds-space-4); color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.ov-legend span { display: inline-flex; align-items: center; gap: var(--ds-space-1); }
+.ov-legend i { display: inline-block; }
+.ov-lead__stale { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.ov-lead__actions { display: flex; flex-wrap: wrap; gap: var(--ds-space-2) var(--ds-space-3); }
+/* Vernieuwen is the quiet second action: no fill until it is pointed at. */
+.ov-refresh { background: none; }
+.ov-sentence { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.ov-sentence__lead { margin-right: var(--ds-space-1); color: var(--ds-text); font-weight: var(--ds-weight-regular); }
+.ov-sentence__attention {
+  display: inline-flex; align-items: center; gap: var(--ds-space-1); padding: 0;
+  border: 0; background: none; color: var(--ds-warning); font: inherit; text-align: start; cursor: pointer;
+}
+
+/* A chosen spine: open architectural detail strip with a sharp emerald left accent. */
+.ov-pick { justify-items: start; width: 100%; min-width: 0; border-left: 2px solid var(--ds-accent); }
+.ov-pick__title { margin: 0; line-height: var(--ds-leading-tight); overflow-wrap: anywhere; }
+.ov-pick__facts { grid-template-columns: auto minmax(0, 1fr); margin: 0; }
+.ov-pick__facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Open architectural impact strip above Voor jou. */
+.ov-impact {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-4);
+  padding-bottom: var(--ds-space-4); margin-bottom: var(--ds-space-4); border-bottom: 1px solid var(--ds-line);
+}
+.ov-impact__value { display: block; font-weight: var(--ds-weight-strong); line-height: 1.05; }
+.ov-impact__label { display: block; margin-top: var(--ds-space-1); color: var(--ds-text-muted); font-size: var(--ds-text-xs); }
+.ov-impact__arc { position: relative; flex: none; display: grid; place-items: center; }
+.ov-impact__arc svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.ov-impact__track { fill: none; }
+.ov-impact__fill { fill: none; stroke: var(--ds-accent); }
+.ov-impact__pct { font-weight: var(--ds-weight-strong); font-variant-numeric: tabular-nums; }
+
+/* Voor jou: one line per cause, a separator above each, the blocking ones in red and never cut. */
+.ov-todo { display: grid; align-content: start; min-width: 0; padding-left: var(--ds-space-6); border-left: 1px solid var(--ds-line); }
+.ov-todo:focus { outline: 3px solid var(--ds-accent); outline-offset: var(--ds-space-1); }
+.ov-todo__heading { margin: 0 0 var(--ds-space-2); font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: var(--ds-leading-tight); }
 .ov-todo__list { display: grid; margin: 0; padding: 0; list-style: none; }
-.ov-todo__item {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--ds-space-3);
-  padding: var(--ds-space-2) 0; border-top: 1px solid var(--ds-line);
+.ov-todo__item { min-width: 0; border-top: 1px solid var(--ds-line); }
+.ov-todo__open {
+  display: grid; align-items: center; gap: var(--ds-space-3);
+  width: 100%; min-height: var(--ds-tap-target); padding: var(--ds-space-3) 0; border: 0;
+  background: none; color: inherit; font: inherit; font-size: var(--ds-text-base); text-align: start; cursor: pointer;
 }
-.ov-todo__item--danger > .ds-icon { color: var(--ds-danger); }
-.ov-todo__item--warning > .ds-icon { color: var(--ds-warning); }
-.ov-todo__item--info > .ds-icon { color: var(--ds-unknown); }
+.ov-todo__open:hover .ov-todo__title { text-decoration: underline; text-underline-offset: .18em; }
 .ov-todo__text { display: grid; gap: 2px; min-width: 0; }
-.ov-todo__title { overflow: hidden; font-weight: 600; line-height: var(--ds-leading-tight); white-space: nowrap; text-overflow: ellipsis; }
-/* A blocking line says what blocks in one muted line under its title. */
-.ov-todo__detail { color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-dense); overflow-wrap: anywhere; }
-.ov-todo__item > .ds-button { grid-column: 4; }
-.ov-todo__count { color: var(--ds-text); font-weight: var(--ds-weight-strong); font-variant-numeric: tabular-nums; text-align: right; }
-.ov-todo__count--unknown { color: var(--ds-unknown); font-weight: 600; }
-.ov-calm { display: flex; align-items: center; gap: var(--ds-space-2); margin: 0; color: var(--ds-text-muted); }
-.ov-calm > .ds-icon { color: var(--ds-ok); }
+.ov-todo__title { overflow: hidden; line-height: var(--ds-leading-tight); white-space: nowrap; text-overflow: ellipsis; }
+.ov-todo__item--danger .ov-todo__title { color: var(--ds-danger); font-weight: var(--ds-weight-strong); white-space: normal; overflow-wrap: anywhere; }
+/* Two lines at most: a technical paragraph would push the other items away; the whole text is the line's tooltip. */
+.ov-todo__detail { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ds-text-muted); font-size: var(--ds-text-sm); line-height: var(--ds-leading-dense); overflow-wrap: anywhere; }
+.ov-todo__count { color: var(--ds-text-muted); font-weight: var(--ds-weight-regular); }
+.ov-todo__count--unknown { color: var(--ds-unknown); }
+/* A round dot per line, coloured by how much it asks; what blocks keeps its red, heavier title. */
+.ov-todo .ds-mark { width: 8px; height: 8px; border: 0; border-radius: 50%; background: var(--ds-sky); box-shadow: 0 0 6px var(--ds-sky); }
+.ov-todo .ds-mark--warning { background: var(--ds-amber); box-shadow: 0 0 6px var(--ds-amber); }
+.ov-todo .ds-mark--danger { background: var(--ds-danger); box-shadow: 0 0 6px var(--ds-danger); }
 
-.ov-now__file {
-  max-width: 24ch; margin: 0 0 var(--ds-space-2); overflow: hidden;
-  color: var(--ds-text-subtle); font: var(--ds-weight-regular) var(--ds-text-xs) / var(--ds-leading-tight) var(--ds-font-mono);
-  white-space: nowrap; text-overflow: ellipsis;
-}
-
-/* Posters keep their size on a wide page: the row fills from the left instead of stretching each poster. */
-.ov-shelf {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 128px)); gap: var(--ds-space-4) var(--ds-space-3);
-  margin: 0; padding: 0; list-style: none;
-}
-.ov-shelf > li { min-width: 0; }
-.ov-shelf__item {
-  display: grid; gap: var(--ds-space-1); width: 100%; padding: 0;
-  border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
-}
-.ov-shelf__item:focus-visible { outline: none; border-radius: var(--ds-radius-sm); box-shadow: var(--ds-focus); }
-.ov-shelf__item:hover .ov-shelf__name, .ov-shelf__item:hover .ov-shelf__state { color: var(--ds-text); }
-.ov-shelf__name, .ov-shelf__state { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: var(--ds-leading-tight); }
-.ov-shelf__name { color: var(--ds-text); font-size: var(--ds-text-sm); font-weight: 600; }
-/* The step may ask for action ("Bronbeslissing nodig"): it wraps under the episode code instead of losing its tail. */
-.ov-shelf__state { white-space: normal; overflow-wrap: break-word; color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-variant-numeric: tabular-nums; }
-/* The latest episode of a group, or the reason of an import's last step: one muted line, in full in the tooltip. */
-.ov-shelf__note { overflow: hidden; color: var(--ds-text-subtle); font-size: var(--ds-text-xs); line-height: var(--ds-leading-tight); white-space: nowrap; text-overflow: ellipsis; }
-
-.ov-next__title { display: flex; align-items: center; gap: var(--ds-space-3); min-width: 0; }
-.ov-next__title > span:last-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
-.ov-next__title small { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); }
+.ov-recent-sec { display: grid; gap: var(--ds-space-3); min-width: 0; padding-top: var(--ds-space-5); border-top: 1px solid var(--ds-line); }
+.ov-recent-empty { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-3); }
+.ov-recent-grid { display: grid; gap: var(--ds-space-4); margin: 0; padding: 0; list-style: none; }
+.ov-recent-card { display: grid; gap: var(--ds-space-2); width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.ov-recent-card__poster { display: block; width: 100%; aspect-ratio: var(--ds-poster-ratio); background: var(--ds-raised); }
+.ov-recent-card__poster img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* Net binnen shows wide stills, all six cards in one 16:9 row; a poster-only title keeps its top in view. */
+.ov-recent-grid .ov-recent-card__poster { aspect-ratio: 16 / 9; }
+.ov-recent-card__poster:not(.ov-recent-card__poster--still) img { object-position: center 20%; }
+.ov-recent-card__empty { display: block; width: 100%; height: 100%; border: 1px solid var(--ds-line); }
+.ov-recent-card__name { overflow: hidden; font-size: var(--ds-text-sm); white-space: nowrap; text-overflow: ellipsis; }
+.ov-recent-card__state { overflow: hidden; color: var(--ds-text-muted); font-size: var(--ds-text-xs); white-space: nowrap; text-overflow: ellipsis; }
 
 @media (max-width: 780px) {
-  .ov { gap: var(--ds-space-4); }
-  .ov-board__summary, .ov-board .ov-idle, .ov-board .ds-health { padding: var(--ds-space-3) var(--ds-space-4); }
-  .ov-board__icon { width: var(--ds-space-6); height: var(--ds-space-6); }
-  .ov-say__lead { font-size: var(--ds-text-lg); }
-  .ov-say__attention { min-height: var(--ds-tap-target); }
-  .ov-duo { grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-4); padding-bottom: var(--ds-space-4); }
-  .ov-link, .ov-todo__item > .ds-button { min-height: var(--ds-tap-target); }
-  /* The title may wrap on a phone; count and button stay on the first line. */
-  .ov-todo__title { white-space: normal; overflow-wrap: break-word; }
-  /* The poster row scrolls inside its own container, never the page. */
-  .ov-shelf { display: flex; gap: var(--ds-space-3); overflow-x: auto; padding-bottom: var(--ds-space-2); scroll-snap-type: x proximity; }
-  .ov-shelf > li { flex: 0 0 104px; scroll-snap-align: start; }
-  .ov-shelf__item { min-height: var(--ds-tap-target); }
+  .ov-recent-grid { gap: var(--ds-space-3); }
+  .ov-caption__long, .ov-caption__now, .ov-todo__go { display: none; }
+  .ov-under { grid-template-columns: minmax(0, 1fr); gap: var(--ds-space-6); padding-top: var(--ds-space-4); }
+  .ov-lead__poster { max-width: 140px; }
+  .ov-todo { padding-left: 0; padding-top: var(--ds-space-5); border-left: 0; border-top: 1px solid var(--ds-line); }
+  .ov-todo__title { white-space: normal; overflow-wrap: anywhere; }
+  .ov-todo__open { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .ov-link, .ov-sentence__attention { min-height: var(--ds-tap-target); }
 }
 
-/* Between phone and wide Straks is too narrow beside Te doen: stack the two columns, Te doen first. */
-@media (max-width: 1180px) {
-  .ov-board { grid-template-columns: minmax(0, 1fr); grid-template-areas: "summary" "task" "conditions"; }
-  .ov-board .ds-health { border-radius: 0 0 var(--ds-radius) var(--ds-radius); }
-  .ov-board .ds-now, .ov-board .ov-idle { border-inline-start: 0; border-top: 1px solid var(--ds-line); }
-  .ov-duo { grid-template-columns: minmax(0, 1fr); }
+/* */
+.ov-lead--hero { grid-template-columns: 208px minmax(0, 1fr); gap: var(--ds-space-6); }
+.ov-lead__eyebrow:not(.ov-lead__eyebrow--blocked) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ov-lead--running .ov-lead__title { max-width: 16em; line-height: 1.08; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ov-lead__art { position: relative; display: block; isolation: isolate; }
+.ov-lead__art .ov-lead__poster { position: relative; z-index: 1; border-radius: 3px; box-shadow: 0 18px 40px var(--ds-shade), 0 0 0 1px var(--ds-sheen); }
+.ov-lead__glow { position: absolute; z-index: 0; inset: -18% -30%; width: 160%; height: 136%; object-fit: cover; filter: blur(44px) saturate(1.8); opacity: 0.5; pointer-events: none; mask-image: radial-gradient(closest-side, var(--ds-black) 30%, transparent); animation: ov-breathe 7s ease-in-out infinite alternate; }
+@keyframes ov-breathe { from { opacity: 0.38; transform: scale(0.96); } to { opacity: 0.58; transform: scale(1.04); } }
+.ov-lead__meta { display: flex; flex-wrap: wrap; gap: 0 var(--ds-space-4); color: var(--ds-text-muted); font-weight: var(--ds-weight-regular); }
+.ov-lead__saving { color: var(--ds-accent); }
+/* The steps: a label with its tick, joined by a thin line; the step that runs has a pulsing dot. */
+.ov-steps { display: flex; align-items: center; gap: 0; }
+.ov-steps li { display: flex; align-items: center; padding-top: 0; border-top: 0; white-space: nowrap; }
+.ov-steps li:last-child { flex: none; }
+.ov-steps li::after { content: ""; order: 2; flex: 1; height: 1px; margin: 0 var(--ds-space-3); background: var(--ds-line); }
+.ov-steps li:last-child::after { display: none; }
+.ov-steps__done::before { content: "✓"; font-size: 0.9em; }
+.ov-steps__active { font-weight: var(--ds-weight-strong); }
+.ov-steps__active::before { content: ""; border-radius: 50%; background: var(--ds-accent); box-shadow: 0 0 8px var(--ds-accent); animation: ds-pulse 1.6s ease-in-out infinite; }
+.ov-steps__active::after { background: linear-gradient(90deg, var(--ds-accent), var(--ds-line) 60%); }
+/* The hero's actions stay, but quiet: text buttons, not blocks. */
+.ov-lead--running .ov-lead__actions .ds-button { min-height: 32px; padding-inline: var(--ds-space-3); border-color: var(--ds-line-strong); background: none; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.ov-lead--running .ov-lead__actions .ds-button:hover { border-color: var(--ds-text-muted); color: var(--ds-text); }
+/* Impact: the ring fills on arrival and says what it counts. */
+.ov-impact__value { font-size: clamp(var(--ds-text-xl), 2.4vw, 36px); }
+.ov-impact__fill { stroke-linecap: round; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--ds-accent) 60%, transparent)); animation: ov-ring 1.4s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes ov-ring { from { stroke-dasharray: 0 264; } }
+.ov-impact__pct { display: grid; justify-items: center; line-height: 1.1; }
+.ov-impact__pct small { color: var(--ds-text-muted); font-size: var(--ds-text-xs); font-weight: var(--ds-weight-regular); }
+/* Voor jou: the names left, the counts in one column at the right; the arrow slides on hover. */
+.ov-todo__open { grid-template-columns: auto minmax(0, 1fr) auto 1.4em; }
+.ov-todo__go { justify-self: end; color: var(--ds-text-muted); transition: transform var(--ds-duration); }
+.ov-todo__open:hover .ov-todo__go { transform: translateX(3px); color: var(--ds-text); }
+.ov-todo__open:hover { background: linear-gradient(90deg, transparent, var(--ds-sheen) 40%, transparent); }
+/* Net binnen: the still grows a little under the pointer; the state says its colour. */
+.ov-recent-card__poster { overflow: hidden; border-radius: 3px; }
+.ov-recent-card__poster img { transition: transform 0.5s cubic-bezier(.2,.7,.2,1), filter 0.5s; }
+.ov-recent-card:hover .ov-recent-card__poster img { transform: scale(1.05); filter: brightness(1.08); }
+.ov-recent-card:hover .ov-recent-card__name { color: var(--ds-text); }
+.ov-recent-card__state--done { color: var(--ds-accent); }
+.ov-recent-card__state--review { color: var(--ds-sky); }
+.ov-recent-card__state--wait { color: var(--ds-text-muted); }
+.ov-legend i { width: 7px; height: 7px; border-radius: 50%; }
+.ov-legend__done { background: var(--ds-accent); box-shadow: 0 0 6px var(--ds-accent); }
+.ov-legend__now { background: var(--ds-sky); box-shadow: 0 0 6px var(--ds-sky); }
+.ov-legend__est { background: var(--ds-amber); box-shadow: 0 0 6px var(--ds-amber); }
+html[data-motion="reduced"] :is(.ov-lead__glow, .ov-steps__active::before, .ov-impact__fill) { animation: none; }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) :is(.ov-lead__glow, .ov-steps__active::before, .ov-impact__fill) { animation: none; } }
+@media (max-width: 780px) { .ov-lead--hero { grid-template-columns: 112px minmax(0, 1fr); gap: var(--ds-space-4); } }
+/* The chosen case is said in one line under the cabinet: title, bron → nu, uitkomst, action. */
+.ov-pick { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: var(--ds-space-1) var(--ds-space-3); padding: 0; border: 0; background: none; font-size: var(--ds-text-sm); animation: ov-pick-in 0.3s ease-out; }
+@keyframes ov-pick-in { from { opacity: 0; transform: translateY(-4px); } }
+.ov-pick__title { font-size: var(--ds-text-sm); }
+.ov-pick__facts { display: flex; flex-wrap: wrap; gap: 0 var(--ds-space-4); color: var(--ds-text-muted); }
+.ov-pick__facts div { display: inline-flex; gap: var(--ds-space-1); }
+.ov-pick__facts div + div::before { margin-right: var(--ds-space-2); color: var(--ds-text-subtle); }
+.ov-pick__facts dt { color: var(--ds-text-subtle); }
+.ov-pick .ds-button { min-height: 0; padding: 0; border: 0; background: none; color: var(--ds-text-muted); font-size: var(--ds-text-sm); text-decoration: underline; text-decoration-color: var(--ds-line-strong); text-underline-offset: 4px; }
+.ov-pick .ds-button:hover { color: var(--ds-text); }
+.ov-caption { font-size: var(--ds-text-xs); }
+.ov-lead--running .ov-lead__text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ov-lead__art--empty { display: grid; place-items: end start; aspect-ratio: var(--ds-poster-ratio); padding: var(--ds-space-3); border: 1px solid var(--ds-line); border-radius: 3px; background: radial-gradient(120% 80% at 30% 0%, color-mix(in srgb, var(--ds-accent) 22%, transparent), transparent 60%), linear-gradient(160deg, var(--ds-raised), var(--ds-canvas)); box-shadow: 0 18px 40px var(--ds-shade), 0 0 40px -6px color-mix(in srgb, var(--ds-accent) 30%, transparent); font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); line-height: 1.15; overflow-wrap: anywhere; }
+
+/* The arrow of Voor jou always stands at the right edge, with or without a count. */
+.ov-todo__go { display: grid; grid-column: 4; }
+.ov-todo__count { text-align: right; font-variant-numeric: tabular-nums; }
+.ov-todo__open { padding-block: var(--ds-space-2); }
+.ov-todo__open > * { align-self: center; }
+/* A blocker stays red and on top, but at the size of a title, not a poster. */
+.ov-lead__title--blocked { max-width: 22em; font-size: clamp(var(--ds-text-xl), 2.4vw, 34px); line-height: 1.12; }
+/* The line under the cabinet: centred under it, the title in ink, the facts quiet. */
+.ov-pick { margin-top: var(--ds-space-3); }
+.ov-pick__title { color: var(--ds-text); font-weight: var(--ds-weight-strong); }
+.ov-pick--featured .ov-pick__title::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: var(--ds-space-2); border-radius: 50%; background: var(--ds-accent); vertical-align: middle; }
+
+/* */
+/* The running title stays on two lines at most and a little smaller, like the mockup's. */
+.ov-lead--running .ov-lead__title { font-size: clamp(var(--ds-text-xl), 2.3vw, 34px); }
+/* Voor jou: plain lines, the figure quiet beside them. */
+.ov-todo__item:not(.ov-todo__item--danger) .ov-todo__title { color: var(--ds-text); font-weight: var(--ds-weight-regular); }
+/* The line under the cabinet reads as one sentence: title, source → now, outcome, action. */
+.ov-pick__facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ov-pick__facts div:nth-child(2)::before { content: "→"; color: var(--ds-text-muted); }
+.ov-pick__facts div:nth-child(3) dd { color: var(--ds-accent); }
+/* Net binnen: six equal stills in a row, the title plain. */
+.ov-recent-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.ov-recent-card__name { font-weight: var(--ds-weight-regular); }
+@media (max-width: 1180px) { .ov-recent-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 780px) { .ov-recent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* On arrival the parts rise into place one after another; once, and only when motion is allowed. */
+.ov :is(.ov-under, .ov-shelf-sec, .ov-recent-sec) { animation: ov-rise 0.6s cubic-bezier(.22, 1, .36, 1) backwards; }
+.ov .ov-shelf-sec { animation-delay: 0.08s; }
+.ov .ov-recent-sec { animation-delay: 0.16s; }
+.ov-todo__item { animation: ov-rise 0.5s cubic-bezier(.22, 1, .36, 1) backwards; }
+.ov-todo__item:nth-child(2) { animation-delay: 0.05s; }
+.ov-todo__item:nth-child(3) { animation-delay: 0.1s; }
+.ov-todo__item:nth-child(n+4) { animation-delay: 0.15s; }
+@keyframes ov-rise { from { opacity: 0; transform: translateY(8px); } }
+html[data-motion="reduced"] .ov :is(.ov-under, .ov-shelf-sec, .ov-recent-sec, .ov-todo__item) { animation: none; }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) .ov :is(.ov-under, .ov-shelf-sec, .ov-recent-sec, .ov-todo__item) { animation: none; } }
+
+/* The speed line is a thin grey trace that lies on the bar; the bar is a
+   thick glowing rod in a dark groove; the steps hang under one rail, the running step lit on it. */
+.ov-lead .ds-meter { gap: 3px; }
+/* The processing line is lit (accent, glow, area) up to the progress and quiet grey after it. */
+.ov-lead .ds-spark { color: var(--ds-accent); }
+.ov-lead .ds-spark__rest { stroke: color-mix(in srgb, var(--ds-text-muted) 55%, transparent); }
+.ov-lead--running .ds-meter, .ov-lead--running .ov-steps { max-width: none; }
+.ov-lead .ds-meter__caption { margin-top: var(--ds-space-2); color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.ov-steps { position: relative; justify-content: space-between; margin-top: var(--ds-space-5); padding-top: 14px; font-size: var(--ds-text-sm); }
+.ov-steps::before { content: ""; position: absolute; top: 0; right: 0; left: 0; height: 1px; background: var(--ds-line); }
+.ov-steps li { position: relative; flex: none; gap: 6px; color: var(--ds-text-muted); }
+.ov-steps li::after, .ov-steps li:last-child::after { content: ""; display: block; position: absolute; top: -15.5px; left: calc(50% - 2px); width: 4px; height: 4px; margin: 0; border-radius: 50%; background: var(--ds-line-strong); }
+.ov-steps li:first-child::after { left: 0; }
+.ov-steps li:last-child::after { right: 0; left: auto; }
+.ov-steps__done { color: var(--ds-text-muted); }
+.ov-steps__done::before { order: 3; color: var(--ds-accent); }
+.ov-steps__done::after { background: var(--ds-accent); }
+.ov-steps__active { color: var(--ds-accent); }
+.ov-steps__active::before { order: 3; width: 5px; height: 5px; }
+.ov-steps li.ov-steps__active::after { top: -16px; left: -28px; width: calc(100% + 56px); height: 2px; border-radius: 1px; background: linear-gradient(90deg, transparent, var(--ds-accent) 22%, var(--ds-accent) 78%, transparent); box-shadow: 0 0 10px color-mix(in srgb, var(--ds-accent) 70%, transparent); }
+/* The ring: a thick lit arc in a dark groove. */
+.ov-impact__arc { width: 78px; height: 78px; }
+.ov-impact__track { stroke: color-mix(in srgb, var(--ds-text) 8%, transparent); stroke-width: 8; }
+.ov-impact__fill { stroke-width: 8; }
+.ov-impact__pct { font-size: var(--ds-text-md); }
+/* What the conversions saved: the share in green, like the mockup's −48 %. */
+.ov-impact__saving { color: var(--ds-accent); }
+
+/* The newest proven conversion in the idle hero. */
+.ov-last { display: grid; gap: var(--ds-space-2); width: 100%; margin-top: var(--ds-space-3); min-width: 0; justify-self: stretch; }
+.ov-last__title { margin: 0; color: var(--ds-text-muted); font-size: var(--ds-text-sm); }
+.ov-last__open { padding: 0; border: 0; background: none; color: var(--ds-text); font: inherit; font-weight: var(--ds-weight-strong); cursor: pointer; }
+.ov-last__open:hover { color: var(--ds-accent); }
+.ov-last .ds-spark { max-width: none; height: 30px; }
+
+/* The hero ends in one quiet line: state, the way to Verwerking, a small refresh. */
+.ov-lead__foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-space-2) var(--ds-space-4); margin-top: var(--ds-space-3); min-width: 0; }
+.ov-lead__foot .ov-sentence { flex: 1 1 18em; margin: 0; }
+.ov-lead__go { color: var(--ds-text); text-decoration: underline; text-decoration-color: var(--ds-line-strong); text-underline-offset: .3em; }
+.ov-refresh--icon { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--ds-line-strong); border-radius: 4px; color: var(--ds-text-muted); cursor: pointer; }
+.ov-refresh--icon:hover { color: var(--ds-text); border-color: var(--ds-text-muted); }
+.ov-refresh--icon:disabled { opacity: .5; cursor: progress; }
+
+/* A tighter running hero that ends at its steps; the poster is the way
+   to Verwerking; Voor jou is headed like the shelf, not like a page. */
+.ov-lead--running .ov-lead__body { gap: var(--ds-space-2); }
+.ov-lead--running .ov-lead__meta { margin-bottom: var(--ds-space-3); }
+.ov-lead--running .ov-steps { margin-top: var(--ds-space-4); }
+.ov-lead__art--open { padding: 0; border: 0; background: none; cursor: pointer; }
+.ov-lead__art--open:hover .ov-lead__poster { transform: translateY(-2px); }
+.ov-lead__art--open .ov-lead__poster { transition: transform .2s ease; }
+.ov .ov-todo__heading { font-size: var(--ds-text-md); }
+.ov-lead__foot--quiet { margin-top: var(--ds-space-2); }
+.ov-lead__foot--quiet .ov-sentence { font-size: var(--ds-text-xs); color: var(--ds-text-muted); }
+.ov-lead__foot--quiet .ov-refresh--icon { width: 28px; height: 28px; }
+/* The body always fills its column: the bar, the line and the steps span it whatever the title or foot holds. */
+.ov-lead--hero .ov-lead__body { justify-self: stretch; }
+/* A phone: the line under the bar already names the step, so the rail of six steps stays on a wide screen. */
+@media (max-width: 780px) {
+  .ov-steps { display: none; }
+  .ov-lead--running .ov-lead__title { font-size: var(--ds-text-lg); -webkit-line-clamp: 3; }
+  .ov-lead__foot .ov-refresh--icon { width: var(--ds-tap-target); height: var(--ds-tap-target); }
+  .ov-pick { justify-content: flex-start; }
 }

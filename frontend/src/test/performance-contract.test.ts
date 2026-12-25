@@ -51,5 +51,7 @@ describe("analytical rendering performance contract", () => {
     const libraryCss = withoutComments(readSource("src/components/LibraryWorkspaceRegie.css"));
     expect(libraryCss).toMatch(/@supports \(content-visibility: auto\)\s*\{\s*\.bib-grid > \.bib-card\s*\{\s*content-visibility:\s*auto;\s*contain-intrinsic-size:\s*auto\s+\d+px;\s*overflow-clip-margin:\s*\d+px;/);
     expect(libraryCss).toMatch(/@media \(max-width: 780px\)\s*\{\s*\.bib-list \.ds-rows__row\s*\{\s*content-visibility:\s*auto;\s*contain-intrinsic-size:\s*auto\s+\d+px;/);
+    // De plank: a shelf of films that is off screen is not drawn until it comes near.
+    expect(libraryCss).toMatch(/@supports \(content-visibility: auto\)\s*\{[^@]*\.bib-shelf\s*\{\s*content-visibility:\s*auto;\s*contain-intrinsic-size:\s*auto 249px;/);
   });
 });

@@ -44,7 +44,7 @@ export function QualityFileList({ items, onSelect, selectedId }: {
       key: "file",
       render: (item) => <>
         <PosterThumb src={toArtworkProxyUrl(item.library?.posterUrl ?? null, "thumb")} title={item.collectionTitle} />
-        <span className="kw-cell"><span className="kw-cell__name">{titleWithEpisode(item.collectionTitle, item.path)}</span><span className="kw-cell__text">{fileFacts(item)}</span></span>
+        <span className="kw-cell"><span className="kw-cell__name">{titleWithEpisode(item.collectionTitle, item.path)}</span><span className="kw-cell__text ds-reveal-row">{fileFacts(item)}</span></span>
       </>,
       width: "42%",
     },
@@ -63,7 +63,7 @@ export function QualityFileList({ items, onSelect, selectedId }: {
       align: "end",
       header: "Bronrisico",
       key: "risk",
-      render: (item) => <span className="kw-cell kw-cell--end"><span><span className="ds-visually-hidden">Bronrisico </span>{item.redownloadPriority}/100</span></span>,
+      render: (item) => <span className="kw-cell kw-cell--end ds-reveal-row"><span><span className="ds-visually-hidden">Bronrisico </span>{item.redownloadPriority}/100</span></span>,
     },
   ];
   const description = (item: QualityAuditItem): string => [
@@ -74,7 +74,7 @@ export function QualityFileList({ items, onSelect, selectedId }: {
   return (
     <>
       {sharedReason || sharedCodec ? (
-        <div className="kw-list__legend">
+        <div className="kw-list__legend ds-reveal-sec">
           {sharedReason ? <p>Bronreden bij {formatCount(sharedReason.count)} van de {formatCount(sharedReason.total)} getoonde bestanden: <span className="kw-list__legend-value" id={`${id}-reason`}>{sharedReason.reason}</span></p> : null}
           {sharedCodec ? <p>Codecactie bij {formatCount(sharedCodec.count)} van de {formatCount(sharedCodec.total)} getoonde bestanden: <span className="kw-list__legend-value" id={`${id}-codec`}>{sharedCodec.reason}</span></p> : null}
         </div>
@@ -84,6 +84,7 @@ export function QualityFileList({ items, onSelect, selectedId }: {
         columns={columns}
         groups={[{ key: "files", rows: items }]}
         onSelect={onSelect}
+        rowOpens
         rowKey={(item) => item.id}
         selectProps={(item) => ({ "aria-describedby": description(item) })}
         selectedKey={selectedId}

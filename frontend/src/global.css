@@ -6,7 +6,6 @@
    owner and the block layout of the shell. clarity.css loads after this file. This file may only shrink
    (designSystemBudget.test.ts). */
 :root {
-  color-scheme: dark;
   font-family: var(--ds-font);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -173,7 +172,7 @@ code { color: var(--ds-text-muted); font-family:var(--ds-font-mono); }
 .app-shell { position:relative; z-index:1; min-height: 100vh; display: block !important; grid-template-columns: none !important; background: transparent; }
 
 .dashboard { width: auto !important; max-width: none !important; min-width: 0; min-height: 100vh; grid-template-columns:minmax(0,1fr); margin-left: var(--mf-sidebar-width); padding: calc(var(--mf-topbar-height) + 22px) clamp(20px, 1.6vw, 52px) 36px; overflow:visible !important; color: var(--ds-text); }
-progress { height: 4px; overflow: hidden; border: 0; border-radius: 99px; background: var(--ds-line); accent-color: var(--ds-accent); }
+@media (forced-colors: none) { progress { appearance: none; } }
 .dashboard--quality { padding-top: calc(var(--mf-topbar-height) + 12px); }
 .dashboard--processing { padding-top: calc(var(--mf-topbar-height) + 18px); }
 .dashboard--settings { padding-top: calc(var(--mf-topbar-height) + 18px); }
@@ -209,7 +208,7 @@ html[data-density="compact"] .dashboard { padding-top:calc(var(--mf-topbar-heigh
 .dashboard::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: var(--ds-line); background-clip: padding-box; }
 
 @media (max-width: 780px) {
-  html, body, #root { min-height: 100%; height: auto; overflow-x: hidden; overflow-y: auto; }
+  html { min-height: 100%; height: auto; overflow-x: hidden; overflow-y: auto; } body, #root { min-height: 100%; height: auto; overflow-x: clip; overflow-y: visible; }
   .app-shell { min-height: 100dvh; height: auto; overflow: visible; }
   .dashboard { min-height: 100dvh; height: auto; overflow: visible !important; scrollbar-gutter: auto; }
 }
@@ -220,7 +219,7 @@ html[data-density="compact"] .dashboard { padding-top:calc(var(--mf-topbar-heigh
 
   .dashboard { overscroll-behavior:contain; }
 }
-.dashboard { background: var(--ds-canvas) !important; border: 0 !important; border-radius: 0 !important; }
+.dashboard { background: transparent !important; border: 0 !important; border-radius: 0 !important; }
 .processing-records__panel[hidden] { display: none; }
 
 .dashboard--overview,
@@ -230,7 +229,7 @@ html[data-density="compact"] .dashboard { padding-top:calc(var(--mf-topbar-heigh
 .dashboard--settings {
   gap: clamp(16px, 1.55vw, 26px);
 }
-.app-shell .dashboard { gap: 16px; padding: calc(var(--mf-topbar-height) + 20px) 30px 36px; }
+.app-shell .dashboard { align-content: start; gap: 16px; padding: calc(var(--mf-topbar-height) + 20px) 30px 36px; }
 @media (max-width: 1100px) {
   .app-shell .dashboard { padding-inline: 20px; }
 }

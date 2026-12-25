@@ -9,8 +9,6 @@
 .ins-group__head h2:is(.dashboard h2),
 .ins-ops__head h2:is(.dashboard h2),
 .dashboard h3,
-.processing-funnel h3:is(.dashboard h3),
-.source-upgrade-timeline h3:is(.dashboard h3),
 .source-problems h3:is(.dashboard h3),
 .ins-panel :is(h3, h4):is(.dashboard h3),
 .dashboard h4,

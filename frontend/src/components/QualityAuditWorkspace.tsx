@@ -1,19 +1,23 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { formatBytes, formatCount, formatDateTime, formatCodec, titleWithEpisode } from "../lib/formatters";
-import type { Av1HealthStatus, QualityActivity, QualityAuditItem, QualityCollection, QualityReportFilters, QualityReportWorkspace, QualityWorkflowLane } from "../lib/types";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEscapeClose } from "../hooks/useEscapeClose";
+import { formatBytes, formatCodec, formatCount, formatDateTime, formatScore, titleWithEpisode } from "../lib/formatters";
+import type { Av1HealthStatus, MediaDecisionCode, QualityActivity, QualityAuditItem, QualityCollection, QualityReportFilters, QualityReportWorkspace, QualityWorkflowLane } from "../lib/types";
 import "./QualityAuditWorkspace.css";
 import "./QualityWorkspaceRegie.css";
 import { toArtworkProxyUrl } from "../lib/artwork";
 import { Artwork } from "./Artwork";
-import { DialogDrawer } from "./DialogDrawer";
-import { QualityCollectionList, QualityGroupHeading } from "./QualityCollectionList";
+import { DecisionTags, QualityCollectionList, QualityGroupHeading, QualityReasons, QualityShelf } from "./QualityCollectionList";
 import { QualityFileList } from "./QualityFileList";
 import { QualitySourceUpgradeFollowups } from "./QualitySourceUpgradeFollowups";
+import { actionableRemuxCount, RemuxAdvicePanel } from "./RemuxAdvicePanel";
+import { ReleaseEstimatePanel } from "./ReleaseEstimatePanel";
+import type { RemuxAdvicePayload } from "../lib/api";
 import { QualityDetail } from "./QualityAuditDetail";
 import { IntelligenceState, EMPTY_INTELLIGENCE, OllamaReportsModule } from "./QualityIntelligencePanels";
-import { EmptyState, SectionHeader, Skeleton } from "./ui";
-import { formatBitrate, WORKFLOW_META, DECISION_FILTER_META, DECISION_ORDER, AV1_HEALTH_META, AV1_HEALTH_ORDER, EVIDENCE_META, EVIDENCE_ORDER, PilotItem, COLLECTION_KIND_LABELS, evidenceAge } from "../lib/qualityAuditPresentation";
-import { getCollectionGroups } from "../lib/qualityRegiePresentation";
+import { Search } from "lucide-react";
+import { EmptyState, Icon, SectionHeader, ShelfGhost, Skeleton } from "./ui";
+import { type CollectionUrgency, formatBitrate, WORKFLOW_META, DECISION_FILTER_META, DECISION_ORDER, AV1_HEALTH_META, AV1_HEALTH_ORDER, EVIDENCE_META, EVIDENCE_ORDER, PilotItem, COLLECTION_KIND_LABELS, evidenceAge } from "../lib/qualityAuditPresentation";
+import { collectionDecisionTags, decisionFilter, decisionSplit, getCollectionGroups, type DecisionTag } from "../lib/qualityRegiePresentation";
 
 const PLAYBACK_OPTIONS = [
   { id: "dolby-vision-only", label: "Vervangen: Dolby Vision zonder HDR10", description: "Bewezen geen HDR10-basislaag" },
@@ -24,24 +28,8 @@ const PLAYBACK_OPTIONS = [
 
 type QualityMode = "collections" | "all" | "health" | "reports" | "playback";
 
-/** The drawer is named after the file it shows; this is the id of that heading. */
+/** The heading of the dossier in the block under the list. */
 const DOSSIER_HEADING_ID = "kw-dossier-title";
-
-/** Two columns only from 1181 px; below that the dossier opens in the drawer. */
-const COMPACT_QUERY = "(max-width: 1180px)";
-
-function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => typeof window.matchMedia === "function" && window.matchMedia(query).matches);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const list = window.matchMedia(query);
-    const update = () => setMatches(list.matches);
-    update();
-    list.addEventListener("change", update);
-    return () => list.removeEventListener("change", update);
-  }, [query]);
-  return matches;
-}
 
 function SkeletonBars({ lines }: { lines: number }) {
   return <div aria-hidden="true" className="ds-skeleton">{Array.from({ length: lines }, (_, index) => <span className="ds-skeleton__line" key={index} />)}</div>;
@@ -56,15 +44,24 @@ export function QualityAuditWorkspace(props: {
   loadingMore: boolean;
   collectionStep?: number;
   onFiltersChange: (filters: QualityReportFilters) => void;
-  onLoadMore: () => void;
   onLoadMoreCollections?: () => void;
   onPageChange?: (page: number) => void;
   onRetry?: () => void;
   onSelect: (id: string) => void;
+  remuxAdvice?: RemuxAdvicePayload | null;
   selectedId: string | null;
   intelligence?: IntelligenceState;
   activity?: QualityActivity | null;
+  /** Live workflow counts differ from the filters in the last quality report. */
+  decisionCount?: number | null;
+  /** The live decisions behind that count, for the split under it. */
+  liveDecisions?: Partial<Record<MediaDecisionCode, number>>;
+  analysisCount?: number | null;
+  focusDecisions?: boolean;
+  sectionRequest?: number;
   onOpenProcessing?: (reportItemIds?: string[]) => void;
+  /** Reads the signal again right after a confirmed source search. */
+  onMutated?: () => void;
 }) {
   const { data, filters } = props;
   const intelligence = props.intelligence ?? EMPTY_INTELLIGENCE;
@@ -72,21 +69,58 @@ export function QualityAuditWorkspace(props: {
   const [mode, setMode] = useState<QualityMode>(() => props.selectedId ? "all" : filters.playback && filters.playback !== "all" ? "playback" : "collections");
   const [pilotItems, setPilotItems] = useState<Map<string, PilotItem>>(new Map());
   const [followupsOpen, setFollowupsOpen] = useState(false);
-  const [collectionLayout, setCollectionLayout] = useState<"list" | "posters">("list");
+  const [remuxOpen, setRemuxOpen] = useState(false);
+  // Hybride v3: "Per titel" opens on the scannable list; the shelf and posters stay one click away.
+  const [collectionLayout, setCollectionLayout] = useState<"shelf" | "list" | "posters">("list");
+  // The reason whose titles stand on the shelf; null follows the chosen title, else the most urgent reason.
+  const [reason, setReason] = useState<CollectionUrgency | null>(null);
   // Phones only (CSS): every filter but the decision tabs and the search sits behind one button.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
-  // On a narrow screen the dossier only opens when the operator asked for a file or title.
-  const [drawerOpen, setDrawerOpen] = useState(() => props.selectedId !== null);
+  // A file or collection chosen by the operator fills the block under the list, never the default first file.
+  const [drawerOpen, setDrawerOpen] = useState(() => props.selectedId !== null || filters.collection !== null);
   // Filters for which only the chosen title differs from the loaded ones: the title list itself is still valid.
   const [collectionOnlyChange, setCollectionOnlyChange] = useState<string | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
-  const compact = useMediaQuery(COMPACT_QUERY);
-  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
-  // The drawer only exists on a narrow screen: it opens on a choice made there, never after a resize.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const blockRef = useRef<HTMLElement>(null);
+  const decisionHeading = useRef<HTMLParagraphElement>(null);
+  const closing = useRef(false);
+  // A decision tag or a part of the split: the same filters and view as the matching chip above the list.
+  const filterOnDecision = (tag: Pick<DecisionTag, "code" | "label">) => {
+    const next = decisionFilter(filters, tag);
+    props.onFiltersChange(next.filters);
+    setMode(next.mode);
+  };
+  const split = decisionSplit(props.liveDecisions, props.decisionCount);
+  /**
+   * Empties the block and puts the focus back on the chosen spine, or else on what opened the dossier. When that is
+   * gone (another view replaced it) the focus goes to the block itself, then to the count above: never to the body.
+   */
+  const closeBlock = useCallback(() => {
+    const spine = rootRef.current?.querySelector<HTMLElement>('.ds-spine[aria-pressed="true"]');
+    const target = [spine, triggerRef.current, blockRef.current, decisionHeading.current].find((element) => element?.isConnected);
+    setDrawerOpen(false);
+    target?.focus();
+    closing.current = true;
+  }, []);
+  // An empty list keeps no empty block: when the block went away with the focus in it, the focus goes to the count.
   useEffect(() => {
-    if (!compact) setDrawerOpen(false);
-  }, [compact]);
+    if (!closing.current) return;
+    closing.current = false;
+    if (document.activeElement === null || document.activeElement === document.body) decisionHeading.current?.focus();
+  });
+  useEffect(() => {
+    setDrawerOpen(props.selectedId !== null || filters.collection !== null);
+    // A chosen title brings its own reason onto the shelf, so its spine always stands there, chosen.
+    if (filters.collection !== null) setReason(null);
+  }, [props.selectedId, filters.collection]);
+  useEffect(() => {
+    if (!props.focusDecisions) return;
+    setMode("collections");
+    setDrawerOpen(false);
+    decisionHeading.current?.focus();
+  }, [props.focusDecisions, props.sectionRequest]);
   const filtersKey = JSON.stringify(filters);
   useEffect(() => {
     setCollectionOnlyChange((pending) => (pending !== null && pending !== filtersKey ? null : pending));
@@ -98,15 +132,25 @@ export function QualityAuditWorkspace(props: {
       setMode("playback");
     }
   }, []);
+  const sourceView = mode === "collections" || mode === "all";
+  const filesMatch = props.dataMatchesFilters !== false;
+  // The backend builds the titles without the chosen title, so they stay valid while only that changes.
+  const listMatches = filesMatch || (mode === "collections" && collectionOnlyChange === filtersKey);
+  // The block under the list holds the dossier of what the operator chose (or why it did not load).
+  const blockOpen = drawerOpen && sourceView && (props.selectedId !== null || filters.collection !== null)
+    && (listMatches || Boolean(props.error));
+  // A field on the page keeps its own Escape (the search clears itself); inside the block Escape lets go.
+  useEscapeClose(blockOpen, closeBlock, blockRef);
   const retry = props.onRetry ? <button className="ds-button" onClick={props.onRetry} type="button">Opnieuw</button> : null;
   if (props.error && !data) {
     return <section className="kw"><div className="kw-error" role="alert"><strong>Kwaliteitsrapport niet beschikbaar</strong><p>{props.error}</p>{retry}</div></section>;
   }
   if (props.loading && !data) {
-    // Skeletons in the final layout; one status message, the bars are decoration.
+    // A quiet version of the page: the heading area and an empty shelf with a few ghost spines on its base line, so
+    // nothing jumps when the titles arrive. One status message; the shapes are decoration.
     return <section aria-busy="true" className="kw kw--loading">
       <Skeleton label="Kwaliteitsrapport laden…" lines={2} />
-      <div className={compact ? "kw-cols kw-cols--single" : "kw-cols"}><SkeletonBars lines={9} />{compact ? null : <SkeletonBars lines={7} />}</div>
+      <ShelfGhost />
     </section>;
   }
   if (data && !data.available) {
@@ -152,7 +196,7 @@ export function QualityAuditWorkspace(props: {
   ].filter((item) => item !== null);
   // The search stays visible on a phone, so it does not count on the Filters button; the AI reports use no filters.
   const foldedCount = mode === "reports" ? 0 : activeFilters.filter((item) => !("search" in item.clear)).length;
-  const filtersControls = [`${filtersId}-media`, mode !== "reports" ? `${filtersId}-tools` : null, mode !== "reports" && activeFilters.length > 0 ? `${filtersId}-active` : null].filter((part) => part !== null).join(" ");
+  const filtersControls = [`${filtersId}-views`, sourceView ? `${filtersId}-quick` : null, `${filtersId}-media`, mode !== "reports" ? `${filtersId}-tools` : null, mode !== "reports" && activeFilters.length > 0 ? `${filtersId}-active` : null].filter((part) => part !== null).join(" ");
   const sourcePatterns = Object.entries(items.reduce<Record<string, QualityAuditItem[]>>((groups, item) => {
     const key = item.sourceTier || "Bron onbekend";
     groups[key] = [...(groups[key] ?? []), item];
@@ -160,12 +204,8 @@ export function QualityAuditWorkspace(props: {
   }, {})).sort((left, right) => right[1].length - left[1].length);
   const reportCollections = data?.collections ?? [];
   const activeCollection = reportCollections.find((collection) => collection.id === filters.collection) ?? null;
-  const collectionGroups = getCollectionGroups(reportCollections, filters.playback);
+  const collectionGroups = getCollectionGroups(reportCollections, filters.playback, data?.collectionPage.groups);
   const selectedPilotItems = [...pilotItems.values()];
-  const sourceView = mode === "collections" || mode === "all";
-  const filesMatch = props.dataMatchesFilters !== false;
-  // The backend builds the titles without the chosen title, so they stay valid while only that changes.
-  const listMatches = filesMatch || (mode === "collections" && collectionOnlyChange === filtersKey);
   const scanEmpty = (data?.summary.total ?? 0) === 0;
   const av1HealthTotal = Object.entries(data?.summary.av1Health ?? {}).reduce((total, [status, count]) => status === "not-av1" ? total : total + count, 0);
   const quickAll = filters.workflow === "replace" && filters.decision === "all" && filters.sourceReason === "all";
@@ -177,8 +217,6 @@ export function QualityAuditWorkspace(props: {
     subtitle: activeCollection?.subtitle ?? chosenCollectionFile?.collectionSubtitle ?? "",
     title: activeCollection?.title ?? chosenCollectionFile?.collectionTitle ?? "Gekozen titel",
   };
-  // The dossier has a guarded action: never leave it unclear that the shown file was not picked by the operator.
-  const unchosen = props.selectedId === null && filters.collection === null && Boolean(selected);
   function rememberTrigger() {
     triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   }
@@ -205,14 +243,14 @@ export function QualityAuditWorkspace(props: {
   function openCollection(collection: QualityCollection) {
     rememberTrigger();
     changeCollection(collection.id);
-    setDrawerOpen(compact);
+    setDrawerOpen(true);
   }
   /** Shows one file: in the list of files, with its dossier beside it or in the drawer. */
   function openFile(id: string) {
     rememberTrigger();
     props.onSelect(id);
     setMode("all");
-    setDrawerOpen(compact);
+    setDrawerOpen(true);
   }
   function addPilotItems(additions: PilotItem[]) {
     setPilotItems((current) => {
@@ -242,9 +280,8 @@ export function QualityAuditWorkspace(props: {
       {pageCount > 1 ? <div className="kw-pager"><button aria-label="Vorige bestanden van deze titel" className="ds-button" disabled={currentPage === 0} onClick={() => props.onPageChange?.(currentPage - 1)} type="button">Vorige</button><span>Pagina {currentPage + 1} van {formatCount(pageCount)}</span><button aria-label="Volgende bestanden van deze titel" className="ds-button" disabled={!data?.page.hasMore} onClick={() => props.onPageChange?.(currentPage + 1)} type="button">Volgende</button></div> : null}
     </div>
   ) : null;
-  // A failed load must not read as loading forever. The alert above the list already announces the error; in the
-  // drawer that alert sits in the inert page behind it, so there this message is the one that is announced.
-  const dossierError = props.error && !filesMatch ? <div className="kw-side__error" role={compact ? "status" : undefined}>
+  // A failed load must not read as loading forever. The alert above the list already announces the error once.
+  const dossierError = props.error && !filesMatch ? <div className="kw-side__error">
     <p>Dossier laden mislukt: {props.error}. Er is nog geen dossier voor deze keuze geladen.</p>
     {retry}
   </div> : null;
@@ -252,26 +289,70 @@ export function QualityAuditWorkspace(props: {
     ? (listMatches ? dossierError ?? <p className="kw-side__status" role="status">Dossier van deze titel laden…</p> : null)
     : <>
       {picker}
-      {unchosen ? <p className="kw-dossier-note">{mode === "collections"
-        ? "Geen titel gekozen. Dit is het eerste bestand van deze selectie; kies een titel in de lijst voor een ander dossier."
-        : "Geen bestand gekozen. Dit is het eerste bestand van deze selectie; kies een bestand in de lijst voor een ander dossier."}</p> : null}
-      <QualityDetail key={selected?.id ?? "empty"} headingId={DOSSIER_HEADING_ID} intelligence={intelligence} item={selected} onTogglePilot={selected?.decision.code === "ready-for-av1" ? togglePilotItem : undefined} pilotSelected={selected ? pilotItems.has(selected.id) : false} />
+      <QualityDetail key={selected?.id ?? "empty"} headingId={DOSSIER_HEADING_ID} intelligence={intelligence} item={selected} onMutated={props.onMutated} onTogglePilot={selected?.decision.code === "ready-for-av1" ? togglePilotItem : undefined} pilotSelected={selected ? pilotItems.has(selected.id) : false} />
     </>;
   // A row is only marked as pressed when the operator chose it; the first file shown by default marks nothing.
   const selectedCollectionId = filters.collection;
   const selectedFileId = props.selectedId;
-  const drawerLabel = filesMatch && selected ? DOSSIER_HEADING_ID : "kw-dossier-drawer-title";
+  // De plank: the shelf shows the titles of one reason; a spine stands chosen only while the block shows its title.
+  const onShelf = mode === "collections" && collectionLayout === "shelf";
+  const shelfGroup = collectionGroups.find((group) => group.urgency === reason)
+    ?? collectionGroups.find((group) => group.collections.some((collection) => collection.id === filters.collection))
+    ?? collectionGroups[0] ?? null;
+  // An empty shelf is "no open decisions" only when the scan counts no source advice, the live count is a known zero
+  // and nothing narrows the selection. With the live count unknown (or not zero) it makes no claim; a narrowed
+  // selection says nothing about the rest; an empty scan is not "in orde".
+  const unnarrowed = activeFilters.length === 0 && filters.workflow === "replace" && filters.decision === "all" && (filters.sourceReason ?? "all") === "all";
+  const scanHasNoAdvice = !scanEmpty && (data?.summary.workflows.replace ?? 0) === 0;
+  const noTitles = scanEmpty
+    ? <EmptyState title="De laatste scan bevat geen beoordeelde bestanden">Er is dus nog niets beoordeeld; dat is niet hetzelfde als in orde. Bekijk de auditstatus onderaan deze pagina.</EmptyState>
+    : onShelf && unnarrowed && scanHasNoAdvice
+      ? props.decisionCount === 0
+        ? <EmptyState title="Geen open beslissingen">Nieuwe bronnen worden vanzelf beoordeeld. Alleen wat jouw keuze nodig heeft, komt op deze plank.</EmptyState>
+        : <EmptyState title="Niets op deze plank">De laatste scan telt geen bronadvies. {props.decisionCount == null ? "Het live aantal open beslissingen is onbekend." : "De open beslissingen van de live beoordeling staan nog niet in deze scan."}</EmptyState>
+      : <EmptyState title="Geen titels voor deze filters">Geen collecties voor deze selectie. Pas de werkstroom of filters aan; dit zegt niets over bestanden buiten deze selectie.</EmptyState>;
+  const loadMoreTitles = data?.collectionPage.hasMore ? <footer className="kw-list__foot"><span>{formatCount(data.collectionPage.returned)} van {formatCount(data.collectionPage.total)} zichtbaar</span><button className="ds-button" disabled={props.loadingMore} onClick={props.onLoadMoreCollections} type="button">{props.loadingMore ? "Meer titels laden…" : `Toon volgende ${formatCount(Math.min(props.collectionStep ?? 24, data.collectionPage.total - data.collectionPage.returned))} titels`}</button></footer> : null;
+  function chooseSpine(collection: QualityCollection | null) {
+    // Letting go only empties an open block; with nothing open the focus stays where it is.
+    if (collection === null) { if (blockOpen) closeBlock(); }
+    else if (collection.id === filters.collection) setDrawerOpen(true);
+    else openCollection(collection);
+  }
+  function chooseReason(urgency: CollectionUrgency) {
+    if (urgency !== shelfGroup?.urgency) setDrawerOpen(false);
+    setReason(urgency);
+  }
+  const block = blockOpen || (listMatches && (mode === "collections" ? reportCollections.length > 0 : items.length > 0)) ? (
+    // The fixed block under the list: empty it stays in the flow; with something chosen it stays in view.
+    <section aria-label="Dossier" className={blockOpen ? "kw-block kw-block--open" : "kw-block"} ref={blockRef} tabIndex={-1}>
+      {blockOpen ? <>
+        <div className="kw-block__top">
+          <button aria-keyshortcuts="Escape" className="ds-button" onClick={closeBlock} title="Sluiten (Esc)" type="button">Sluiten</button>
+        </div>
+        {dossier ?? dossierError ?? <p role="status">Bestanden voor deze selectie zijn nog niet geladen.</p>}
+      </> : <p className="kw-block__empty">{onShelf ? "Kies een titel op de plank voor het dossier." : mode === "collections" ? "Kies een titel voor het dossier." : "Kies een bestand voor het dossier."}</p>}
+    </section>
+  ) : null;
 
   return (
-    <div className="kw">
+    <div className="kw" ref={rootRef}>
       <h2 className="ds-visually-hidden">Kwaliteitsstudio</h2>
+      <div className="kw-decisions ds-reveal-host">
+        <p ref={decisionHeading} tabIndex={-1}>
+          {props.decisionCount === 0 ? "Geen open beslissingen" : props.decisionCount === 1 ? "1 open beslissing"
+            : `${props.decisionCount == null ? "—" : formatCount(props.decisionCount)} open beslissingen`}
+          <span className="ds-reveal-row"> · {props.analysisCount == null ? "—" : formatCount(props.analysisCount)} in analyse</span>
+        </p>
+        {split.length > 0 ? <span className="kw-split">{split.map((part, index) => <Fragment key={part.code}>{index > 0 ? " · " : null}<button onClick={() => filterOnDecision({ code: part.code, label: "" })} title="Alleen titels met deze beslissing" type="button">{formatCount(part.count)} {part.text}</button></Fragment>)}</span> : null}
+        {props.focusDecisions && sourceView ? <span>De teller volgt de live beoordeling. De groepen hieronder tonen bronadviezen uit de laatste scan.</span> : null}
+      </div>
       {/* One filter row (Afwerking slice 3). Wider than a phone the `kw-filters__views` and `kw-filters__more` wrappers
           give their controls to the row (`display: contents`). On a phone the section and view switches and the
           decision tabs keep their own scrolling line and the search stays in view; the media type, sorting, Meer
           filters, the active filters and the reset fold behind one Filters button. */}
       <section className={filtersOpen ? "kw-filters kw-filters--open" : "kw-filters"} aria-label="Kwaliteitsfilters">
         <div className="kw-filters__row">
-          <div className="kw-filters__views">
+          <div className="kw-filters__views" id={`${filtersId}-views`}>
             <nav className="kw-seg" aria-label="Kwaliteitsonderdelen">
               <button aria-label="Afspelen op mijn apparaten" aria-pressed={mode === "playback"} onClick={() => changeMode("playback")} type="button">Afspelen</button>
               <button aria-label="Bronkwaliteit" aria-pressed={sourceView} onClick={() => { props.onFiltersChange({ ...filters, search: "", mediaKind: "all", codec: "all", hdr: "all", deep: "all", minPriority: 0, workflow: "replace", decision: "all", playback: "all", av1Health: "all", evidence: "all", sourceReason: "all", collection: null, sort: "priority", direction: "desc" }); setMode("collections"); }} type="button">Bronkwaliteit</button>
@@ -287,7 +368,7 @@ export function QualityAuditWorkspace(props: {
             </nav>
           </div>
           {sourceView ? (
-            <div className="kw-chips" role="group" aria-label="Snel filteren op bronactie">
+            <div className="kw-chips" id={`${filtersId}-quick`} role="group" aria-label="Snel filteren op bronactie">
               <button aria-pressed={quickAll} className="kw-chip" onClick={() => { props.onFiltersChange({ ...filters, workflow: "replace", decision: "all", sourceReason: "all", collection: null }); setMode("collections"); }} type="button">
                 Alle bronadviezen ({formatCount(data?.summary.workflows.replace ?? 0)})
               </button>
@@ -314,7 +395,7 @@ export function QualityAuditWorkspace(props: {
             {foldedCount > 0 ? <span aria-hidden="true" className="kw-filters__count">{formatCount(foldedCount)}</span> : null}
           </button>
           {mode !== "reports" ? <>
-            <label className="kw-field kw-field--search"><span className="ds-visually-hidden">Zoeken</span><input value={filters.search} onChange={(event) => props.onFiltersChange({ ...filters, search: event.target.value })} placeholder="Zoek titel, bestand of reden" /></label>
+            <label className="kw-field kw-field--search"><span className="ds-visually-hidden">Zoeken</span><Icon icon={Search} /><input value={filters.search} onChange={(event) => props.onFiltersChange({ ...filters, search: event.target.value })} placeholder="Zoek titel, bestand of reden" /></label>
             <div className="kw-filters__more" id={`${filtersId}-tools`}>
               <label className="kw-field"><span className="ds-visually-hidden">Sorteren</span><select value={`${filters.sort}:${filters.direction}`} onChange={(event) => { const [sort, direction] = event.target.value.split(":"); props.onFiltersChange({ ...filters, sort: sort as QualityReportFilters["sort"], direction: direction as QualityReportFilters["direction"] }); }}><option value="priority:desc">Meeste aandacht eerst</option><option value="priority:asc">Minste aandacht eerst</option><option value="files:desc">Meeste bestanden eerst</option><option value="quality:asc">Laagste kwaliteit eerst</option><option value="quality:desc">Hoogste kwaliteit eerst</option><option value="name:asc">Naam A–Z</option><option value="name:desc">Naam Z–A</option><option value="size:desc">Grootste totaal eerst</option><option value="size:asc">Kleinste totaal eerst</option></select></label>
               <details className="kw-more"><summary>Meer filters</summary><div className="kw-more__body"><label><span>Status</span><select value={filters.decision} onChange={(event) => { const decision = event.target.value as QualityReportFilters["decision"]; const workflow = decision === "all" ? filters.workflow : DECISION_FILTER_META[decision].workflow; props.onFiltersChange({ ...filters, decision, workflow, collection: null }); }}><option value="all">Alle statussen</option>{DECISION_ORDER.map((code) => <option key={code} value={code}>{DECISION_FILTER_META[code].label}</option>)}</select></label><label><span>Bronactie</span><select value={filters.workflow} onChange={(event) => { props.onFiltersChange({ ...filters, workflow: event.target.value as QualityReportFilters["workflow"], decision: "all", sourceReason: "all", playback: "all", av1Health: "all", evidence: "all", minPriority: 0, collection: null }); setMode("collections"); }}><option value="all">Alle kwaliteitsbeslissingen ({formatCount(data?.summary.total ?? 0)})</option>{(Object.entries(WORKFLOW_META) as Array<[QualityWorkflowLane, (typeof WORKFLOW_META)[QualityWorkflowLane]]>).map(([id, item]) => <option value={id} key={id}>{item.label} ({formatCount(data?.summary.workflows[id] ?? 0)})</option>)}</select></label><p className="kw-more__why">{workflowMeta.description}</p><label><span>Codec</span><select value={filters.codec} onChange={(event) => props.onFiltersChange({ ...filters, codec: event.target.value })}><option value="all">Alle codecs</option><option value="av1">AV1</option><option value="hevc">HEVC</option><option value="h264">H.264</option></select></label><label><span>Beeldtype</span><select value={filters.hdr} onChange={(event) => props.onFiltersChange({ ...filters, hdr: event.target.value })}><option value="all">SDR en HDR</option><option value="SDR">SDR</option><option value="HDR10">HDR10</option><option value="Dolby Vision">Dolby Vision</option></select></label></div></details>
@@ -361,38 +442,42 @@ export function QualityAuditWorkspace(props: {
       </aside></details> : null}
 
       {!filesMatch && mode === "health" ? <p role="status">Bestanden voor deze selectie zijn nog niet geladen. De vorige lijst blijft verborgen totdat deze filters succesvol zijn opgehaald.</p> : null}
-      {sourceView ? <div className={compact || dossier === null ? "kw-cols kw-cols--single" : "kw-cols"}>
-        <section className="kw-list" aria-labelledby="kw-list-title">
+      {sourceView ? <div className="kw-cols kw-cols--single">
+        <section className="kw-list ds-section" aria-labelledby="kw-list-title">
           {/* One visible line (the count); how groups and order work sits behind "Uitleg" (Afwerking slice 3). */}
+          <div className="kw-toolbar">
           <SectionHeader
-            actions={mode === "collections" ? <div className="kw-seg" role="group" aria-label="Titelweergave"><button type="button" aria-label="Compacte lijst" aria-pressed={collectionLayout === "list"} onClick={() => setCollectionLayout("list")}>Lijst</button><button type="button" aria-pressed={collectionLayout === "posters"} onClick={() => setCollectionLayout("posters")}>Posters</button></div> : undefined}
+            actions={mode === "collections" ? <div className="kw-seg" role="group" aria-label="Titelweergave"><button type="button" aria-pressed={collectionLayout === "shelf"} onClick={() => setCollectionLayout("shelf")}>Plank</button><button type="button" aria-label="Compacte lijst" aria-pressed={collectionLayout === "list"} onClick={() => setCollectionLayout("list")}>Lijst</button><button type="button" aria-pressed={collectionLayout === "posters"} onClick={() => setCollectionLayout("posters")}>Posters</button></div> : undefined}
             description={listMatches ? <span className="kw-list__count">{mode === "collections"
               ? data?.collectionPage.hasMore ? `${formatCount(data.collectionPage.returned)} van ${formatCount(data.collectionPage.total)} titels geladen` : `${formatCount(data?.collectionPage.total ?? reportCollections.length)} ${(data?.collectionPage.total ?? reportCollections.length) === 1 ? "titel" : "titels"}`
               : `${rangeStart}–${rangeEnd} van ${formatCount(data?.page.total ?? 0)} bestanden`}</span> : undefined}
             explanation={mode === "collections" ? <p>Volledige selectie, niet alleen deze pagina. Groepen volgen de bron- en afspeelbesluiten uit de scan. “Meeste aandacht” zet bewezen incompatibiliteit vooraan; risicoscore en titelgrootte bepalen daarna de volgorde. Bestanden en totale omvang zijn aparte impactmaten. Open een titel voor bewijs per bestand.</p> : undefined}
             id="kw-list-title"
             level={2}
-            title={mode === "collections" ? "Films en seizoenen" : "Bestanden"}
+            title={<span className="ds-visually-hidden">{mode === "collections" ? "Films en seizoenen" : "Bestanden"}</span>}
           />
+          </div>
           {!listMatches ? <>
             <p role="status">Bestanden voor deze selectie zijn nog niet geladen. De vorige lijst blijft verborgen totdat deze filters succesvol zijn opgehaald.</p>
             <SkeletonBars lines={8} />
+          </> : onShelf ? <>
+            <QualityShelf empty="De plank is leeg" group={reportCollections.length === 0 ? null : shelfGroup} onFilterDecision={filterOnDecision} onSelect={chooseSpine} selectedId={blockOpen ? filters.collection : null} />
+            {reportCollections.length === 0 ? noTitles : null}
+            {loadMoreTitles}
           </> : mode === "collections" ? <>
             {reportCollections.length === 0
-              ? scanEmpty
-                ? <EmptyState title="De laatste scan bevat geen beoordeelde bestanden">Er is dus nog niets beoordeeld; dat is niet hetzelfde als in orde. Bekijk de auditstatus onderaan deze pagina.</EmptyState>
-                : <EmptyState title="Geen titels voor deze filters">Geen collecties voor deze selectie. Pas de werkstroom of filters aan; dit zegt niets over bestanden buiten deze selectie.</EmptyState>
+              ? noTitles
               : collectionLayout === "list"
-                ? <QualityCollectionList groups={collectionGroups} onOpen={openCollection} onAddPilot={activeWorkflow === "convert" ? (collection) => addPilotItems(collection.pilotItems.slice(0, 3)) : undefined} pilotFull={(collection) => pilotItems.size >= 10 && !collection.pilotItems.some(item => pilotItems.has(item.id))} selectedId={selectedCollectionId} />
+                ? <QualityCollectionList key={JSON.stringify({ ...filters, collection: null })} groups={collectionGroups} onFilterDecision={filterOnDecision} onOpen={openCollection} onAddPilot={activeWorkflow === "convert" ? (collection) => addPilotItems(collection.pilotItems.slice(0, 3)) : undefined} pilotFull={(collection) => pilotItems.size >= 10 && !collection.pilotItems.some(item => pilotItems.has(item.id))} selectedId={selectedCollectionId} />
                 : <div className="kw-posters">{collectionGroups.map((group) => <section aria-label={group.label} className="kw-posters__group" key={group.urgency}><QualityGroupHeading group={group} /><div className="quality-collection-grid">{group.collections.map((collection) => <article className="quality-collection-card" key={collection.id}>
           <div className="quality-collection-card__top">{collection.library?.posterUrl ? <div className="quality-collection-card__artwork"><Artwork src={toArtworkProxyUrl(collection.library.posterUrl, "thumb")} fallback={collection.title.slice(0, 1)} /></div> : null}<span>{COLLECTION_KIND_LABELS[collection.kind]}</span><b title="Hoogste indicatieve bronrisico binnen deze titel">{collection.maxPriority}<small>/100 risico</small></b></div>
           <h3 title={collection.title}>{collection.title}</h3><p>{collection.subtitle}</p>
           <dl><div><dt>Bestanden</dt><dd>{formatCount(collection.total)}</dd></div><div><dt>Grootte</dt><dd>{formatBytes(collection.sizeBytes)}</dd></div><div><dt>HDR</dt><dd>{formatCount(collection.hdr)}</dd></div><div><dt>Diep gemeten</dt><dd>{formatCount(collection.deepAnalyzed)}</dd></div></dl>
-          <div className="quality-collection-card__decisions">{collection.decisions.slice(0, 3).map((decision) => <span className={`quality-decision-badge quality-decision-badge--${decision.tone}`} key={decision.code}>{decision.label} <b>{formatCount(decision.count)}</b></span>)}</div>
+          <DecisionTags onFilter={filterOnDecision} tags={collectionDecisionTags(collection)} />
           <div className="quality-collection-card__codecs">{collection.codecs.slice(0, 3).map((codec) => <span key={codec.label}>{codec.label.toUpperCase()} <b>{formatCount(codec.count)}</b></span>)}</div>
           <footer><button aria-pressed={collection.id === selectedCollectionId} onClick={() => openCollection(collection)} type="button">Open bestanden</button>{activeWorkflow === "convert" && collection.pilotItems.length > 0 ? <button disabled={pilotItems.size >= 10 && !collection.pilotItems.some((item) => pilotItems.has(item.id))} onClick={() => addPilotItems(collection.pilotItems.slice(0, 3))} type="button">Voeg staal toe</button> : null}</footer>
         </article>)}</div></section>)}</div>}
-            {data?.collectionPage.hasMore ? <footer className="kw-list__foot"><span>{formatCount(data.collectionPage.returned)} van {formatCount(data.collectionPage.total)} zichtbaar</span><button className="ds-button" disabled={props.loadingMore} onClick={props.onLoadMoreCollections} type="button">{props.loadingMore ? "Meer titels laden…" : `Toon volgende ${formatCount(Math.min(props.collectionStep ?? 24, data.collectionPage.total - data.collectionPage.returned))} titels`}</button></footer> : null}
+            {loadMoreTitles}
           </> : <>
             {items.length === 0
               ? scanEmpty
@@ -403,18 +488,18 @@ export function QualityAuditWorkspace(props: {
             {sourcePatterns.length > 0 ? <details className="kw-disc"><summary>Bronpatronen op deze pagina</summary><div className="kw-chips">{sourcePatterns.slice(0, 4).map(([name, patternItems]) => <button className="kw-chip" key={name} onClick={() => props.onFiltersChange({ ...filters, search: name })} type="button">{name} ({patternItems.length})</button>)}</div></details> : null}
           </>}
         </section>
-        {!compact && dossier !== null ? <aside className="kw-side" aria-label="Dossier">{dossier}</aside> : null}
+        {/* On the shelf the reasons stand beside the block (under it on a phone); elsewhere the block follows the list. */}
+        {onShelf ? <div className="kw-onder">
+          {block}
+          {listMatches ? <QualityReasons chosen={shelfGroup?.urgency ?? null} groups={collectionGroups} onChoose={chooseReason} /> : null}
+        </div> : block}
       </div> : null}
-      <DialogDrawer id="kw-dossier-drawer" labelledBy={drawerLabel} onClose={closeDrawer} open={compact && drawerOpen && sourceView} returnFocusRef={triggerRef}>
-        <header><div><h3 id="kw-dossier-drawer-title">Dossier</h3></div><button data-dialog-initial-focus onClick={closeDrawer} type="button">Sluiten</button></header>
-        {dossier ?? dossierError ?? <p role="status">Bestanden voor deze selectie zijn nog niet geladen.</p>}
-      </DialogDrawer>
 
       {mode === "health" && filesMatch ? <section className="av1-health-workspace">
         <header className="av1-health-workspace__hero"><div><p className="panel__meta">Bestaande AV1 · bibliotheekbreed</p><h2>AV1-gezondheid</h2><p>Vind verdachte encodes zonder bitrate als kwaliteitsbewijs te behandelen. Nieuwe Tdarr-output krijgt waar mogelijk de sterkere vergelijking met de echte bron.</p></div><div><span>AV1-bestanden</span><strong>{formatCount(av1HealthTotal)}</strong><small>{formatCount(data?.summary.av1Health["not-assessed"] ?? 0)} wachten op diepe steekproeven</small></div></header>
         <div className="av1-health-workspace__guardrail"><strong>Twee bewijsniveaus</strong><span><b>Met bron:</b> VMAF/XPSNR en streamintegriteit kunnen een encode echt verifiëren.</span><span><b>Zonder bron:</b> blur, blocking en bibliotheekafwijkingen signaleren alleen waar je moet kijken.</span></div>
         <div className="av1-health-workspace__statuses">{AV1_HEALTH_ORDER.map((status) => { const meta = AV1_HEALTH_META[status]; const count = data?.summary.av1Health[status] ?? 0; return <button aria-pressed={filters.av1Health === status} className={`av1-health-status av1-health-status--${meta.tone}`} key={status} onClick={() => props.onFiltersChange({ ...filters, codec: "av1", av1Health: filters.av1Health === status ? "all" : status, collection: null })} type="button"><span><strong>{meta.label}</strong><small>{meta.short}</small></span><b>{formatCount(count)}</b></button>; })}</div>
-        <div className="av1-health-workspace__table"><div className="av1-health-row av1-health-row--header"><span>Status</span><span>Bestand</span><span>Waarom</span><span>Bewijs</span><span>Beeld</span></div>{(data?.items ?? []).map((item) => { const health = item.av1Health; const meta = AV1_HEALTH_META[health.status as Exclude<Av1HealthStatus, "not-av1">]; return <button className="av1-health-row" key={item.id} onClick={() => { props.onFiltersChange({ ...filters, workflow: item.workflowLane, decision: "all", av1Health: "all" }); openFile(item.id); }} type="button"><span className={`quality-decision-badge quality-decision-badge--${meta?.tone ?? "active"}`}>{health.label}</span><span><strong>{item.name}</strong><small>{formatBytes(item.sizeBytes)} · {formatBitrate(item.videoBitrateBps)}</small></span><span>{health.reasons[0] ?? health.summary}</span><span><strong>{health.mode === "reference" ? `${health.metric?.toUpperCase() ?? "QC"} ${health.metricScore?.toFixed(2) ?? ""}` : item.deepAnalyzed ? "Beeldsteekproeven" : "Alleen metadata"}</strong><small>{health.confidence === "high" ? "sterk" : health.confidence === "medium" ? "indicatief" : "in opbouw"}</small></span><span>{item.width}×{item.height}<small>{item.hdrType} · {item.bitDepth}-bit</small></span></button>; })}</div>
+        <div className="av1-health-workspace__table"><div className="av1-health-row av1-health-row--header"><span>Status</span><span>Bestand</span><span>Waarom</span><span>Bewijs</span><span>Beeld</span></div>{(data?.items ?? []).map((item) => { const health = item.av1Health; const meta = AV1_HEALTH_META[health.status as Exclude<Av1HealthStatus, "not-av1">]; return <button className="av1-health-row" key={item.id} onClick={() => { props.onFiltersChange({ ...filters, workflow: item.workflowLane, decision: "all", av1Health: "all" }); openFile(item.id); }} type="button"><span className={`quality-decision-badge quality-decision-badge--${meta?.tone ?? "active"}`}>{health.label}</span><span><strong>{item.name}</strong><small>{formatBytes(item.sizeBytes)} · {formatBitrate(item.videoBitrateBps)}</small></span><span>{health.reasons[0] ?? health.summary}</span><span><strong>{health.mode === "reference" ? `${health.metric?.toUpperCase() ?? "QC"} ${health.metricScore == null ? "" : formatScore(health.metricScore)}` : item.deepAnalyzed ? "Beeldsteekproeven" : "Alleen metadata"}</strong><small>{health.confidence === "high" ? "sterk" : health.confidence === "medium" ? "indicatief" : "in opbouw"}</small></span><span>{item.width}×{item.height}<small>{item.hdrType} · {item.bitDepth}-bit</small></span></button>; })}</div>
         <footer className="quality-pagination"><button disabled={currentPage === 0} onClick={() => props.onPageChange?.(currentPage - 1)} type="button">Vorige</button><span>Pagina <strong>{currentPage + 1}</strong> van {formatCount(pageCount)} · {formatCount(data?.page.limit ?? 25)} per pagina</span><button disabled={!data?.page.hasMore} onClick={() => props.onPageChange?.(currentPage + 1)} type="button">Volgende</button></footer>
       </section> : null}
       {mode === "reports" ? <OllamaReportsModule intelligence={intelligence} onOpenReport={(itemKey) => openFile(itemKey)} /> : null}
@@ -426,6 +511,7 @@ export function QualityAuditWorkspace(props: {
         <section><h4>Waarom deze indeling?</h4><div>{(data?.summary.sourceReasons ?? []).slice(0, 12).map((reason) => <button aria-pressed={filters.sourceReason === reason.code} className="quality-status-chip" key={reason.code} onClick={() => { props.onFiltersChange({ ...filters, sourceReason: reason.code, collection: null }); setMode("all"); }} type="button"><span><strong>{reason.label}</strong><small>Bronreden</small></span><b>{formatCount(reason.count)}</b></button>)}</div></section>
         <footer>{filters.decision !== "all" || (filters.sourceReason && filters.sourceReason !== "all") ? <button onClick={() => props.onFiltersChange({ ...filters, decision: "all", sourceReason: "all", collection: null })} type="button">Verdiepingsfilters wissen</button> : <span>Gebruik dit alleen wanneer de hoofdindeling niet precies genoeg is.</span>}</footer>
       </details> : null}
+      <details className="quality-followups-drawer" onToggle={(event) => setRemuxOpen(event.currentTarget.open)}><summary>Vergelijkingen{actionableRemuxCount(props.remuxAdvice) > 0 ? <span className="remux-advice__count">{actionableRemuxCount(props.remuxAdvice)} met advies</span> : null}</summary>{remuxOpen ? <><ReleaseEstimatePanel /><RemuxAdvicePanel initial={props.remuxAdvice ?? undefined} /></> : null}</details>
       <details className="quality-followups-drawer" onToggle={(event) => setFollowupsOpen(event.currentTarget.open)}><summary>Vervangingen opvolgen</summary>{followupsOpen ? <QualitySourceUpgradeFollowups onSelect={(id) => { props.onFiltersChange({ ...filters, search: "", mediaKind: "all", workflow: "all", decision: "all", codec: "all", hdr: "all", deep: "all", playback: "all", sourceReason: "all", av1Health: "all", evidence: "all", minPriority: 0, collection: null }); openFile(id); }} /> : null}</details>
       <details className="quality-advice-drawer"><summary>Adviserende AI-rapporten</summary><p>Optionele duiding van meetresultaten. AI verandert geen kwaliteitsgrenzen en start geen verwerking.</p><button onClick={() => changeMode("reports")} type="button">AI-rapporten openen</button></details>
       <details className="kw-disc"><summary>Over deze kwaliteitscontrole</summary><p>Afspelen, bronkwaliteit en AV1-bewijs zijn afzonderlijke beoordelingen. Aantallen kunnen overlappen.</p></details>
@@ -436,8 +522,8 @@ export function QualityAuditWorkspace(props: {
         <span className="quality-live-strip__pulse" aria-hidden="true" />
         <div><small>{activity?.status === "running" ? "Live audit" : "Auditor"}</small><strong>{activity?.status === "completed" ? "Laatste audit voltooid" : activity?.phaseLabel ?? "Status wordt geladen"}</strong></div>
         <div className="quality-live-strip__file"><span>{activity?.currentFile ?? (activity?.status === "completed" ? "Alle bestanden zijn voor deze cyclus beoordeeld" : "Geen bestand actief")}</span><small>{activityCount}</small></div>
-        <div className="quality-live-strip__progress"><progress aria-label="Voortgang kwaliteitsaudit" max={100} value={activity?.percent ?? 0} /><strong>{activity?.percent ?? 0}%</strong></div>
-        <div className="quality-live-strip__telemetry"><span>{activity?.throughputPerHour ? `${activity.throughputPerHour.toFixed(1)} per uur` : "Tempo wordt berekend"}</span><small>{activity?.freshnessSeconds != null ? `${activity.freshnessSeconds}s geleden` : "Geen live signaal"}</small></div>
+        <div className="quality-live-strip__progress"><progress aria-label="Voortgang kwaliteitsaudit" max={100} value={activity?.percent ?? undefined} /><strong>{activity?.percent == null ? "—" : `${activity.percent}%`}</strong></div>
+        <div className="quality-live-strip__telemetry"><span>{activity?.throughputPerHour ? `${formatScore(activity.throughputPerHour, 1)} per uur` : "Tempo wordt berekend"}</span><small>{activity?.freshnessSeconds != null ? `${activity.freshnessSeconds}s geleden` : "Geen live signaal"}</small></div>
       </section>
       </details>
     </div>

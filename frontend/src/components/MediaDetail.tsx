@@ -1,10 +1,11 @@
 import { useEffect, useId, useState } from "react";
 
+import { useMediaOutcome } from "../hooks/useMediaOutcome";
 import { toArtworkProxyUrl } from "../lib/artwork";
-import { formatBytes, formatDateTime, formatTitleCase, toInitials, formatCodec } from "../lib/formatters";
+import { formatBytes, formatDateTime, formatTitleCase, formatCodec } from "../lib/formatters";
 import { ownReasons } from "../lib/priorityReasons";
 import type { DashboardItem } from "../lib/types";
-import { Artwork } from "./Artwork";
+import { Artwork, DetailPoster } from "./Artwork";
 import { LedgerEvidence } from "./LedgerEvidence";
 import { MediaTimeline } from "./MediaTimeline";
 import { MediaEvidenceHeader } from "./MediaEvidenceHeader";
@@ -14,6 +15,8 @@ import { getSegmentedPanelId, getSegmentedTabId, SegmentedTabs } from "./Segment
 type MediaDetailProps = {
   item: DashboardItem | null;
   onOpenQuality?: () => void;
+  /** After a local queue decision is stored: read the library and the signal again. */
+  onDecisionSaved?: () => void;
 };
 
 function toConversionReadiness(item: DashboardItem): string {
@@ -59,16 +62,18 @@ const MEDIA_DETAIL_TABS = [
   { label: "Geschiedenis", value: "evidence" },
 ] satisfies Array<{ label: string; value: DetailView }>;
 
-export function MediaDetail({ item, onOpenQuality }: MediaDetailProps) {
+export function MediaDetail({ item, onDecisionSaved, onOpenQuality }: MediaDetailProps) {
   const [activeView, setActiveView] = useState<DetailView>("details");
   const tabSetId = useId();
-  const posterUrl = toArtworkProxyUrl(item?.posterUrl, "detail");
   // The status pill and the readiness line already say what the codec status means; a reason that only restates
   // it is left out (an AV1 file needs no conversion, a known codec other than AV1 may be smaller, an unknown one needs a check).
   const priorityReasons = ownReasons(item?.status, item?.priorityReasons);
   // The hero shows the first reasons; the Besluit tab lists only the ones the hero does not show.
   const heroReasons = priorityReasons.slice(0, HERO_REASONS);
   const moreReasons = priorityReasons.slice(HERO_REASONS);
+  // Hybride v3: what the conversion of this file proved, from its bewijsdossier; nothing is shown that is not measured.
+  const outcome = useMediaOutcome(item?.id);
+  const art = item ? toArtworkProxyUrl(item.backdropUrl ?? item.posterUrl, "detail") : null;
 
   useEffect(() => {
     setActiveView("details");
@@ -79,10 +84,11 @@ export function MediaDetail({ item, onOpenQuality }: MediaDetailProps) {
       {item ? (
         <div className="detail-stack">
           <header className="detail-hero detail-hero--wide">
-            <div className="detail-hero__artwork" aria-hidden="true"><Artwork fallback="" src={toArtworkProxyUrl(item.backdropUrl ?? item.posterUrl, "detail")} /></div>
-            <div className="detail-poster" aria-hidden="true">
-              <Artwork fallback={toInitials(item.title)} src={posterUrl} />
+            <div className="detail-hero__artwork" aria-hidden="true">
+              {art ? <img alt="" className="detail-hero__glow" src={art} /> : null}
+              <Artwork fallback="" src={art} />
             </div>
+            <DetailPoster title={item.title} url={item.posterUrl} />
             <div className="detail-hero__copy">
               <div className="detail-hero__meta">
                 <span className={`status-pill status-pill--${item.status}`}>{statusLabel(item.status)}</span>
@@ -103,8 +109,16 @@ export function MediaDetail({ item, onOpenQuality }: MediaDetailProps) {
                 </div>
                 <div>
                   <dt>Grootte</dt>
-                  <dd>{formatBytes(item.sizeBytes)}</dd>
+                  <dd>{formatBytes(item.sizeBytes)}{outcome?.sourceBytes && outcome.savingPercent != null ? <small> (was {formatBytes(outcome.sourceBytes)})</small> : null}</dd>
                 </div>
+                {outcome?.savingPercent != null ? <div className="decision-strip__saving">
+                  <dt>Besparing</dt>
+                  <dd>−{outcome.savingPercent}{"\u202f"}%</dd>
+                </div> : null}
+                {outcome?.score != null ? <div className="decision-strip__quality">
+                  <dt>Kwaliteit</dt>
+                  <dd>{(outcome.metric ?? "VMAF").toUpperCase()} {outcome.score.toLocaleString("nl-BE", { maximumFractionDigits: 1 })}{outcome.passed && outcome.streamsPassed !== false ? <span className="decision-strip__verified"> · Geverifieerd</span> : outcome.passed === false ? <span className="decision-strip__failed"> · Afgekeurd</span> : null}</dd>
+                </div> : null}
                 <div>
                   <dt>Resolutie</dt>
                   <dd>{item.resolution ?? "Onbekend"}</dd>
@@ -121,11 +135,14 @@ export function MediaDetail({ item, onOpenQuality }: MediaDetailProps) {
                 <p className="detail-readiness__label">Verwerkingsstatus</p>
                 <p className="detail-readiness__text">{toConversionReadiness(item)}</p>
               </div>
-              {onOpenQuality ? (
-                <button className="detail-quality-action" onClick={onOpenQuality} type="button">
-                  Open kwaliteitsrapport <span aria-hidden="true">→</span>
-                </button>
-              ) : null}
+              <div className="detail-hero__actions">
+                {onOpenQuality ? (
+                  <button className="detail-quality-action" onClick={onOpenQuality} type="button">
+                    Open kwaliteitsrapport
+                  </button>
+                ) : null}
+                <button className="detail-history-action" onClick={() => setActiveView("evidence")} type="button">Geschiedenis</button>
+              </div>
               {heroReasons.length > 0 ? (
                 <div className="decision-reasons" aria-label="Redenen voor prioriteit">
                   {heroReasons.map((reason) => <span key={reason}>{reason}</span>)}
@@ -191,7 +208,7 @@ export function MediaDetail({ item, onOpenQuality }: MediaDetailProps) {
               tabIndex={0}
             >
               {/* The processing status stands in the hero right above, codec and path on Details; none is repeated here. */}
-              <QueueDecisionControl mediaId={item.id} />
+              <QueueDecisionControl mediaId={item.id} onSaved={onDecisionSaved} />
               {moreReasons.length > 0 ? (
                 <ul className="detail-list">{moreReasons.map((reason) => <li key={reason}>{reason}.</li>)}</ul>
               ) : priorityReasons.length > 0 ? null : (

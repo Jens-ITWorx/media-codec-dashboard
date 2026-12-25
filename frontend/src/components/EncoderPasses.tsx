@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { apiFetch, readApiError, readApiJson } from "../lib/auth";
+import { formatScore } from "../lib/formatters";
 
 type Settings = { enabled: boolean; maxGpuPercent: number; nightStartHour: number; nightEndHour: number };
 type PassState = {
@@ -84,8 +85,8 @@ export function EncoderPasses() {
       {error && <p role="alert">{error}</p>}{saved && <p role="status">Opgeslagen. De algemene verwerkingspauze blijft gelden.</p>}
       <ol className="ins-retries__attempts">{state?.recent.map(pass => <li key={pass.external_run_id}>
         <strong>{[pass.title, pass.secondary_title].filter(Boolean).join(" · ") || "Onbekend bestand"}</strong>
-        <span>{kindLabels[pass.kind]}{pass.gpu_percent !== null ? ` · GPU had ${pass.gpu_percent.toFixed(0)}% nodig` : ""}
-          {pass.output_size_bytes !== null && pass.outcome === "converted" ? ` · ${(100 - 100 * pass.output_size_bytes / pass.source_size_bytes).toFixed(1)}% besparing` : ""}</span>
+        <span>{kindLabels[pass.kind]}{pass.gpu_percent !== null ? ` · GPU had ${formatScore(pass.gpu_percent, 0)}% nodig` : ""}
+          {pass.output_size_bytes !== null && pass.outcome === "converted" ? ` · ${formatScore(100 - 100 * pass.output_size_bytes / pass.source_size_bytes, 1)}% besparing` : ""}</span>
         <span>{pass.outcome ? outcomeLabels[pass.outcome] ?? pass.outcome : statusLabels[pass.status] ?? pass.status}</span>
       </li>)}</ol>
     </div>

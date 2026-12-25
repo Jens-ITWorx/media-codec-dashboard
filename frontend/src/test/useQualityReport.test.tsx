@@ -154,3 +154,46 @@ describe("useQualityReport live status", () => {
     }));
   });
 });
+
+describe("useQualityReport page and title count", () => {
+  it("keeps the current page when a file is selected, and resets the title count when the filters change", async () => {
+    fetchQualityReportMock.mockResolvedValue(availablePayload);
+    const { result, rerender } = renderHook(({ selection, selectedId }) => useQualityReport({ enabled: true, filters: selection, selectedId }),
+      { initialProps: { selection: filters, selectedId: null as string | null } });
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await result.current.loadMoreCollections(); });
+    const grown = result.current.collectionLimit;
+    expect(grown).toBeGreaterThan(result.current.collectionStep);
+    await act(async () => { await result.current.goToPage(3); });
+    expect(result.current.page).toBe(3);
+
+    rerender({ selection: filters, selectedId: "abcdefabcdefabcdefab" });
+    await act(async () => { await Promise.resolve(); });
+    const selectedCall = fetchQualityReportMock.mock.calls.at(-1)![0];
+    expect(selectedCall).toMatchObject({ selectedId: "abcdefabcdefabcdefab", offset: 3 * selectedCall.limit!, collectionLimit: grown });
+    expect(result.current.page).toBe(3);
+
+    rerender({ selection: { ...filters, codec: "h264" }, selectedId: "abcdefabcdefabcdefab" });
+    await act(async () => { await Promise.resolve(); });
+    const filteredCall = fetchQualityReportMock.mock.calls.at(-1)![0];
+    expect(filteredCall).toMatchObject({ offset: 0, collectionLimit: result.current.collectionStep });
+    expect(result.current.page).toBe(0);
+    expect(result.current.collectionLimit).toBe(result.current.collectionStep);
+  });
+});
+
+describe("useQualityReport after a failed filter load", () => {
+  it("asks page 1 of the new filters when a file is selected before they ever loaded", async () => {
+    fetchQualityReportMock.mockResolvedValue(availablePayload);
+    const { result, rerender } = renderHook(({ selection, selectedId }) => useQualityReport({ enabled: true, filters: selection, selectedId }),
+      { initialProps: { selection: filters, selectedId: null as string | null } });
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await result.current.goToPage(4); });
+    fetchQualityReportMock.mockRejectedValueOnce(new Error("offline"));
+    rerender({ selection: { ...filters, codec: "h264" }, selectedId: null });
+    await act(async () => { await Promise.resolve(); });
+    rerender({ selection: { ...filters, codec: "h264" }, selectedId: "abcdefabcdefabcdefab" });
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchQualityReportMock.mock.calls.at(-1)![0]).toMatchObject({ offset: 0, selectedId: "abcdefabcdefabcdefab" });
+  });
+});

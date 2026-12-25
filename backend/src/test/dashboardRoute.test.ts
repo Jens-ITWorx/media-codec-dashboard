@@ -232,8 +232,8 @@ describe("server module composition", () => {
       },
     ]);
 
-    expect(pruneSourceRecords("sonarr", retainedExternalIds)).toBe(1);
-    expect(pruneSourceRecords("sonarr", retainedExternalIds)).toBe(0);
+    expect(pruneSourceRecords("sonarr", retainedExternalIds)).toEqual({ removed: 1, kept: 0 });
+    expect(pruneSourceRecords("sonarr", retainedExternalIds)).toEqual({ removed: 0, kept: 0 });
 
     const records = mediaRepository.listAll();
 
@@ -965,7 +965,7 @@ describe("full sync service", () => {
       lastImportedAt: "2026-07-09T18:59:00.000Z",
     };
     const upsertMany = vi.fn().mockReturnValue(0);
-    const pruneSourceRecords = vi.fn().mockReturnValue(0);
+    const pruneSourceRecords = vi.fn().mockReturnValue({ removed: 0, kept: 0 });
     const onMediaChanged = vi.fn();
     const save = vi.fn();
     const service = createFullSyncService({
@@ -1041,7 +1041,7 @@ describe("full sync service", () => {
       lastImportedAt: "2026-07-09T18:58:00.000Z",
     };
     const upsertMany = vi.fn().mockReturnValue(2);
-    const pruneSourceRecords = vi.fn().mockReturnValue(0);
+    const pruneSourceRecords = vi.fn().mockReturnValue({ removed: 0, kept: 0 });
     const onMediaChanged = vi.fn();
     const service = createFullSyncService({
       sonarrClient: {
@@ -1110,7 +1110,7 @@ describe("full sync service", () => {
     });
     const pruneSourceRecords = vi.fn((source: "sonarr" | "radarr") => {
       if (source === "radarr") throw new Error("Radarr prune failed");
-      return 0;
+      return { removed: 0, kept: 0 };
     });
     const save = vi.fn();
     const service = createFullSyncService({

@@ -80,8 +80,11 @@ describe("panels in Inzichten poll only while the tab is visible", () => {
     await advance(120_000);
     expect(apiFetch).toHaveBeenCalledTimes(1);
     hidden = false;
-    await advance(30_000);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
     expect(apiFetch).toHaveBeenCalledTimes(2);
+    await advance(30_000);
+    expect(apiFetch).toHaveBeenCalledTimes(3);
   });
 
   it("Automatisch kwaliteit verbeteren", async () => {
@@ -94,8 +97,11 @@ describe("panels in Inzichten poll only while the tab is visible", () => {
     await advance(60_000);
     expect(apiFetch).toHaveBeenCalledTimes(1);
     hidden = false;
-    await advance(15_000);
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
     expect(apiFetch).toHaveBeenCalledTimes(2);
+    await advance(15_000);
+    expect(apiFetch).toHaveBeenCalledTimes(3);
   });
 
   it("does not start a second request while the first one still runs", async () => {

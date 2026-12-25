@@ -25,8 +25,8 @@ async function settle(): Promise<void> {
   for (let turn = 0; turn < 3; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/** A group link is named by its label and its status: "Bronnen & events (3 wachtend)". */
-const group = (label: string): RegExp => new RegExp(`^${label} [(].+[)]$`);
+/** A group link is named by its label and its status: "Imports (3 wachtend)". */
+const group = (label: string): RegExp => new RegExp(`^${label}(?: [(].+[)])?$`);
 
 async function follow(name: string): Promise<void> {
   fireEvent.click(screen.getByRole("link", { name: group(name) }));
@@ -110,14 +110,14 @@ describe("SettingsWorkspace hash navigation", () => {
     ["sources", "Bronnen"],
     ["webhook-endpoints", "Webhook-endpoints"],
     ["webhook-activity", "Webhookactiviteit"],
-  ])("maps the legacy #%s anchor to Bronnen & events", async (legacyHash, heading) => {
+  ])("maps the legacy #%s anchor to Imports", async (legacyHash, heading) => {
     window.history.replaceState({}, "", `/settings#${legacyHash}`);
 
     renderSettings();
 
-    expect(screen.getByRole("link", { name: group("Bronnen & events") })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: group("Imports") })).toHaveAttribute("aria-current", "page");
     expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Mijn apparaten" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Apparaten" })).not.toBeInTheDocument();
     // The old anchor still exists as an id on its part of the group.
     expect(document.getElementById(legacyHash)).toContainElement(screen.getByRole("heading", { name: heading }));
   });
@@ -131,17 +131,17 @@ describe("SettingsWorkspace hash navigation", () => {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
 
     expect(await screen.findByText("Lazy operations console content")).toBeVisible();
-    expect(screen.getByRole("link", { name: group(section === "operations" ? "Beheer & herstel" : "Meldingen") })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: group(section === "operations" ? "Beheer en herstel" : "Meldingen") })).toHaveAttribute("aria-current", "page");
   });
 
   it.each([
-    ["devices", "Apparaten", "Mijn apparaten"],
+    ["devices", "Apparaten", "Apparaten"],
     ["automation", "Automatisering", "Automatisering"],
-    ["preferences", "Weergave", "Weergave op dit apparaat"],
-    ["integrations", "Verbindingen", "Verbindingen en kwaliteitsflows"],
-    ["source-monitoring", "Bronnen & events", "Bronnen & events"],
+    ["preferences", "Weergave", "Weergave"],
+    ["integrations", "Verbindingen", "Verbindingen"],
+    ["source-monitoring", "Imports", "Imports"],
     ["notifications", "Meldingen", "Meldingen"],
-    ["operations", "Beheer & herstel", "Beheer & herstel"],
+    ["operations", "Beheer en herstel", "Beheer en herstel"],
   ])("opens the group of #%s and no other", (hash, link, heading) => {
     window.history.replaceState({}, "", `/settings#${hash}`);
 
@@ -192,7 +192,7 @@ describe("SettingsWorkspace screen", () => {
     const onRefresh = vi.fn();
     const view = renderSettings({ onRefresh });
 
-    fireEvent.click(screen.getByRole("button", { name: "Nu vernieuwen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vernieuwen" }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
 
     view.unmount();
@@ -200,37 +200,54 @@ describe("SettingsWorkspace screen", () => {
     expect(screen.getByRole("button", { name: "Vernieuwen…" })).toBeDisabled();
   });
 
-  it("lists the seven existing groups as links with their status", () => {
+  it("lists the seven groups as links, with a status only where there is something to look at", () => {
     renderSettings({ operations: { ...operations, webhooks: { ...operations.webhooks, pending: 3 } }, platformHealth: "attention" });
 
     const nav = screen.getByRole("navigation", { name: "Instellingensecties" });
     const links = within(nav).getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual(["#devices", "#automation", "#preferences", "#integrations", "#source-monitoring", "#notifications", "#operations"]);
     // The status is part of the accessible name: a screen reader hears "3 wachtend" with the group, not only the label.
-    expect(links.map((link) => link.getAttribute("aria-label"))).toEqual(["Apparaten (HDR10 / HDR10+)", "Automatisering (Veilige toelating)", "Weergave (Lokaal bewaard)", "Verbindingen (Aandacht nodig)", "Bronnen & events (3 wachtend)", "Meldingen (Open gebeurtenissen)", "Beheer & herstel (Veilig begrensd)"]);
-    expect(within(nav).getByRole("link", { name: "Bronnen & events (3 wachtend)" })).toHaveAttribute("href", "#source-monitoring");
-    // The explanation stays visible text and is left out of the name.
-    expect(within(nav).getByRole("link", { name: "Automatisering (Veilige toelating)" })).toHaveTextContent("Toelating, capaciteit, tijdvensters en herhalingen.");
+    expect(links.map((link) => link.getAttribute("aria-label") ?? link.textContent)).toEqual(["Apparaten", "Automatisering", "Weergave", "Verbindingen (Aandacht nodig)", "Imports (3 wachtend)", "Meldingen", "Beheer en herstel"]);
     expect(within(nav).getByText("3 wachtend")).toBeInTheDocument();
     expect(within(nav).getByText("Aandacht nodig")).toBeInTheDocument();
-    expect(within(nav).getByText("Veilig begrensd")).toBeInTheDocument();
-    expect(within(nav).getByText("Toelating, capaciteit, tijdvensters en herhalingen.")).toBeInTheDocument();
+  });
+
+  it("leaves the list quiet when everything is in order", () => {
+    renderSettings({ operations: { ...operations, webhooks: { ...operations.webhooks, pending: 0 } }, platformHealth: "ready" });
+
+    const nav = screen.getByRole("navigation", { name: "Instellingensecties" });
+    expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual(["Apparaten", "Automatisering", "Weergave", "Verbindingen", "Imports", "Meldingen", "Beheer en herstel"]);
+    expect(nav.querySelector(".ins-nav__status")).toBeNull();
+  });
+
+  it("has the seven parts of De plank, on the anchors they always had, with waiting events and attention in view", () => {
+    renderSettings({ operations: { ...operations, webhooks: { ...operations.webhooks, pending: 3 } }, platformHealth: "attention" });
+
+    const nav = screen.getByRole("navigation", { name: "Instellingensecties" });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((link) => link.querySelector(".ins-nav__name")?.textContent)).toEqual(["Apparaten", "Automatisering", "Weergave", "Verbindingen", "Imports", "Meldingen", "Beheer en herstel"]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["#devices", "#automation", "#preferences", "#integrations", "#source-monitoring", "#notifications", "#operations"]);
+    // What asks for a look stays in the list itself, as words, not only inside the chosen part.
+    expect(within(links[4]!).getByText("3 wachtend")).toBeVisible();
+    expect(within(links[3]!).getByText("Aandacht nodig")).toBeVisible();
+    // Each part says in one line what it is for, under its name.
+    expect(screen.getByRole("heading", { level: 2, name: "Apparaten" }).closest(".ins-group__head")).toHaveTextContent("Dolby Vision");
   });
 
   it("switches the group when a link in the list is chosen", async () => {
     renderSettings();
 
-    expect(screen.getByRole("heading", { name: "Mijn apparaten" })).toBeVisible();
-    await follow("Bronnen & events");
+    expect(screen.getByRole("heading", { name: "Apparaten" })).toBeVisible();
+    await follow("Imports");
 
-    expect(screen.getByRole("link", { name: group("Bronnen & events") })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: group("Imports") })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { name: "Runtimeprofiel" })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Mijn apparaten" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Apparaten" })).not.toBeInTheDocument();
 
     await follow("Weergave");
     // The list is made of real anchor links: the address follows, so back, forward and a shared link keep working.
     expect(window.location.hash).toBe("#preferences");
-    expect(screen.getByRole("heading", { level: 2, name: "Weergave op dit apparaat" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 2, name: "Weergave" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Standaard herstellen" })).toBeVisible();
   });
 
@@ -253,10 +270,10 @@ describe("SettingsWorkspace screen", () => {
     renderSettings();
 
     expect(screen.queryByText("Lazy operations console content")).not.toBeInTheDocument();
-    await follow("Bronnen & events");
+    await follow("Imports");
     expect(screen.queryByText("Lazy operations console content")).not.toBeInTheDocument();
 
-    await follow("Beheer & herstel");
+    await follow("Beheer en herstel");
     expect(await screen.findByText("Lazy operations console content")).toBeVisible();
     const gate = document.getElementById("operations") as HTMLDetailsElement;
     expect(gate.tagName).toBe("DETAILS");
@@ -291,7 +308,7 @@ describe("SettingsWorkspace sources and events", () => {
       },
     });
 
-    expect(screen.getByRole("heading", { level: 2, name: "Bronnen & events" })).toBeVisible();
+    expect(screen.getByRole("heading", { level: 2, name: "Imports" })).toBeVisible();
     // The parts stand in the order the screen always showed them; the markup now carries that order itself.
     expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Bronnen", "Runtimeprofiel", "Webhook-endpoints", "Webhookactiviteit"]);
     expect(screen.getByText("15 sec fallback-poll")).toBeInTheDocument();

@@ -225,6 +225,7 @@ describe("automatic Tdarr delivery recovery", () => {
       return dispatchCount === 1;
     });
     const qualityRetries = {
+      offerFailedReplacements: () => 0,
       candidates: vi.fn(() => retryRows),
       dispatch,
       releaseDispatch: vi.fn(() => true),
@@ -275,7 +276,7 @@ describe("automatic Tdarr delivery recovery", () => {
       libraryId: "movies", libraryName: "Movies", indexed: true, tdarrDecision: null };
     const client = connectedClient([target]);
     const dispatch = vi.fn(() => true); const releaseDispatch = vi.fn(() => true);
-    const qualityRetries = { candidates: vi.fn(() => [{ media_id: 1, external_run_id: runId }]), dispatch, releaseDispatch, delivery: vi.fn() } as unknown as QualityRetryService;
+    const qualityRetries = { offerFailedReplacements: () => 0, candidates: vi.fn(() => [{ media_id: 1, external_run_id: runId }]), dispatch, releaseDispatch, delivery: vi.fn() } as unknown as QualityRetryService;
     const bind = vi.fn(() => { if (bindingFails) throw new Error("binding unavailable"); });
     const service = createTdarrAutomationService({ enabled: true, intervalMs: 60000, batchSize: 1, maxActive: 1, client,
       queueService: { recordSubmission: vi.fn(), refreshActive: vi.fn(), list: vi.fn(() => []) }, qualityRetries, recoveryProgress: { bind },

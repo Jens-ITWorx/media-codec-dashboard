@@ -10,7 +10,18 @@ type RouteRequest = {
 type DataRequest = RouteRequest & { data: unknown };
 type LibraryRequest = DataRequest & { previousData: unknown };
 
-export function getAppRouteState(route: DashboardRoute, requests: {
+/**
+ * The loading, error and refresh state of the open route. "Vernieuwen" refreshes the route's own data and, on every
+ * route, the sources of the signal the strip, the sentence and Te doen show (`signal`: quality, live, source problems).
+ */
+export function getAppRouteState(route: DashboardRoute, requests: Parameters<typeof getOwnRouteState>[1] & {
+  signal: { refresh: () => Promise<unknown> };
+}, hasSettingsData: boolean): RouteRequest & { hasData: boolean } {
+  const own = getOwnRouteState(route, requests, hasSettingsData);
+  return { ...own, refresh: async () => { await Promise.all([own.refresh(), requests.signal.refresh()]); } };
+}
+
+function getOwnRouteState(route: DashboardRoute, requests: {
   codecLab: DataRequest;
   films: LibraryRequest;
   ledger: DataRequest;
@@ -35,6 +46,8 @@ export function getAppRouteState(route: DashboardRoute, requests: {
       return { ...requests[route], hasData: requests[route].data !== null };
     case "processing":
       return { ...requests.qualityControl, hasData: requests.qualityControl.data !== null };
+    // De wand reads and retries its own data; the header refreshes the shell and the signal meanwhile.
+    case "library":
     case "settings":
       return { ...requests.settings, hasData: hasSettingsData };
     case "ledger":

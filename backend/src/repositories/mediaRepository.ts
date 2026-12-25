@@ -280,6 +280,7 @@ function buildWhereClause(options: MediaQueryOptions): {
       ) LIKE @search
     `);
     params.search = `%${search}%`;
+    params.searchPrefix = `${search}%`;
   }
 
   return {
@@ -287,6 +288,9 @@ function buildWhereClause(options: MediaQueryOptions): {
     whereSql: clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "",
   };
 }
+
+/** A search finds a title by its own name before it finds one by a path, profile or codec that mentions the words. */
+const TITLE_MATCH_RANK_SQL = "CASE WHEN LOWER(title) LIKE @searchPrefix THEN 0 WHEN LOWER(title) LIKE @search THEN 1 ELSE 2 END";
 
 function toOrderSql(order: MediaQueryOrder = "default", sort: MediaSort = "default", direction: "asc" | "desc" = "asc"): string {
   const sqlDirection = direction === "desc" ? "DESC" : "ASC";
@@ -558,7 +562,7 @@ export function createMediaRepository(database: DatabaseConnection) {
         SELECT ${getSelectColumns()}
         FROM media_items
         ${whereSql}
-        ${toOrderSql(options.order, options.sort, options.direction)}
+        ${params.search ? toOrderSql(options.order, options.sort, options.direction).replace(/^ORDER BY /, `ORDER BY ${TITLE_MATCH_RANK_SQL}, `) : toOrderSql(options.order, options.sort, options.direction)}
         ${limitSql}
       `);
 

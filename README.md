@@ -12,6 +12,8 @@ Media Fidelity Control, available in the **Media Codec Dashboard** repository, t
 
 The screenshots use fictional media and queue data in the current Dutch-language interface.
 
+<!-- Screenshots: replaced with De plank images after the visual sweep of the redesign (task 11, step 4). -->
+
 ### Assess the source
 
 Open a media record from **Bibliotheek** to inspect its codec, resolution, source size and file details. Use that information with **Kwaliteit** to decide whether to preserve the source, look for a better one or consider re-encoding.
@@ -40,6 +42,8 @@ Use **Resultaten** and the history of an individual file to review its processin
 | **Instellingen** (Settings) | Integrations, security posture, notifications and backups | Every mutation requires an authenticated session and CSRF protection |
 
 The interface is in Dutch, works on desktop and mobile, and explains *why* an item is blocked, ready, processing, preserved or verified instead of only showing codec counts.
+
+Its look is called *De plank* (the shelf): every file is a spine on a shelf and the width of the spine is the real file size, on one scale per shelf. A conversion leaves open space where the file shrank; a striped spine is an estimate until the quality and stream checks have passed. One type family (Archivo, shipped with the app), a light wall with ink by default, and a dark variant and high contrast under **Instellingen › Weergave**. Choosing a spine fills a fixed block under the shelf; nothing slides over the page. What blocks processing is always shown in words under the top bar.
 
 Other highlights:
 
@@ -87,9 +91,27 @@ API keys are always read from files (`*_API_KEY_FILE`), never from plain environ
 
 ## Deployment with Docker Compose
 
-1. Copy the [example environment file](.env.example) to `.env` in the deployment directory.
+1. Copy the [example environment file](.env.example) to `.env` in the deployment directory. Its defaults are for local development, so change these values for the container:
+
+   ```dotenv
+   APP_ENV=production
+   PORT=1211
+   LISTEN_HOST=0.0.0.0
+   PUBLIC_BASE_URL=https://media.example.invalid
+   TRUST_PROXY_HOPS=1
+   SQLITE_PATH=/app/data/media-codec-dashboard.db
+   BACKUP_DIR=/app/data/backups
+   ARTWORK_CACHE_DIR=/app/data/artwork-cache
+   QUALITY_REPORT_PATH=/app/data/quality-audit/library-quality-audit.json
+   SONARR_API_KEY_FILE=/run/secrets/sonarr_api_key
+   RADARR_API_KEY_FILE=/run/secrets/radarr_api_key
+   APP_ACCESS_TOKEN_FILE=/run/secrets/app_access_token
+   WEBHOOK_SHARED_SECRET_FILE=/run/secrets/webhook_shared_secret
+   ```
+
+   Then set the service URLs and the `*_HOST_DIR` paths of your host.
 2. Create the secret files in `secrets/` (`sonarr_api_key`, `radarr_api_key`, `app_access_token`, `webhook_shared_secret`). Generate tokens with `openssl rand -base64 32`.
-3. Make `data/` writable for uid/gid `1000`; the hardened container runs as that user.
+3. Make the data directory (`APP_DATA_HOST_DIR`) writable for uid/gid `1000`; the hardened container runs as that user.
 4. For Tdarr callbacks, create the external network named by `MEDIA_CONTROL_NETWORK` (default `media-codec-control`) and attach the dashboard and the Tdarr containers. See [docs/TDARR_NETWORKING.md](docs/TDARR_NETWORKING.md).
 5. Start the stack with `docker compose up -d --build`.
 
@@ -173,3 +195,19 @@ docs/                        Guides and contracts (see below)
 ## License
 
 Media Codec Dashboard is free software, licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (`AGPL-3.0-or-later`). If you run a modified version as a network service, you must offer its users the corresponding source code. See [docs/LICENSING.md](docs/LICENSING.md) for the reasoning and for third-party material.
+
+## Optional private inference gateway
+
+For a server on an isolated internal network, set both server-only variables
+`ITWORX_AI_URL=http://itworx-ai-gateway:8080` and `ITWORX_AI_TOKEN` (a dedicated
+secret restricted to the configured capabilities). Keep the existing AI feature enabled.
+In production, mounting a dedicated read-only /run/secrets/itworx-ai.token
+selects the private gateway without environment variables. Remove the mounted
+token and restart to disable this option. Only corpus advice for groups of at
+least five samples uses public.text@1. At most 24 groups are projected to a
+fixed codec label, sample count and rounded success and savings percentages.
+Single-item analysis and all free text stay on local.text@1.
+Never expose these settings in a frontend build. The gateway handles local
+ModelForge inference. Free text and private evidence are ineligible for public
+routing. Incomplete configuration fails closed. Remove both variables and
+restart to restore the previous provider. Test with synthetic input first.

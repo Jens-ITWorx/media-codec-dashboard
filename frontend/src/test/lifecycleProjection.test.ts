@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { getLibraryLifecycleProjection, getLifecycleProjection } from "../lib/lifecycleProjection";
+import { getCurrentDecisionCount, getLibraryLifecycleProjection, getLifecycleProjection } from "../lib/lifecycleProjection";
 import type { LiveOperations, QualityControlWorkspace } from "../lib/types";
 
 const data: QualityControlWorkspace = {
@@ -98,6 +98,16 @@ describe("lifecycle projection", () => {
       ...current.tdarr!, queue: [queueItem(1, "queued"), queueItem(2, "unknown")],
     } }));
 
-    expect(stages.find((stage) => stage.id === "queue")).toMatchObject({ count: 1, state: "unknown" });
+    // One row of unknown status makes the whole queue count unknown: not 1, and certainly not 0.
+    expect(stages.find((stage) => stage.id === "queue")).toMatchObject({ count: null, state: "unknown" });
+  });
+});
+
+describe("current decision count", () => {
+  it("is the count only while the quality read is current, like Overzicht and Kwaliteit", () => {
+    const quality = { summary: { states: { "source-review": 5, exception: 1, "qc-failed": 2 } } } as never;
+    expect(getCurrentDecisionCount(quality, false)).toBe(8);
+    expect(getCurrentDecisionCount(quality, true)).toBeNull();
+    expect(getCurrentDecisionCount(null, false)).toBeNull();
   });
 });

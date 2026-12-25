@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useVisiblePolling } from "../hooks/useVisiblePolling";
 import { apiFailureMessage, apiFetch, readApiJson } from "../lib/auth";
 import { fetchQualitySelection } from "../lib/api";
-import { countWords, formatBinaryBytes, formatBytes, formatCount, formatDateTime, titleWithEpisode, formatCodec } from "../lib/formatters";
+import { countWords, formatBinaryBytes, formatBytes, formatCount, formatDateTime, formatFreeStorage, titleWithEpisode, formatCodec } from "../lib/formatters";
 import { formatUnknownCount, getTdarrLiveCounts } from "../lib/tdarrStatus";
 import { VerifiedCompletionAction } from "./VerifiedCompletionAction";
 import type { QualityControlItem, QualityPilotSelection, TdarrQueueItem, TdarrWorkspace } from "../lib/types";
@@ -97,6 +98,14 @@ function primaryStatus(workspace: OperationalTdarrWorkspace | null): PrimaryStat
       tone: "warning",
     };
   }
+  if (workspace.automation?.lastErrorCode === "gpu" && workspace.operationalStatus !== "action-required") {
+    return {
+      eyebrow: "Wacht even",
+      title: "Omzettingen wachten op de grafische kaart",
+      description: "Andere programma's houden haar geheugen bezet. Zodra er genoeg vrij is, gaat de werkvoorraad vanzelf verder.",
+      tone: "warning",
+    };
+  }
   if (workspace.automation?.lastError || workspace.operationalStatus === "action-required") {
     return {
       eyebrow: "Actie nodig",
@@ -124,8 +133,10 @@ function primaryStatus(workspace: OperationalTdarrWorkspace | null): PrimaryStat
   };
 }
 
-export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }: { ready: QualityControlItem[]; initialReportIds?: string[] }) {
+/** `onMutated` asks the signal (strip, sentence, Te doen) to be read again after a confirmed handoff, reconciliation or queue refresh. */
+export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS, onMutated }: { ready: QualityControlItem[]; initialReportIds?: string[]; onMutated?: () => void }) {
   const [workspace, setWorkspace] = useState<OperationalTdarrWorkspace | null>(null);
+  const workspaceRead = useRef(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [preview, setPreview] = useState<Preview | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -135,15 +146,23 @@ export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }
   const [qualitySelection, setQualitySelection] = useState<QualityPilotSelection | null>(null);
   const [selectionLoading, setSelectionLoading] = useState(initialReportIds.length > 0);
 
-  async function loadConnection(signal?: AbortSignal, background = false) {
+  /** Resolves false when the read failed, so a background poll can back off. */
+  async function loadConnection(signal?: AbortSignal, background = false): Promise<boolean> {
     if (!background) setBusy("connect");
+    // Every write of the workspace takes a new number: an older read that answers late never overwrites a newer one.
+    const read = ++workspaceRead.current;
     try {
       const response = await apiFetch("/api/operations/tdarr", { signal });
       if (!response.ok) throw new Error(apiFailureMessage(response, "De Tdarr-koppeling kon niet worden gecontroleerd"));
-      setWorkspace(await readApiJson<OperationalTdarrWorkspace>(response, "De Tdarr-koppeling kon niet worden gecontroleerd"));
+      const next = await readApiJson<OperationalTdarrWorkspace>(response, "De Tdarr-koppeling kon niet worden gecontroleerd");
+      if (read === workspaceRead.current) setWorkspace(next);
+      return true;
     } catch (error) {
-      if (signal?.aborted) return;
+      if (signal?.aborted) return false;
+      // A failed background read keeps the last answer and does not replace the panel's own message.
+      if (background) return false;
       setMessage({ text: error instanceof Error ? error.message : "De Tdarr-verbindingscontrole is mislukt.", tone: "error" });
+      return false;
     } finally {
       if (!signal?.aborted && !background) setBusy(null);
     }
@@ -154,6 +173,11 @@ export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }
     void loadConnection(controller.signal);
     return () => controller.abort();
   }, []);
+  // Keep the counts in step with the stage strip; never while an action of this panel is running.
+  useVisiblePolling(async () => {
+    if (busy) return;
+    if (!(await loadConnection(undefined, true))) throw new Error("Tdarr-status onbekend");
+  }, { enabled: true, intervalMs: 15_000, maxIntervalMs: 60_000 });
 
   useEffect(() => {
     if (initialReportIds.length === 0) {
@@ -251,6 +275,7 @@ export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }
       setPreview(null);
       setConfirmed(false);
       setIndeterminateBatchId(null);
+      onMutated?.();
       await loadConnection();
     } catch (error) {
       setMessage({ text: error instanceof Error ? error.message : "Verzenden naar Tdarr is mislukt.", tone: "error" });
@@ -279,6 +304,7 @@ export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }
         tone: payload.trackingWarning ? "warning" : "success",
       });
       setIndeterminateBatchId(null);
+      onMutated?.();
       if (outcome === "DELIVERED") await loadConnection();
     } catch (error) {
       setMessage({ text: error instanceof Error ? error.message : "De overdrachtsstatus kon niet worden verzoend.", tone: "error" });
@@ -294,7 +320,9 @@ export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }
       const response = await apiFetch("/api/operations/tdarr/refresh", { method: "POST" });
       const payload = await readApiJson<OperationalTdarrWorkspace & { error?: string }>(response, "De Tdarr-wachtrij gaf geen bruikbaar antwoord");
       if (!response.ok) throw new Error(payload.error ?? "Vernieuwen van de wachtrij is mislukt.");
+      workspaceRead.current += 1;
       setWorkspace(payload);
+      onMutated?.();
     } catch (error) {
       setMessage({ text: error instanceof Error ? error.message : "Vernieuwen van de wachtrij is mislukt.", tone: "error" });
     } finally {
@@ -309,8 +337,6 @@ export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }
   const queue = tdarrCounts.reachable ? workspace?.queue ?? [] : [];
   const activeQueue = queueStatusUnknown ? null : queue.filter((item) => !["completed", "failed"].includes(item.status)).length;
   const queuedCount = tdarrCounts.queued;
-  const processingCount = tdarrCounts.processing;
-  const nodeProcessingCount = tdarrCounts.reachable ? nodes.reduce((sum, node) => sum + (node.activeWorkers ?? 0), 0) : null;
   const connectionLabel = !workspace ? "Controleren" : !workspace.configured ? "Niet ingesteld" : workspace.reachable ? "Verbonden" : "Niet beschikbaar";
   const qualityReporting = workspace?.qualityReporting;
   const qualityReady = qualityReporting?.ready === true;
@@ -330,7 +356,7 @@ export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }
     ? "Status onbekend"
     : storage?.availableBytes == null
     ? "Nog niet gemeten"
-    : `${formatBytes(storage.availableBytes)} vrij${storageFloorLabel ? ` · ${storageFloorLabel}${batchReserveLabel}` : ""}`;
+    : `${formatFreeStorage({ ...storage, availableBytes: storage.availableBytes })}${storageFloorLabel ? ` · ${storageFloorLabel}${batchReserveLabel}` : ""}`;
 
   return (
     <section className="tdarr-control" aria-labelledby="tdarr-control-title">
@@ -357,7 +383,7 @@ export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }
         <dl className="tdarr-primary-status__metrics">
           <div><dt>Klaar</dt><dd>{automation ? formatCount(automation.pendingReady) : queueStatusUnknown ? "—" : formatCount(candidates.length)}</dd><small>wacht op toelating</small></div>
           <div><dt>In wachtrij</dt><dd>{formatUnknownCount(queuedCount)}</dd><small>platformtaken</small></div>
-          <div><dt>Bezig</dt><dd>{formatUnknownCount(processingCount == null ? null : processingCount || nodeProcessingCount || 0)}</dd><small>actieve verwerking</small></div>
+          <div><dt>Bezig</dt><dd>{formatUnknownCount(tdarrCounts.transcoding)}</dd><small>actieve verwerking</small></div>
           <div><dt>Vrije buffer</dt><dd>{availableSlots == null ? "–" : formatCount(availableSlots)}</dd><small>{storageLabel}</small></div>
         </dl>
       </section>
@@ -414,7 +440,7 @@ export function TdarrControlPanel({ ready, initialReportIds = EMPTY_REPORT_IDS }
                   <div><strong>{titleWithEpisode(item.title, item.sourcePath)}</strong><small>{item.tdarrLibraryName} · {item.failureCause?.summary ?? item.tdarrStatus ?? "Eerste statuscontrole afwachten"}</small></div>
                   <time dateTime={item.lastCheckedAt ?? item.submittedAt}>{formatDateTime(item.lastCheckedAt ?? item.submittedAt)}</time>
                   {item.error ? <p>{item.error}</p> : null}
-                  {item.terminalOutcome === "failed" && item.status === "failed" && !item.laterOutcome ? <VerifiedCompletionAction queueItemId={item.id} onApplied={() => void loadConnection(undefined, true)} /> : null}
+                  {item.terminalOutcome === "failed" && item.status === "failed" && !item.laterOutcome ? <VerifiedCompletionAction queueItemId={item.id} onApplied={() => { void loadConnection(undefined, true); onMutated?.(); }} /> : null}
                 </article>
               );
             })}

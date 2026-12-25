@@ -11,6 +11,7 @@ import type {
   SourceUpgradeRequest,
 } from "../repositories/operationsRepository";
 import type { BackupInfo } from "../services/backupService";
+import type { ProcessingHistory } from "../services/processingHistory";
 import type { QualityRetryService } from "../services/qualityRetryService";
 import type { SourceAutopilotService } from "../services/sourceAutopilotService";
 import type { TdarrAutomationService } from "../services/tdarrAutomationService";
@@ -42,6 +43,7 @@ type OperationsRepository = {
   listSourceUpgradeRequests?: (limit?: number) => SourceUpgradeRequest[];
   reconcileSourceUpgradeRequests?: (detectedAt: string) => number;
   listSourceProblems?: (limit?: number) => SourceProblem[];
+  getUnresolvedConversionTargets?: () => { mediaIds: Set<number>; sourcePaths: Set<string>; tdarrPaths: Set<string> };
 };
 
 export type OperationsRouteDeps = {
@@ -51,6 +53,8 @@ export type OperationsRouteDeps = {
   syncRunning: () => boolean;
   securityPosture: { accessTokenConfigured: boolean; webhookSecretConfigured: boolean; publicBaseUrlConfigured: boolean; tlsConfigured: boolean; reverseProxyConfigured: boolean };
   conversionWebhookUrl?: string | null;
+  /** The last hour of GPU and speed readings (in memory); shown as the processing line. */
+  processingHistory?: ProcessingHistory;
   tdarr?: { client: TdarrClient; queueService: TdarrQueueService; automation?: TdarrAutomationService | null; qualityRetries?: QualityRetryService;
     encoderPasses?: import("../services/encoderPassService").EncoderPassService; recoveryProgress?: import("../services/recoveryProgressService").RecoveryProgressService;
     sourceExists?: RecoverySourceCheck;

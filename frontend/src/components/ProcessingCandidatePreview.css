@@ -4,8 +4,7 @@
    (enforced by designSystemBudget.test.ts). */
 
 .processing-candidate-preview {
-  min-width: 0; margin-block: 0; padding: clamp(1rem, 2vw, 1.5rem); border: 1px solid var(--ds-line); border-radius: var(--ds-radius);
-  background: var(--ds-canvas);
+  min-width: 0; margin: 0;
 }
 .processing-candidate-preview p { margin: .5rem 0; line-height: var(--ds-leading-body); }
 .processing-candidate-preview .candidate-preview-context { color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text); }
@@ -15,11 +14,22 @@
 .processing-candidate-preview li div > span { color: var(--ds-text-muted); margin-top: .25rem; font-size: var(--ds-text-sm); }
 .processing-candidate-preview .candidate-preview-rank { font-variant-numeric: tabular-nums; color: var(--ds-text-muted); }
 .processing-candidate-preview li summary { cursor: pointer; margin-top: .5rem; font-size: var(--ds-text-sm); }
-.processing-candidate-preview button {
-  min-height: 42px; padding: var(--ds-space-2) 14px; background: var(--ds-raised); color: var(--ds-text); border: 1px solid var(--ds-line);
-  border-radius: var(--ds-radius); font: inherit;
-}
 .processing-candidate-preview .candidate-preview-stale {
   padding: var(--ds-space-2) var(--ds-space-3); border: 1px solid var(--ds-warning); border-radius: var(--ds-radius-sm);
   color: var(--ds-text-muted); font-size: var(--ds-text-sm); font-family: var(--ds-font-text);
 }
+
+/* Volgende (De plank): the candidates on a shelf, the chosen one in the block under it. */
+.processing-candidate-preview .candidate-shelf { min-width: 0; margin-block: var(--ds-space-3); }
+.processing-candidate-preview .candidate-pick {
+  display: grid; gap: var(--ds-space-2); min-width: 0;
+  padding: var(--ds-space-3) 0; border-top: 2px solid var(--ds-text);
+}
+.processing-candidate-preview .candidate-pick p { margin: 0; }
+.processing-candidate-preview .candidate-pick__title { font-size: var(--ds-text-md); font-weight: var(--ds-weight-strong); overflow-wrap: anywhere; }
+.processing-candidate-preview .candidate-pick dl { display: grid; gap: var(--ds-space-1); margin: 0; }
+.processing-candidate-preview .candidate-pick dl > div { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: var(--ds-space-3); }
+.processing-candidate-preview .candidate-pick dt { color: var(--ds-text-muted); }
+.processing-candidate-preview .candidate-pick dd { margin: 0; overflow-wrap: anywhere; }
+.processing-candidate-preview .candidate-pick > .ds-button { justify-self: start; }
+

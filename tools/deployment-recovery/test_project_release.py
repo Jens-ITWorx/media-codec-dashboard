@@ -119,7 +119,7 @@ class ProjectReleaseTest(unittest.TestCase):
             with patch.object(release, "observed", return_value=OLD), \
                  patch.object(release, "inspect", return_value={"State":{"Health":{"Status":"healthy"}}}), \
                  patch.object(release, "db_path", return_value=Path(work) / "live.db"), \
-                 patch.object(release, "require_compatible_schema"), \
+                 patch.object(release, "require_compatible_schema", return_value=[]), \
                  patch.object(release, "verify_render"), \
                  patch.object(release, "compose_plan", side_effect=[Path("previous"), Path("candidate")]), \
                  patch.object(release, "render", side_effect=lambda *_: json.loads(json.dumps(config))), \
@@ -133,3 +133,143 @@ class ProjectReleaseTest(unittest.TestCase):
                 self.assertEqual(switch.call_count, 2)
                 self.assertEqual(switch.call_args.args[2], OLD)
                 record.assert_called_with(Path(work) / "proof-2" / "automatic-rollback.json", restored)
+
+
+def live_db(work, applied):
+    source = Path(work) / "live.db"
+    with closing(sqlite3.connect(source)) as conn, conn:
+        conn.execute("CREATE TABLE schema_migrations (id TEXT)")
+        conn.executemany("INSERT INTO schema_migrations VALUES (?)", [(x,) for x in applied])
+    return source
+
+
+class MigrationReleaseTest(unittest.TestCase):
+    def schema(self, work, old, new, applied=None):
+        source = live_db(work, applied if applied is not None else [name for name, _ in old])
+        with patch.object(release, "docker", side_effect=[json.dumps(old).encode(), json.dumps(new).encode()]):
+            return release.require_compatible_schema(source, OLD, NEW)
+
+    def test_appended_migrations_are_named_and_anything_else_is_refused(self):
+        old = [["050.sql", "a"], ["051.sql", "b"]]
+        with tempfile.TemporaryDirectory() as work:
+            self.assertEqual(self.schema(work, old, old), [])
+        with tempfile.TemporaryDirectory() as work:
+            self.assertEqual(self.schema(work, old, old + [["052.sql", "c"], ["053.sql", "d"]]), ["052.sql", "053.sql"])
+        for new in ([["050.sql", "a"], ["051.sql", "changed"], ["052.sql", "c"]],
+                    [["049b.sql", "x"], ["050.sql", "a"], ["051.sql", "b"]],
+                    [["050.sql", "a"]]):
+            with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(release.ReleaseError, "Schema differs"):
+                self.schema(work, old, new)
+        with tempfile.TemporaryDirectory() as work, self.assertRaisesRegex(release.ReleaseError, "does not hold exactly"):
+            self.schema(work, old, old + [["052.sql", "c"]], applied=["050.sql"])
+
+    def test_restore_puts_the_backup_back_and_drops_stale_sidecars(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            source, backup = folder / "live.db", folder / "backup.db"
+            with closing(sqlite3.connect(source)) as conn, conn:
+                conn.execute("CREATE TABLE jobs (state TEXT)")
+                conn.execute("INSERT INTO jobs VALUES ('before')")
+            with patch.object(release, "sync_directory"):
+                checksum = release.backup_database(source, backup)
+                with closing(sqlite3.connect(source)) as conn, conn:
+                    conn.execute("UPDATE jobs SET state='migrated'")
+                (folder / "live.db-wal").write_bytes(b"stale")
+                with patch.object(os, "chown", create=True):
+                    release.restore_database(source, backup, checksum)
+                self.assertFalse((folder / "live.db-wal").exists())
+                with closing(sqlite3.connect(source)) as conn:
+                    self.assertEqual(conn.execute("SELECT state FROM jobs").fetchall(), [("before",)])
+                with self.assertRaisesRegex(release.ReleaseError, "checksum differs"):
+                    release.restore_database(source, backup, "0" * 64)
+
+    def cutover(self, work, migrations, switch_effect):
+        config = {"services": {release.SERVICE: {"image": "test", "labels": {release.REVISION: "a"},
+                    "environment": {"APP_REVISION": "a"}}}}
+        target = replace(release.PROD, state=Path(work))
+        calls = []
+        with patch.object(release, "observed", return_value=OLD), \
+             patch.object(release, "inspect", return_value={"State": {"Health": {"Status": "healthy"}}}), \
+             patch.object(release, "db_path", return_value=Path(work) / "live.db"), \
+             patch.object(release, "require_compatible_schema", return_value=migrations), \
+             patch.object(release, "verify_render"), \
+             patch.object(release, "compose_plan", side_effect=[Path("previous"), Path("candidate")]), \
+             patch.object(release, "render", side_effect=lambda *_: json.loads(json.dumps(config))), \
+             patch.object(release, "archive_image", return_value="image-checksum"), \
+             patch.object(release, "compose", side_effect=lambda t, o, *a, **k: calls.append(("stop", str(o)))), \
+             patch.object(release, "backup_database", side_effect=lambda *a: calls.append(("backup",)) or "db-checksum"), \
+             patch.object(release, "restore_database", side_effect=lambda *a: calls.append(("restore", a[2]))), \
+             patch.object(release, "write_record"), patch.object(release, "recover_image"), \
+             patch.object(release, "switch", side_effect=lambda t, o, e, *a: calls.append(("switch", str(o))) or switch_effect(o)):
+            try:
+                release.cutover(target, "proof-3", NEW, OLD)
+            except release.ReleaseError as error:
+                calls.append(("error", str(error)))
+        return calls
+
+    def test_a_migrating_release_stops_before_its_backup_and_restores_it_when_the_candidate_fails(self):
+        def failing(override):
+            if str(override) == "candidate":
+                raise release.ReleaseError("unhealthy")
+            return OLD
+        with tempfile.TemporaryDirectory() as work:
+            calls = self.cutover(work, ["052.sql"], failing)
+        self.assertEqual(calls[:5], [("stop", "previous"), ("backup",), ("switch", "candidate"), ("stop", "candidate"),
+                                     ("restore", "db-checksum")])
+        self.assertEqual(calls[5], ("switch", "previous"))
+        self.assertIn("previous image restored", calls[6][1])
+
+    def test_a_stop_that_fails_before_the_backup_starts_the_live_version_again(self):
+        calls = []
+        def stopping(target, override):
+            calls.append(("stop", str(override)))
+            raise subprocess.TimeoutExpired("docker", 120)
+        with tempfile.TemporaryDirectory() as work, patch.object(release, "stop_service", side_effect=stopping):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                self.cutover(work, ["052.sql"], lambda override: calls.append(("switch", str(override))) or OLD)
+        self.assertEqual(calls, [("stop", "previous"), ("switch", "previous")])
+
+    def test_a_container_that_does_not_stop_in_time_is_killed_so_the_database_is_free(self):
+        calls = []
+        def compose(target, override, *args, timeout=180):
+            calls.append(args)
+            if args[0] == "stop":
+                raise subprocess.TimeoutExpired("docker", timeout)
+        with patch.object(release, "compose", side_effect=compose):
+            release.stop_service(release.PROD, Path("candidate"))
+        self.assertEqual([args[0] for args in calls], ["stop", "kill"])
+
+    def test_a_release_without_migrations_keeps_the_online_backup_and_the_database(self):
+        def failing(override):
+            if str(override) == "candidate":
+                raise release.ReleaseError("unhealthy")
+            return OLD
+        with tempfile.TemporaryDirectory() as work:
+            calls = self.cutover(work, [], failing)
+        self.assertEqual([c[0] for c in calls], ["backup", "switch", "switch", "error"])
+
+    def test_rollback_of_a_migrating_release_needs_the_explicit_restore(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "proof-4"
+            folder.mkdir(mode=0o700)
+            target = replace(release.PROD, state=Path(work))
+            plan = {"baseline": OLD, "candidate": NEW, "compose": {"previous": "expected"}, "databaseSha256": "db",
+                    "migrations": ["052.sql"]}
+            live = dict(NEW, topology="same", container="current")
+            with patch.object(release, "require_private_directory"), \
+                 patch.object(release, "read_private", return_value=json.dumps(plan)), \
+                 patch.object(release, "docker", return_value=b"current\n"), patch.object(release, "observed", return_value=live), \
+                 patch.object(release, "recover_image"), patch.object(release, "compose") as compose, \
+                 patch.object(release, "db_path", return_value=Path(work) / "live.db"), \
+                 patch.object(release, "restore_database") as restore, patch.object(release, "write_record"), \
+                 patch.object(release, "switch", return_value=OLD) as switch:
+                (folder / "sqlite.sqlite3").write_bytes(b"backup")
+                os.utime(folder / "sqlite.sqlite3", (0, 0))
+                # The refusal says how old the backup is: everything written since is lost with a restore.
+                with self.assertRaisesRegex(release.ReleaseError, "--restore-database.*1970-01-01 00:00 UTC"):
+                    release.rollback(target, "proof-4")
+                switch.assert_not_called()
+                release.rollback(target, "proof-4", restore=True)
+                compose.assert_called_once()
+                restore.assert_called_once_with(Path(work) / "live.db", folder / "sqlite.sqlite3", "db")
+                switch.assert_called_once()

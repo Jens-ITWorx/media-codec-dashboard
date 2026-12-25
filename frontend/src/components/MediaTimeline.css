@@ -18,7 +18,7 @@
 .media-timeline__event--good::before { border-color: var(--ds-ok); }
 .media-timeline__event--attention::before { border-color: var(--ds-warning); }
 .media-timeline__event--retained::before { border-color: var(--ds-accent); }
-.media-timeline__stage { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: 600; }
+.media-timeline__stage { color: var(--ds-text-subtle); font-size: var(--ds-text-xs); font-weight: var(--ds-weight-strong); }
 .media-timeline__event > div { display: grid; gap: 2px; min-width: 0; }
 .media-timeline__event strong { font-size: var(--ds-text-sm); overflow-wrap: anywhere; }
 .media-timeline__event small { color: var(--ds-text-muted); font-size: var(--ds-text-sm); overflow-wrap: anywhere; }

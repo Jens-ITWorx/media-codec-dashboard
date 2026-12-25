@@ -17,6 +17,8 @@ const STRAY_ENGLISH = [
   /Synchronization (needs attention|failed)/, /backlog threshold reached/, /sync degraded/, /Episode details failed/,
   /workspace returned no page data/, /workspace request failed/, /Series detail request failed/, /Sign-out failed/, /Settings request failed/,
   /Quality report (request )?failed/, /Ollama analysis failed/,
+  // De plank: the toggles in the bar say what they do, in Dutch ("Beweging uit", "Licht uit").
+  /"Motion"/, /\bMotion \(M\)/,
 ];
 
 function sources(directory: string): string[] {

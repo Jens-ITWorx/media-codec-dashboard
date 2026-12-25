@@ -53,7 +53,8 @@ for (const [name, reporter] of reporters) {
 
     assert.equal(request.transport, https);
     assert.equal(request.options.path, "/api/webhooks/tdarr-quality?source=flow");
-    assert.equal(request.options.headers["x-media-codec-webhook-secret"], "webhook-secret");
+    // The signature proves the secret; the secret itself never travels over the network.
+    assert.equal(JSON.stringify(request.options.headers).includes("webhook-secret\""), false);
     assert.equal(request.options.headers["x-media-codec-webhook-timestamp"], timestamp);
     assert.equal(request.options.headers["x-media-codec-webhook-nonce"], nonce);
     const canonical = `${timestamp}\n${nonce}\nPOST\n/api/webhooks/tdarr-quality?source=flow\n`;
@@ -101,6 +102,37 @@ for (const [name, reporter] of reporters) {
     }
     assert.equal(attempts, 3);
     assert.deepEqual(bodies, [body, body, body]);
+  });
+
+  test(`${name} reporter outlasts a restart of the dashboard`, async () => {
+    const waits = [];
+    // Nothing listens on this port any more, as during a release.
+    const server = http.createServer(() => {});
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const endpoint = new URL(`http://127.0.0.1:${server.address().port}/api/webhooks/tdarr-quality`);
+    await new Promise((resolve) => server.close(resolve));
+    await assert.rejects(reporter.postJsonWithRetry(endpoint, "secret", "{}", { timeoutMs: 1_000, sleep: async (delayMs) => { waits.push(delayMs); } }));
+    assert.ok(waits.reduce((sum, delayMs) => sum + delayMs, 0) >= 120_000, `waited ${waits}`);
+  });
+
+  test(`${name} reporter does not hang on a response that is cut off after its status`, { timeout: 10_000 }, async () => {
+    let attempts = 0;
+    const server = http.createServer((request, response) => {
+      request.resume();
+      request.on("end", () => {
+        attempts += 1;
+        response.writeHead(200, { "content-length": "100" });
+        response.write("{");
+        setTimeout(() => response.destroy(), 20);
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      await reporter.postJsonWithRetry(new URL(`http://127.0.0.1:${server.address().port}/hook`), "secret", "{}", { timeoutMs: 1_000, sleep: async () => {} });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    assert.equal(attempts, 1);
   });
 
   test(`${name} reporter does not retry permanent webhook rejections`, async () => {

@@ -50,6 +50,22 @@ export function formatBytes(value?: number | null): string {
   return `${byteFormatter.format(readableValue)} ${units[unitIndex]}`;
 }
 
+/**
+ * The estimated new size of a file of `bytes` that keeps `share` of its size. When it rounds to the same figure as the
+ * source ("5 GB → geschat 5 GB"), the figure says nothing: then it is "ongeveer even groot".
+ */
+export function formatEstimate(bytes: number, share: number): string {
+  const estimate = formatBytes(bytes * share);
+  return estimate === formatBytes(bytes) ? "ongeveer even groot" : estimate;
+}
+
+/** Free storage as the storage gate counts it: on Unraid most free space can lie below the floor of the disks. */
+export function formatFreeStorage(storage: { availableBytes: number; filesystemFreeBytes?: number | null }): string {
+  return storage.filesystemFreeBytes == null
+    ? `${formatBytes(storage.availableBytes)} vrij`
+    : `${formatBytes(storage.availableBytes)} bruikbaar van ${formatBytes(storage.filesystemFreeBytes)} vrij`;
+}
+
 export function formatBinaryBytes(value?: number | null): string {
   if (!value || value <= 0) {
     return "0 B";
@@ -71,6 +87,12 @@ export function formatBinaryBytes(value?: number | null): string {
 export function formatPercent(value: number | null | undefined, maximumFractionDigits = 1): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return `${value.toLocaleString("nl-BE", { maximumFractionDigits })}%`;
+}
+
+/** A quality score (VMAF, XPSNR) with a decimal comma, as every other number in the app. */
+export function formatScore(value: number | null | undefined, digits = 2): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("nl-BE", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 export function formatPercentage(value: number): string {
@@ -202,4 +224,28 @@ export function parseMediaFileName(fileName: string): { episodeTitle: string | n
   }
   const film = base.replace(QUALITY_TAIL, "").trim();
   return { episodeTitle: null, title: film || base || fileName };
+}
+
+const SIZE_INPUT_UNITS: Record<string, number> = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3, tib: 1024 ** 4 };
+
+/** Above this a reading is not a real release: a season pack of a terabyte. */
+const MAX_SIZE_BYTES = 1e12;
+
+/**
+ * A size as trackers write it ("36,2 GB", "1.03 GiB", "8.734 MB", "900MB") in bytes; null when it is not a size.
+ * Reads separators as amountFrom in backend/src/domain/releaseNfo.ts does, where the rule is explained.
+ */
+export function parseSizeInput(text: string): number | null {
+  const match = /^\s*(\d[\d\s.,]*?)\s*(TiB|GiB|MiB|KiB|TB|GB|MB|KB|B)\s*$/i.exec(text);
+  if (!match) return null;
+  const raw = match[1]!.replace(/\s/g, "");
+  const unit = SIZE_INPUT_UNITS[match[2]!.toLowerCase()]!;
+  if (/^[1-9]\d{0,2}([.,])\d{3}(?:\1\d{3})*$/.test(raw)) {
+    const thousands = Number(raw.replace(/[.,]/g, "")) * unit;
+    const repeated = raw.replace(/\d/g, "").length > 1;
+    if (repeated || thousands < MAX_SIZE_BYTES) return thousands;
+  }
+  const parts = /^(\d+|\d{1,3}(?:\.\d{3})+(?=,)|\d{1,3}(?:,\d{3})+(?=\.))(?:[.,](\d+))?$/.exec(raw);
+  const bytes = parts ? Math.round(Number(`${parts[1]!.replace(/[.,]/g, "")}.${parts[2] ?? 0}`) * unit) : 0;
+  return bytes > 0 ? bytes : null;
 }

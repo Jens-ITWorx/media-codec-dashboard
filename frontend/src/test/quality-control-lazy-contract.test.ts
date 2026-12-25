@@ -42,7 +42,14 @@ describe("quality control lazy boundary", () => {
     // The former second overview surface is gone and its file does not come back.
     expect(existsSync(resolve(process.cwd(), "src/components/QualityControlOverview.tsx"))).toBe(false);
     // Every other route surface sits behind its own lazy boundary.
-    expect([...appSource.matchAll(/^const (\w+) = lazy\(/gm)].map((match) => match[1])).toEqual(["QualityAuditWorkspace", "LibrarySearchResults", "StatisticsWorkspace", "CodecLabWorkspace", "LedgerWorkspace", "ProcessingWorkspace", "SettingsWorkspace"]);
-    expect(appSource).toMatch(/<Suspense\s+fallback=\{<RouteChunkFallback label="Verwerking wordt geladen"\s*\/>\}>[\s\S]*?<ProcessingWorkspace/);
+    expect([...appSource.matchAll(/^const (\w+) = lazy\(/gm)].map((match) => match[1])).toEqual(["QualityAuditWorkspace", "LibrarySearchResults", "StatisticsWorkspace", "CodecLabWorkspace", "LedgerWorkspace", "ProcessingWorkspace", "SettingsWorkspace", "LibraryWallRoute"]);
+    // While a chunk loads, each plank keeps its own shape: lying spines for Verwerking, the shelf for Kwaliteit.
+    expect(appSource).toMatch(/<Suspense\s+fallback=\{<RouteChunkFallback label="Verwerking wordt geladen"\s+shape="lying"\s*\/>\}>\s*<ProcessingWorkspace\b/);
+    expect(appSource).toMatch(/<Suspense\s+fallback=\{<RouteChunkFallback label="Kwaliteitsaudit wordt geladen"\s+shape="shelf"\s*\/>\}>\s*<QualityAuditWorkspace\b/);
+    // De wand loads lazily too, and its chunk shows the shelf ghost meanwhile; the wall and the zoom stay out of App.
+    expect(appSource).toContain('const LibraryWallRoute = lazy(() => import("./components/LibraryWallRoute"));');
+    expect(appSource).toMatch(/<Suspense\s+fallback=\{<RouteChunkFallback label="De wand wordt geladen"\s+shape="shelf"\s*\/>\}>\s*<LibraryWallRoute\b/);
+    for (const module of ["LibraryWall", "ShelfZoom", "LibraryWallRoute"]) expect(appSource, module).not.toMatch(new RegExp(`from\\s*["']\\./components/${module}["']`));
+    expect(appSource).not.toMatch(/from\s*["']\.\/lib\/wall["']/);
   });
 });

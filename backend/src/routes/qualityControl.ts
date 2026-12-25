@@ -155,7 +155,10 @@ function reporterEventWouldRegressTerminalState(
   repository: QualityControlRepository,
   result: z.infer<typeof tdarrQualityResultSchema>,
 ): boolean {
-  const existing = repository.listProcessingOutcomes().find((outcome) => outcome.externalRunId === result.externalRunId);
+  // One run, not the whole list: every reporter event passes here, and the full list cost ~300 ms of event loop.
+  const existing = repository.getProcessingOutcome
+    ? repository.getProcessingOutcome(result.externalRunId)
+    : repository.listProcessingOutcomes().find((outcome) => outcome.externalRunId === result.externalRunId);
   if (!existing || existing.status === "processing") return false;
   if (result.state === "queued" || result.state === "processing") return true;
   if (existing.status === "preserved") {

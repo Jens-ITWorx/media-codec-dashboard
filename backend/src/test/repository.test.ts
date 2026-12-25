@@ -45,7 +45,7 @@ describe("repository-backed SQLite persistence", () => {
       .prepare("SELECT COUNT(*) AS count FROM schema_migrations")
       .get() as { count: number };
 
-    expect(appliedCount.count).toBe(52);
+    expect(appliedCount.count).toBe(53);
   });
 
   it("uses the case-insensitive media path index for quality assessment linking", () => {
@@ -219,6 +219,20 @@ describe("repository-backed SQLite persistence", () => {
     }])).toBe(0);
     expect(repository.getRevision()).toEqual(revision);
     expect(repository.listAll()[0].updatedAt).toBe("2026-07-09T15:01:00.000Z");
+  });
+
+  it("puts a title that carries the search words before one that only matches on its path", () => {
+    const repository = createMediaRepository(createTestDatabase());
+    const base = { source: "sonarr" as const, mediaType: "episode" as const, secondaryTitle: "S01E01", codecRaw: "x264", codecNormalized: "h264" as const,
+      status: "non-av1" as const, resolution: "1080p", sizeBytes: 1, qualityProfile: "HD", updatedAt: "2026-07-09T15:00:00.000Z", lastImportedAt: null };
+    repository.upsertMany([
+      { ...base, title: "Chicago Fire", path: "/tv/Chicago Fire/Season 01/Chicago Fire - S01E01 - Walking Wounded.mkv", externalMediaId: "a" },
+      { ...base, title: "The Walking Dead", path: "/tv/The Walking Dead/Season 01/TWD - S01E01.mkv", externalMediaId: "b" },
+      { ...base, title: "Walking with Dinosaurs", path: "/tv/WWD/Season 01/WWD - S01E01.mkv", externalMediaId: "c" },
+    ]);
+    expect(repository.queryItems({ search: "walking", order: "films" }).map((item) => item.title))
+      .toEqual(["Walking with Dinosaurs", "The Walking Dead", "Chicago Fire"]);
+    expect(repository.countItems({ search: "walking" })).toBe(3);
   });
 
   it("queries and counts filtered media pages directly in SQLite", () => {

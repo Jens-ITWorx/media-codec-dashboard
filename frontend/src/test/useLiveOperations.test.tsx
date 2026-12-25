@@ -125,4 +125,51 @@ describe("useLiveOperations", () => {
     rerender();
     expect(result.current.data).toBe(first);
   });
+  it("marks Tdarr stale when its read fails after a success, and fresh again after the next success", async () => {
+    vi.useFakeTimers();
+    const tdarr = { configured: true, reachable: true, queue: [], nodes: [], error: null };
+    vi.mocked(fetchLiveActivity).mockResolvedValue(activity as never);
+    vi.mocked(fetchTdarrWorkspace).mockReset().mockResolvedValueOnce(tdarr as never).mockRejectedValueOnce(new Error("Tdarr 502")).mockResolvedValue(tdarr as never);
+    const { result } = renderHook(() => useLiveOperations(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.tdarrStale).toBe(false);
+    const firstSuccess = result.current.tdarrLastSuccessfulAt;
+    expect(firstSuccess).not.toBeNull();
+    await act(async () => { await result.current.refresh(); });
+    // The last snapshot stays readable, but it is marked as old.
+    expect(result.current.data?.tdarr).toEqual(tdarr);
+    expect(result.current.tdarrStale).toBe(true);
+    expect(result.current.tdarrLastSuccessfulAt).toBe(firstSuccess);
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.tdarrStale).toBe(false);
+  });
+
+  it("a first Tdarr failure without any snapshot is unknown, not stale", async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchLiveActivity).mockResolvedValue(activity as never);
+    vi.mocked(fetchTdarrWorkspace).mockReset().mockRejectedValue(new Error("Tdarr 502"));
+    const { result } = renderHook(() => useLiveOperations(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.data?.tdarr).toBeNull();
+    expect(result.current.tdarrStale).toBe(false);
+  });
+
+  it("a forced refresh after a change does not reuse a read that started before it", async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchLiveActivity).mockResolvedValue(activity as never);
+    const before = { configured: true, reachable: true, queue: [], nodes: [{ id: "n", paused: false }], error: null };
+    const after = { ...before, nodes: [{ id: "n", paused: true }] };
+    let resolveSlow: (value: unknown) => void = () => undefined;
+    vi.mocked(fetchTdarrWorkspace).mockReset()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSlow = resolve; }) as never)
+      .mockResolvedValue(after as never);
+    const { result } = renderHook(() => useLiveOperations(true));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await result.current.refresh({ force: true }); });
+    expect(fetchTdarrWorkspace).toHaveBeenCalledTimes(2);
+    expect(result.current.data?.tdarr).toEqual(after);
+    // The read from before the change answers late and is ignored.
+    await act(async () => { resolveSlow(before); await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.data?.tdarr).toEqual(after);
+  });
 });

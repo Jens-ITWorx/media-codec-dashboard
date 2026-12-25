@@ -23,7 +23,7 @@
 .integration-card__head strong { min-width: 0; overflow-wrap: anywhere; }
 .integration-card__state {
   flex: 0 0 auto; padding: 2px var(--ds-space-2); border: 1px solid var(--ds-line); border-radius: var(--ds-radius-sm); font-size: var(--ds-text-xs);
-  font-weight: 600;
+  font-weight: var(--ds-weight-strong);
 }
 .integration-card--connected { border-left: 3px solid var(--ds-ok); }
 .integration-card--connected .integration-card__state { color: var(--ds-ok); }

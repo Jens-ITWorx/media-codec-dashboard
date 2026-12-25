@@ -73,7 +73,8 @@ describe("Unraid array in the conditions", () => {
     // A real admission gate (user decision 2026-11-20), counted like the other gates.
     const heading = screen.getByRole("heading", { name: "1 voorwaarde blokkeert nieuwe taken" });
     expect(heading.parentElement).toHaveTextContent("Geblokkeerd");
-    expect(screen.getByText("Eerst oplossen:").closest("p")).toHaveTextContent("disk7 uitgeschakeld; nieuwe taken wachten tot alle dataschijven in orde zijn");
+    // The one open condition already says it; no "Eerst oplossen" line repeating it.
+    expect(screen.queryByText("Eerst oplossen:")).not.toBeInTheDocument();
     expect(screen.queryByText(/maar de array is niet volledig/)).not.toBeInTheDocument();
   });
 
@@ -84,6 +85,34 @@ describe("Unraid array in the conditions", () => {
     const line = screen.getByRole("list", { name: "Voorwaarden" });
     expect(within(line).getAllByText(/Array niet volledig/)).toHaveLength(1);
     expect(within(line).queryByText(/Automatisering meldt/)).not.toBeInTheDocument();
+  });
+
+  it("does not repeat the no-worker refusal (by its paused code) next to the paused worker condition", () => {
+    const base = workspace();
+    const node = { id: "node-1", name: "RTX 4080 Super", paused: true, workers: 1, activeWorkers: 0, gpuWorkers: 1, cpuWorkers: 0, healthCheckWorkers: 0, active: [] };
+    render(<ProcessingConditions tdarr={workspace({ nodes: [node], automation: { ...base.automation!, status: "attention",
+      lastError: "Tdarr heeft geen actieve verwerkingsworker", lastErrorCode: "paused" } })} />);
+    const line = screen.getByRole("list", { name: "Voorwaarden" });
+    expect(within(line).getByText(/Tdarr-node is gepauzeerd/)).toBeInTheDocument();
+    expect(within(line).queryByText(/Automatisering meldt/)).not.toBeInTheDocument();
+    // One open condition: no "Eerst oplossen" line saying it again.
+    expect(screen.queryByText("Eerst oplossen:")).not.toBeInTheDocument();
+  });
+
+  it("shows why the storage gate refuses once, at that condition", () => {
+    const base = workspace();
+    const blocker = "De ssd-pool is vol: een origineel dat daarop staat kan niet worden vervangen. Maak daar ruimte vrij.";
+    const { rerender } = render(<ProcessingConditions tdarr={workspace({ automation: { ...base.automation!, status: "attention",
+      storage: { availableBytes: 12e9, totalBytes: 40e12, minimumFreeBytes: 32 * 1024 ** 3, reservedForBatchBytes: 0, safe: false, filesystemFreeBytes: 200e9, blocker },
+      lastError: `Automatische overdracht gepauzeerd: ${blocker}`, lastErrorCode: "storage" } })} />);
+    const line = screen.getByRole("list", { name: "Voorwaarden" });
+    expect(within(line).getByText(`Opslag: ${blocker}`)).toBeInTheDocument();
+    expect(within(line).queryByText(/Automatisering meldt/)).not.toBeInTheDocument();
+
+    rerender(<ProcessingConditions tdarr={workspace({ automation: { ...base.automation!, status: "attention",
+      storage: { availableBytes: 12e9, totalBytes: 40e12, minimumFreeBytes: 32 * 1024 ** 3, reservedForBatchBytes: 0, safe: false, filesystemFreeBytes: 200e9, blocker: null },
+      lastError: "Automatische overdracht gepauzeerd", lastErrorCode: "storage" } })} />);
+    expect(within(screen.getByRole("list", { name: "Voorwaarden" })).getByText(/12(?:,0)? GB bruikbaar van 200(?:,0)? GB vrij/)).toBeInTheDocument();
   });
 
   it("hides a stale array refusal once every data disk is in order again", () => {
@@ -99,6 +128,14 @@ describe("Unraid array in the conditions", () => {
     render(<ProcessingConditions tdarr={workspace({ arrayState: down, automation: { ...base.automation!, status: "attention",
       lastError: "Array niet volledig, maar anders gemeld", lastErrorCode: null } })} />);
     expect(screen.getByText("Automatisering meldt: Array niet volledig, maar anders gemeld")).toBeInTheDocument();
+  });
+
+  it("says in plain words that new work waits for the graphics card", () => {
+    const base = workspace();
+    const reason = "Nieuwe omzettingen wachten: andere programma's houden het geheugen van de grafische kaart bezet.";
+    render(<ProcessingConditions tdarr={workspace({ automation: { ...base.automation!, status: "attention", lastError: reason, lastErrorCode: "gpu" } })} />);
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/Automatisering meldt/)).not.toBeInTheDocument();
   });
 
   it("names a stopped array as the blocker", () => {
@@ -134,9 +171,12 @@ describe("ProcessingConditions", () => {
     render(<ProcessingConditions tdarr={workspace()} />);
 
     const strip = screen.getByRole("region", { name: "Voorwaarden voor automatische verwerking" });
-    // Compact is allowed here because every gate is ready: one expandable line, closed by default.
-    expect(within(strip).getByText("Nieuwe taken kunnen starten · 6 van 6 voorwaarden in orde").closest("summary")).not.toBeNull();
-    expect(strip.querySelector("details")).not.toHaveAttribute("open");
+    // Every gate is ready: one summary line under "Voorwaarden & toelating", and every gate listed with its state
+    // (Hybride v3: nothing folded away, a quiet line per gate).
+    expect(within(strip).getByRole("heading", { name: "Voorwaarden & toelating" })).toBeVisible();
+    expect(within(strip).getByText("Nieuwe taken kunnen starten · 6 van 6 voorwaarden in orde")).toBeVisible();
+    expect(strip.querySelector("details")).toBeNull();
+    expect(strip.querySelectorAll(".pw-cond__gate--ready")).toHaveLength(6);
     expect(within(strip).queryByRole("list", { name: "Voorwaarden" })).not.toBeInTheDocument();
     expect(within(strip).getByText("Automatisering")).toBeInTheDocument();
     expect(within(strip).getByText("Algemene Tdarr-pauze")).toBeInTheDocument();
@@ -169,8 +209,8 @@ describe("ProcessingConditions", () => {
     render(<ProcessingConditions tdarr={paused} />);
 
     expect(screen.getByRole("heading", { name: "1 voorwaarde blokkeert nieuwe taken" })).toBeInTheDocument();
-    expect(screen.getAllByText("Tdarr-node is gepauzeerd").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Eerst oplossen:").parentElement).toHaveTextContent("Tdarr-node is gepauzeerd");
+    expect(screen.getByText(/Tdarr-node is gepauzeerd/)).toBeInTheDocument();
+    expect(screen.queryByText("Eerst oplossen:")).not.toBeInTheDocument();
   });
 
   it("shows the exact storage shortage when headroom is insufficient", () => {
@@ -202,7 +242,8 @@ describe("ProcessingConditions", () => {
 
     expect(screen.getByRole("heading", { name: "1 voorwaarde blokkeert nieuwe taken" })).toBeInTheDocument();
     expect(screen.queryByText("Gereed")).not.toBeInTheDocument();
-    expect(screen.getByText("Eerst oplossen:").parentElement).toHaveTextContent("Hervat ‘Pause all nodes’ in Tdarr");
+    expect(screen.getByRole("list", { name: "Voorwaarden" })).toHaveTextContent("Hervat ‘Pause all nodes’ in Tdarr");
+    expect(screen.queryByText("Eerst oplossen:")).not.toBeInTheDocument();
     expect(screen.getByText("Worker").closest("li")).toHaveTextContent("1 verwerkingsworker ingeschakeld");
   });
 
@@ -210,7 +251,8 @@ describe("ProcessingConditions", () => {
     const paused = workspace({ globalPause: { paused: true, reason: "cache", checkedAt: new Date().toISOString(), stale: false, error: null } });
     const resumed = workspace();
     const blocked = render(<ProcessingConditions tdarr={paused} />);
-    expect(screen.getByText("Tdarr-transcodecache").closest("li")).toHaveTextContent("herstel de cacheblokkade in Tdarr");
+    // The blocked gate is named in the open list, with its reason (De plank: the full gate list is gone).
+    expect(screen.getByText(/^Tdarr-transcodecache:/).closest("li")).toHaveTextContent("herstel de cacheblokkade in Tdarr");
     blocked.rerender(<ProcessingConditions tdarr={resumed} />);
     expect(screen.getByText("Nieuwe taken kunnen starten · 6 van 6 voorwaarden in orde")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: /blokkeert nieuwe taken/ })).not.toBeInTheDocument();
@@ -239,13 +281,35 @@ describe("ProcessingConditions safety contract (spec 6.4)", () => {
   };
   const pausedNode = { id: "node-1", name: "RTX 4080 Super", paused: true, workers: 1, activeWorkers: 0, gpuWorkers: 1, cpuWorkers: 0, healthCheckWorkers: 0, active: [] };
 
-  it("shows every condition in full, blocker first with its reason, when one gate is blocked", () => {
+  it("keeps the blocker and its reason visible and puts the passing gates behind \"5 voorwaarden in orde\"", () => {
     render(<ProcessingConditions tdarr={workspace({ nodes: [pausedNode] })} />);
     const items = within(expanded()).getAllByRole("listitem");
-    expect(items).toHaveLength(6);
+    expect(items).toHaveLength(1);
     expect(items[0]).toHaveTextContent("Worker: Tdarr-node is gepauzeerd");
     expect(items[0]).toHaveClass("ds-health__item--danger");
-    expect(items.at(-1)).toHaveClass("ds-health__item--ok");
+    // De plank: what is in order may fold away; what blocks never does.
+    const passed = screen.getByText("5 voorwaarden in orde");
+    expect(passed.closest("summary")).not.toBeNull();
+    const more = passed.closest("details")!;
+    expect(more).not.toHaveAttribute("open");
+    expect(within(more).getAllByRole("listitem").map((item) => item.querySelector("strong")?.textContent)).toEqual(["Automatisering", "Algemene Tdarr-pauze", "Opslag", "Kwaliteitspoort", "Tijdvenster"]);
+    expect(within(more).queryByText("Worker")).toBeNull();
+  });
+
+  it("opens what blocks, is unknown or waits, the blocker first, and folds only what is in order", () => {
+    render(<ProcessingConditions tdarr={workspace({
+      globalPause: { paused: null, reason: null, checkedAt: new Date().toISOString(), stale: false, error: "De algemene Tdarr-pauze kon niet worden uitgelezen" },
+      nodes: [pausedNode],
+      automation: { ...workspace().automation!, maintenanceActive: false },
+    })} />);
+    const items = within(expanded()).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Worker: Tdarr-node is gepauzeerd");
+    expect(items[0]).toHaveClass("ds-health__item--danger");
+    for (const item of items) expect(item.closest("details")).toBeNull();
+    expect(items.map((item) => item.textContent)).toEqual(expect.arrayContaining([expect.stringMatching(/^Algemene Tdarr-pauze:/), expect.stringMatching(/^Tijdvenster:/)]));
+    const passed = screen.getByText(/^\d voorwaarden? in orde$/);
+    expect(passed.closest("details")).not.toBeNull();
+    expect(within(passed.closest("details")!).queryAllByText(/^(?:Worker|Tijdvenster|Algemene Tdarr-pauze)$/)).toHaveLength(0);
   });
 
   it("shows every condition in full when the live state is unknown", () => {

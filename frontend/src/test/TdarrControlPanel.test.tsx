@@ -42,17 +42,24 @@ afterEach(() => {
 });
 
 describe("TdarrControlPanel", () => {
-  it("pauses a node from the visible processing controls", async () => {
+  it("refreshes strip and sentence right after pausing the node", async () => {
     const pausedNode = { ...connection.nodes[0]!, paused: true };
     const fetchMock = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce({ ok: true, json: async () => ({ node: pausedNode, changed: true }) } as Response);
-    render(<TdarrNodeControls tdarr={connection} />);
+    const onMutated = vi.fn();
+    const view = render(<TdarrNodeControls onMutated={onMutated} tdarr={connection} />);
     fireEvent.click(screen.getByRole("button", { name: "Pauzeer node" }));
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByText(/Pauzeren geldt voor node RTX 4080 Super \(0 actieve workers\).*geen nieuwe taken.*mogen afronden en worden niet geannuleerd/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Bevestig pauzeren" }));
     expect(await screen.findByText(/RTX 4080 Super is gepauzeerd/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Hervat node" })).toBeInTheDocument();
+    // Refreshes strip and sentence right after pausing the node, and keeps no copy of the node state of its own.
+    expect(onMutated).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/^Beschikbaar/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Bijwerken…" })).toBeDisabled();
+    view.rerender(<TdarrNodeControls onMutated={onMutated} tdarr={{ ...connection, nodes: [pausedNode] }} />);
+    expect(screen.getByText(/^Gepauzeerd/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hervat node" })).toBeEnabled();
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/operations/tdarr/nodes/node");
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PATCH", body: JSON.stringify({ paused: true }) });
   });
@@ -112,6 +119,49 @@ describe("TdarrControlPanel", () => {
     render(<TdarrControlPanel ready={ready} />);
 
     expect(await screen.findByText(/500 GB vrij · 500 GiB veiligheidsvloer \(536,9 GB\) \+ 20 GB batchreserve/)).toBeInTheDocument();
+  });
+
+  it("counts only transcodes as Bezig, like the stage strip, not a running healthcheck", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...connection, nodes: [{ ...connection.nodes[0], activeWorkers: 1, active: [{ file: "/mnt/media/x.mkv", type: "healthcheckgpu" }] }] }),
+    } as Response);
+    render(<TdarrControlPanel ready={[]} />);
+    await screen.findByText("Verbonden");
+    const busy = screen.getByText("Bezig").closest("div") as HTMLElement;
+    expect(within(busy).getByText("0")).toBeInTheDocument();
+  });
+
+  it("reads Tdarr again while open, so its counts follow the stage strip", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, json: async () => connection } as Response);
+      render(<TdarrControlPanel ready={[]} />);
+      await screen.findByText("Verbonden");
+      const reads = () => fetchMock.mock.calls.filter(([url]) => url === "/api/operations/tdarr").length;
+      const before = reads();
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(reads()).toBeGreaterThan(before);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("never lets a slow background read overwrite a newer answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let answerSlow!: (value: Response) => void;
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({ ok: true, json: async () => connection } as Response);
+      render(<TdarrControlPanel ready={[]} />);
+      await screen.findByText("Verbonden");
+      fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { answerSlow = resolve; }));
+      await vi.advanceTimersByTimeAsync(16_000);
+      // The operator checks again while the poll is still waiting; Tdarr now answers as unreachable.
+      fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ ...connection, reachable: false, error: "Connector time-out" }) } as Response);
+      fireEvent.click(screen.getByRole("button", { name: "Controleer" }));
+      expect(await screen.findByText("Tdarr is niet beschikbaar")).toBeInTheDocument();
+      answerSlow({ ok: true, json: async () => connection } as Response);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(screen.getByText("Tdarr is niet beschikbaar")).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
   });
 
   it("does not turn an unreachable Tdarr queue into zero activity", async () => {
@@ -202,7 +252,8 @@ describe("TdarrControlPanel", () => {
       .mockResolvedValueOnce({ ok: true, status: 202, json: async () => ({ submitted: 1, batchId, integration: "tdarr" }) } as Response)
       .mockResolvedValueOnce({ ok: true, json: async () => ({ ...connection, queue: [] }) } as Response);
 
-    render(<TdarrControlPanel ready={ready} />);
+    const onMutated = vi.fn();
+    render(<TdarrControlPanel onMutated={onMutated} ready={ready} />);
     await screen.findByText("Verbonden");
     fireEvent.click(screen.getByRole("checkbox", { name: /Approved source/ }));
     fireEvent.click(screen.getByRole("button", { name: "Controleer Tdarr-koppeling" }));
@@ -221,6 +272,8 @@ describe("TdarrControlPanel", () => {
       body: JSON.stringify({ batchId, confirm: "SUBMIT" }),
     });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    // Accepted work changes the queue: the strip and Te doen are read again at once.
+    expect(onMutated).toHaveBeenCalledTimes(1);
   });
 
   it("blocks retry and offers explicit recovery when Tdarr acceptance is uncertain", async () => {
@@ -231,7 +284,8 @@ describe("TdarrControlPanel", () => {
       .mockResolvedValueOnce({ ok: false, status: 502, json: async () => ({ batchId, status: "indeterminate", error: "Tdarr acceptance may be unknown" }) } as Response)
       .mockResolvedValueOnce({ ok: true, json: async () => ({ batchId, status: "failed", reconciled: true, trackingWarning: null }) } as Response);
 
-    render(<TdarrControlPanel ready={ready} />);
+    const onMutated = vi.fn();
+    render(<TdarrControlPanel onMutated={onMutated} ready={ready} />);
     await screen.findByText("Verbonden");
     fireEvent.click(screen.getByRole("checkbox", { name: /Approved source/ }));
     fireEvent.click(screen.getByRole("button", { name: "Controleer Tdarr-koppeling" }));
@@ -243,5 +297,7 @@ describe("TdarrControlPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "De batch is afwezig" }));
     expect(await screen.findByText(/selectie kan opnieuw worden gecontroleerd/)).toBeInTheDocument();
     expect(fetchMock.mock.calls[3]?.[0]).toBe(`/api/operations/conversion-handoff/${batchId}/reconcile`);
+    // An uncertain handoff is not a change; its reconciliation is.
+    expect(onMutated).toHaveBeenCalledTimes(1);
   });
 });

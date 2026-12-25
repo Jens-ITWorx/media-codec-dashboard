@@ -19,9 +19,10 @@ type LiveOperationsOptions = {
    * Kwaliteit and Inzichten read the audit activity only. Defaults to `enabled`.
    */
   tdarr?: boolean;
+  tdarrIntervalMs?: number;
 };
 
-export function useLiveOperations(enabled: boolean, { tdarr: tdarrWanted = true }: LiveOperationsOptions = {}) {
+export function useLiveOperations(enabled: boolean, { tdarr: tdarrWanted = true, tdarrIntervalMs = TDARR_POLL_MS }: LiveOperationsOptions = {}) {
   const tdarrActive = enabled && tdarrWanted;
   const [activity, setActivity] = useState<ActivityPayload | null>(null);
   const [tdarr, setTdarr] = useState<TdarrWorkspace | null>(null);
@@ -29,6 +30,7 @@ export function useLiveOperations(enabled: boolean, { tdarr: tdarrWanted = true 
   const [tdarrError, setTdarrError] = useState<string | null>(null);
   const [loading, setLoading] = useState(enabled);
   const [lastSuccessfulAt, setLastSuccessfulAt] = useState<number | null>(null);
+  const [tdarrLastSuccessfulAt, setTdarrLastSuccessfulAt] = useState<number | null>(null);
   const activityControllerRef = useRef<AbortController | null>(null);
   const tdarrControllerRef = useRef<AbortController | null>(null);
   const activityFlightRef = useRef<Promise<void> | null>(null);
@@ -36,9 +38,13 @@ export function useLiveOperations(enabled: boolean, { tdarr: tdarrWanted = true 
   const activityErrorRef = useRef<string | null>(null);
   const tdarrErrorRef = useRef<string | null>(null);
 
-  const refreshActivity = useCallback(async () => {
+  /** `force` starts a new read even when one is under way: that one may have left before a change. */
+  const refreshActivity = useCallback(async (force = false) => {
     if (!enabled) return;
-    if (activityFlightRef.current) return activityFlightRef.current;
+    if (activityFlightRef.current) {
+      if (!force) return activityFlightRef.current;
+      activityControllerRef.current?.abort();
+    }
     const controller = new AbortController();
     activityControllerRef.current = controller;
     let timedOut = false;
@@ -75,9 +81,12 @@ export function useLiveOperations(enabled: boolean, { tdarr: tdarrWanted = true 
     return request;
   }, [enabled]);
 
-  const refreshTdarr = useCallback(async () => {
+  const refreshTdarr = useCallback(async (force = false) => {
     if (!tdarrActive) return;
-    if (tdarrFlightRef.current) return tdarrFlightRef.current;
+    if (tdarrFlightRef.current) {
+      if (!force) return tdarrFlightRef.current;
+      tdarrControllerRef.current?.abort();
+    }
     const controller = new AbortController();
     tdarrControllerRef.current = controller;
     const request = fetchTdarrWorkspace(controller.signal)
@@ -86,6 +95,7 @@ export function useLiveOperations(enabled: boolean, { tdarr: tdarrWanted = true 
         setTdarr(payload);
         tdarrErrorRef.current = null;
         setTdarrError(null);
+        setTdarrLastSuccessfulAt(Date.now());
       })
       .catch((caught) => {
         if (!controller.signal.aborted) {
@@ -104,8 +114,9 @@ export function useLiveOperations(enabled: boolean, { tdarr: tdarrWanted = true 
     return request;
   }, [tdarrActive]);
 
-  const refresh = useCallback(async () => {
-    await Promise.all([refreshActivity(), refreshTdarr()]);
+  /** `force` after a change the operator made: reads that left before it are dropped, not reused. */
+  const refresh = useCallback(async ({ force = false }: { force?: boolean } = {}) => {
+    await Promise.all([refreshActivity(force), refreshTdarr(force)]);
   }, [refreshActivity, refreshTdarr]);
 
   useEffect(() => {
@@ -150,12 +161,15 @@ export function useLiveOperations(enabled: boolean, { tdarr: tdarrWanted = true 
 
   const auditRunning = activity?.audit?.status === "running";
   useVisiblePolling(pollActivity, { enabled, intervalMs: auditRunning ? ACTIVITY_POLL_MS : ACTIVITY_IDLE_POLL_MS, maxIntervalMs: 40_000 });
-  useVisiblePolling(pollTdarr, { enabled: tdarrActive, intervalMs: TDARR_POLL_MS, maxIntervalMs: 60_000 });
+  useVisiblePolling(pollTdarr, { enabled: tdarrActive, intervalMs: tdarrIntervalMs, maxIntervalMs: 60_000 });
 
   // A stable object between renders, so consumers memoising on `live` do not recompute on unrelated state changes.
   const data = useMemo<LiveOperations | null>(() => (activity ? { ...activity, tdarr } : null), [activity, tdarr]);
   // Where Tdarr is not read, an old Tdarr error is not current and does not colour the page-header health.
   const error = activityError ?? (tdarrActive ? tdarrError : null);
   const stale = enabled && !loading && (lastSuccessfulAt === null || activityError !== null);
-  return { data, error, loading, lastSuccessfulAt, stale, refresh };
+  // The Tdarr read failed after an earlier success: the snapshot in `data` is the last one and no longer current.
+  // A first failure without any snapshot is not stale but unknown (`data.tdarr` is null).
+  const tdarrStale = tdarrActive && tdarr !== null && tdarrError !== null;
+  return { data, error, loading, lastSuccessfulAt, stale, tdarrStale, tdarrLastSuccessfulAt, refresh };
 }

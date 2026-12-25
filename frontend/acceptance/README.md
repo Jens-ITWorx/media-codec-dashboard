@@ -14,6 +14,17 @@ shows the last contact as old, marks Tdarr unreachable, and keeps current task
 status unknown. `permissionerror` returns 403 when the media detail's History
 tab requests its local ledger fixture.
 
+Under the queue and the media detail, the **De plank** section draws the shelves of
+every screen from `shelfFixtures`: Overzicht (klaar, nu en hierna), Bibliotheek
+with 250 films (a few of unknown size and without a poster), a series with a
+shelf per season, Kwaliteit and the lying spine of Verwerking. Its own switch
+picks one of five states: `running` (a conversion in the final encode, with an
+estimate), `blocker` (a blocker in words, nothing running), `unreachable` (Tdarr
+fell away: the last known shelf with its time, no running spine, status
+unknown), `empty` (empty shelves that say so) and `error` (a failed first load,
+shown as an alert instead of the shelves). These are fixed data; nothing is
+fetched except the fixed artwork.
+
 Run the harness-only typecheck from `frontend/` with
 `npx tsc -p acceptance/tsconfig.json --noEmit`. The normal app build remains
 `npm run build`; the harness has no build output and is not included in

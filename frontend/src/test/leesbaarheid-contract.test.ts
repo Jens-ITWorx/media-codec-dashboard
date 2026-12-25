@@ -1,6 +1,8 @@
 // @ts-expect-error Vitest executes this source-contract test in Node.
 import { readdirSync, readFileSync } from "node:fs";
 // @ts-expect-error Vitest executes this source-contract test in Node.
+import { createRequire } from "node:module";
+// @ts-expect-error Vitest executes this source-contract test in Node.
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -49,6 +51,17 @@ describe("readability: type scale", () => {
     expect(token("text-xl")).toBe("28px");
   });
 
+  it("has no 12 px micro size, uppercase or tracking left in any stylesheet", () => {
+    // De plank: the micro labels moved to the 13 px floor (.ds-label) and the micro token is gone.
+    expect(token("text-micro")).toBe("");
+    for (const path of allSheets) {
+      const css = read(path);
+      expect(css, path).not.toMatch(/var\(--ds-text-micro\)/);
+      expect(css, path).not.toMatch(/text-transform:\s*uppercase/);
+      expect(css, path).not.toMatch(/letter-spacing:\s*(?![\s0]|normal)/);
+    }
+  });
+
   it("keeps every literal font size at or above the 13 px floor", () => {
     // Sizes come from the tokens; where a literal remains (legacy rules, clamp and max), its smallest value is 13 px.
     for (const path of allSheets) {
@@ -76,18 +89,26 @@ describe("readability: type scale", () => {
 });
 
 describe("readability: faces and weights", () => {
-  it("adds a non-condensed face for running text and loads its three weights", () => {
-    expect(token("font-text")).toBe('"IBM Plex Sans", "Segoe UI", sans-serif');
-    expect(token("font")).toBe('"IBM Plex Sans Condensed", "Segoe UI", sans-serif');
-    const main = read("src/main.tsx");
-    for (const weight of [400, 500, 600]) expect(main).toContain(`import "@fontsource/ibm-plex-sans/latin-${weight}.css";`);
-    expect(main).not.toMatch(/@fontsource\/ibm-plex-sans\/latin-(?:[1-37-9]00)/);
+  it("sets everything in Archivo, one family that ships with the app, with its width axis", () => {
+    expect(token("font")).toBe('"Archivo Variable", "Segoe UI", sans-serif');
+    expect(token("font-text")).toBe("var(--ds-font)");
+    expect(token("font-mono")).toBe("var(--ds-font)");
+    // Wide for headings, narrow for the titles on the spines.
+    expect(token("stretch-head")).toBe("112%");
+    expect(token("stretch-spine")).toBe("70%");
+    for (const path of ["src/main.tsx", "acceptance/entry.tsx"]) {
+      const fontImports = [...read(path).matchAll(/import "(@fontsource[^"]*)";/g)].map((match) => match[1]!);
+      expect(fontImports, path).toEqual(["@fontsource-variable/archivo/wdth.css"]);
+    }
+    // The file that is really loaded has the axis: without it every stretch would silently be 100%.
+    const archivoCss = readFileSync(createRequire(resolve(process.cwd(), "package.json")).resolve("@fontsource-variable/archivo/wdth.css"), "utf8");
+    expect(archivoCss).toContain("font-family: 'Archivo Variable';");
+    expect(archivoCss).toMatch(/font-stretch:\s*62% 125%/);
     const pkg = JSON.parse(readFileSync(resolve(process.cwd(), "package.json"), "utf8")) as { dependencies: Record<string, string> };
-    expect(pkg.dependencies["@fontsource/ibm-plex-sans"]).toMatch(/^\^5\./);
-    expect(pkg.dependencies["@fontsource/ibm-plex-sans-condensed"]).toMatch(/^\^5\./);
+    expect(Object.keys(pkg.dependencies).filter((name) => name.startsWith("@fontsource"))).toEqual(["@fontsource-variable/archivo"]);
   });
 
-  it("sets explanatory text in the running-text face and keeps UI chrome condensed", () => {
+  it("sets explanatory text in the running-text face and UI chrome in the UI face", () => {
     const ui = read("src/components/ui/ui.css");
     for (const selector of [
       ".ds-page-header p",
@@ -95,10 +116,10 @@ describe("readability: faces and weights", () => {
       ".ds-section-header__more > div",
       ".ds-empty p",
     ]) expect(bodies(ui, selector).join(";"), selector).toMatch(/font-family:\s*var\(--ds-font-text\)/);
-    // Headings, buttons, tags, rows and the navigation stay on the condensed face.
+    // Headings, buttons, tags, rows and the navigation use the UI face token.
     expect(bodies(ui, ".ds-section-header .ds-section-header__copy > :is(h2, h3, h4)").join(";")).toMatch(/var\(--ds-font\)/);
     expect(bodies(ui, ".ds-button").join(";")).toMatch(/var\(--ds-font\)/);
-    const rk = read("src/components/ui/regiekamer.css");
+    const rk = read("src/components/ui/ui.css");
     expect(bodies(rk, ".ds-tag").join(";")).toMatch(/var\(--ds-font\)/);
     expect(bodies(rk, ".ds-rows").join(";")).toMatch(/var\(--ds-font\)/);
     // Every screen has explanatory text in the running-text face, not only the primitives.
@@ -106,24 +127,25 @@ describe("readability: faces and weights", () => {
     expect(users.length).toBeGreaterThanOrEqual(10);
   });
 
-  it("uses only the loaded weights 400, 500 and 600", () => {
-    expect(token("weight-regular")).toBe("500");
-    expect(token("weight-strong")).toBe("600");
-    // A heavier weight than the loaded files would be synthesised by the browser (smeared strokes).
+  it("uses the three weights of the design, from the tokens", () => {
+    // The light weight was the same 400 as regular; its call sites use regular since task 11.
+    expect(token("weight-light")).toBe("");
+    expect(token("weight-regular")).toBe("400");
+    expect(token("weight-heading")).toBe("620");
+    expect(token("weight-strong")).toBe("650");
     for (const path of allSheets) {
       const css = read(path);
-      for (const match of css.matchAll(/(?<![\w-])font-weight:\s*([^;}]+)/g)) expect(match[1]!.trim(), path).toMatch(/^(?:400|500|600|inherit|normal|var\(--ds-weight-(?:regular|strong)\))$/);
-      for (const match of css.matchAll(/(?<![\w-])font:\s*(\d{3})\s/g)) expect(Number(match[1]), `${path}: font: ${match[1]}`).toBeLessThanOrEqual(600);
+      for (const match of css.matchAll(/(?<![\w-])font-weight:\s*([^;}]+)/g)) expect(match[1]!.trim(), path).toMatch(/^(?:400|inherit|normal|var\(--ds-weight-(?:regular|heading|strong)\))$/);
+      expect(css, path).not.toMatch(/(?<![\w-])font:\s*\d{3}\s/);
     }
+    const heading = bodies(read("src/components/ui/ui.css"), ".ds-page-header h1").join(";");
+    expect(heading).toMatch(/font:\s*var\(--ds-weight-heading\)/);
+    // The shorthand resets the width, so it has to follow.
+    expect(heading).toMatch(/font:[^;]*;\s*font-stretch:\s*var\(--ds-stretch-head\)/);
   });
 });
 
 describe("readability: contrast, leading and measure", () => {
-  it("brightens secondary text one step and keeps the hierarchy", () => {
-    expect(token("text-muted")).toBe("#c4cad6");
-    expect(token("text-subtle")).toBe("#a9b1c1");
-  });
-
   it("has two body line-heights, as tokens", () => {
     expect(token("leading-body")).toBe("1.55");
     expect(token("leading-dense")).toBe("1.35");
@@ -151,11 +173,12 @@ describe("readability: contrast, leading and measure", () => {
 
 describe("readability: numbers", () => {
   it("aligns digits in numeric cells, counters and key figures", () => {
-    const rk = read("src/components/ui/regiekamer.css");
+    const rk = read("src/components/ui/ui.css");
     for (const selector of [".ds-rows__cell--end", ".ds-pipeline__value", ".ds-poster__badge", ".ds-steps__label", ".ds-now__meta", ".ds-health"]) {
       expect(bodies(rk, selector).join(";"), selector).toMatch(/font-variant-numeric:\s*tabular-nums/);
     }
-    expect(bodies(read("src/components/LedgerWorkspaceRegie.css"), ".gs-tile dd").join(";")).toMatch(/tabular-nums/);
+    expect(read("src/components/LedgerWorkspaceRegie.css")).toMatch(/\.gs-insights :is\(\.gs-tile dd, [^{]*\{[^}]*tabular-nums/);
+    expect(read("src/components/ui/ui.css")).toMatch(/\.ds-figures :is\(dd, strong\) \{[^}]*tabular-nums/);
     expect(bodies(read("src/components/shell.css"), ".rk-nav__badge").join(";")).toMatch(/tabular-nums/);
     // The legacy base already aligns digits in strong, dd, td, th and time for every screen.
     expect(read("src/clarity.css")).toMatch(/strong, dd, td, th, time \{ font-variant-numeric: tabular-nums; \}/);

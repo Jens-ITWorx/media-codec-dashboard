@@ -108,6 +108,8 @@ function groupOperationalIssues(issues: OperationalIssue[]): OperationalIssue[] 
   })).sort((left, right) => ISSUE_SEVERITY_RANK[left.severity] - ISSUE_SEVERITY_RANK[right.severity] || left.id.localeCompare(right.id));
 }
 
+const RETRY_UNDER_WAY = "Een nieuwe poging voor dit bestand wacht of loopt al. Je hoeft niets te doen.";
+
 export type ProcessingProjection = {
   activeWorkerCount: number | null;
   groups: ProcessingQueueGroups;
@@ -317,6 +319,14 @@ export function getProcessingProjection(
       qualityForQueue(queueItem, [item]) === item
       && (hasProblemForPath(queueItem.tdarrPath) || hasProblemForPath(queueItem.sourcePath)),
     );
+  // A file with an open attempt after its failure asks for nothing: that attempt decides. It stays listed, as information.
+  const openPaths = new Set([...groups.handoff, ...groups.waiting, ...groups.processing]
+    .flatMap((item) => [normalizeOperationalPath(item.tdarrPath), normalizeOperationalPath(item.sourcePath)])
+    .filter((path) => path !== null));
+  const unlessRetrying = (action: string, reasonCode: string | undefined, ...paths: Array<string | null | undefined>) =>
+    paths.some((path) => { const normalized = normalizeOperationalPath(path); return normalized !== null && openPaths.has(normalized); })
+      ? { action: RETRY_UNDER_WAY, severity: "info" as const }
+      : { action, severity: reasonCode === "quality-threshold" ? "info" as const : "critical" as const };
   const rawIssues: OperationalIssue[] = [
     ...(tdarr.alerts ?? [])
       // queue-failed and qc-failed are aggregates. Stable, per-item entries
@@ -344,11 +354,15 @@ export function getProcessingProjection(
         "quality-analysis": "Kwaliteitsanalyse mislukt",
         "arr-notify": "Melding aan Sonarr/Radarr mislukt",
         encoder: "Encoder of mediaverwerking",
+        "source-damaged": "Bron beschadigd",
+        "source-irregular": "Bron met onregelmatige tijdstempels",
+        "storage-full": "Schijf vol",
+        "gpu-memory": "Grafische kaart vol",
         cancelled: "Geannuleerd",
         unknown: "Onbekende fout",
       };
       return {
-        action: problem.action,
+        ...unlessRetrying(problem.action, problem.reasonCode, problem.file),
         category: category[problem.reasonCode],
         causeCode: `tdarr:${problem.reasonCode}`,
         detail: problem.summary,
@@ -357,7 +371,6 @@ export function getProcessingProjection(
           reportItemId: exactQuality?.reportItemId ?? null,
           externalRunId: exactQuality?.latestRun?.externalRunId ?? null }],
         id: `problem:${problem.jobId}`,
-        severity: problem.reasonCode === "quality-threshold" ? "info" as const : "critical" as const,
         source: "problem" as const,
         title: problem.summary,
       };
@@ -366,7 +379,7 @@ export function getProcessingProjection(
       .filter((item) => item.status === "failed" && item.terminalOutcome !== "retained" && !item.laterOutcome)
       .filter((item) => !hasProblemForPath(item.tdarrPath) && !hasProblemForPath(item.sourcePath))
       .map((item) => ({
-        action: item.failureCause?.action ?? "Open de Tdarr-diagnostiek en verifieer het veilige herstelpad.",
+        ...unlessRetrying(item.failureCause?.action ?? "Open de Tdarr-diagnostiek en verifieer het veilige herstelpad.", item.failureCause?.reasonCode, item.tdarrPath, item.sourcePath),
         category: "Mislukte wachtrijtaak",
         // Group by the cause read from the Tdarr job report once the backend found it.
         causeCode: `queue:${item.failureCause?.reasonCode ?? item.error ?? "unknown"}`,
@@ -376,7 +389,6 @@ export function getProcessingProjection(
           reportItemId: qualityForQueue(item, qualityItems)?.reportItemId ?? null,
           externalRunId: qualityForQueue(item, qualityItems)?.latestRun?.externalRunId ?? null }],
         id: `queue:${item.id}`,
-        severity: item.failureCause?.reasonCode === "quality-threshold" ? "info" as const : "critical" as const,
         source: "queue" as const,
         title: item.title,
       })),

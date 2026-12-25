@@ -39,6 +39,44 @@ function reportItem(name: string) {
 }
 
 describe("quality report refresh", () => {
+  it("ranks beyond the collection cap and keeps hidden items selectable on a cache hit", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "quality-collection-cap-"));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const path = join(directory, "quality.json");
+    const films = Array.from({ length: 245 }, (_, i) => ({
+      ...reportItem("Film-" + String(i).padStart(3, "0")), size_bytes: 1000 + i,
+    }));
+    const episodes = ["A", "B"].map(name => ({
+      ...reportItem(name), path: "/series/Last/Season 1/" + name + ".mkv", size_bytes: 800,
+    }));
+    writeFileSync(path, JSON.stringify([...films, ...episodes]));
+    const store = createQualityReportStore(path);
+    await store.warm();
+    const query = { sort: "size", direction: "desc" } as const;
+    const first = store.list({ ...query, collectionLimit: 1 });
+    // The group totals count all 246 titles (247 files), not only the one returned.
+    expect(first.collectionPage).toEqual({ hasMore: true, returned: 1, total: 246, limit: 1, groups: { other: { titles: 246, files: 247 } } });
+    expect(first.collections[0]).toMatchObject({ title: "Last", total: 2, sizeBytes: 1600 });
+    const hidden = store.readSnapshot()!.items.find(item => item.name === "Film-000")!;
+    const { id, collectionId } = hidden;
+    const readId = vi.fn(() => id);
+    const readCollection = vi.fn(() => collectionId);
+    Object.defineProperties(hidden, { id: { get: readId }, collectionId: { get: readCollection } });
+    const cached = store.list({ ...query, limit: 1, collectionLimit: 1 });
+    expect(cached.selectedItem).toEqual(cached.items[0]);
+    expect(readId).not.toHaveBeenCalled();
+    expect(readCollection).not.toHaveBeenCalled();
+    expect(store.list({ ...query, limit: 1, selectedId: id }).selectedItem?.id).toBe(id);
+    const expanded = store.list({ ...query, collectionLimit: 240, collection: hidden.collectionId });
+    expect(expanded.collectionPage).toEqual({ hasMore: true, returned: 240, total: 246, limit: 240, groups: { other: { titles: 246, files: 247 } } });
+    expect(expanded.collections[239]?.sizeBytes).toBe(1006);
+    expect(expanded.selectedItem?.id).toBe(hidden.id);
+    expect(expanded.page.total).toBe(1);
+    expect(store.list({ ...query, direction: "asc" }).collections[0]?.id).toBe(hidden.collectionId);
+    expect(store.list({ ...query, mediaKind: "series" }).collectionPage).toMatchObject({ total: 1, hasMore: false });
+    expect(store.list({ ...query, collectionLimit: 1 })).toEqual(first);
+  });
+
   it("preserves complete normalized decisions for untracked files and restores them when outcomes disappear", async () => {
     const directory = mkdtempSync(join(tmpdir(), "quality-base-projection-"));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
@@ -116,6 +154,41 @@ describe("quality report refresh", () => {
       await expired;
       expect(readSync).not.toHaveBeenCalled();
     } finally { now.mockRestore(); }
+  });
+
+  it("survives a failed background refresh that no caller waits for", async () => {
+    // On 2026-12-24 a busy host let the reader miss its deadline during such a refresh: the
+    // rejection had no handler, so Node stopped the whole server.
+    const directory = mkdtempSync(join(tmpdir(), "quality-failed-refresh-"));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const path = join(directory, "quality.json");
+    writeFileSync(path, JSON.stringify([reportItem("one")]));
+    const readSync = vi.fn(() => [] as QualityProcessingOutcome[]);
+    const readAsync = vi.fn<() => Promise<QualityProcessingOutcome[]>>().mockResolvedValue([]);
+    const store = createQualityReportStore(path, { getProcessingOutcomes: readSync, getProcessingOutcomesAsync: readAsync });
+    await store.warm();
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    try {
+      await store.prepareProcessingOutcomes();
+      now.mockReturnValue(15_001);
+      let fail!: (error: Error) => void;
+      readAsync.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+      await store.prepareProcessingOutcomes({ background: true });
+      fail(new Error("Quality processing outcomes reader timed out"));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(unhandled).not.toHaveBeenCalled();
+      // The view keeps the previous snapshot and the next call tries again.
+      expect(store.list().items).toHaveLength(1);
+      expect(readSync).not.toHaveBeenCalled();
+      expect(readAsync).toHaveBeenCalledTimes(3);
+      await new Promise(resolve => setImmediate(resolve));
+      // A caller that does wait still hears about a failure.
+      now.mockReturnValue(20_002 + 300_001);
+      readAsync.mockRejectedValueOnce(new Error("Quality processing outcomes reader timed out"));
+      await expect(store.prepareProcessingOutcomes()).rejects.toThrow("timed out");
+    } finally { now.mockRestore(); process.off("unhandledRejection", unhandled); }
   });
 
   it("lets the page view use the previous outcome snapshot while one background refresh runs", async () => {

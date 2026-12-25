@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-import "./regiekamer.css";
+import "./ui.css";
 
 export type StepState = "done" | "current" | "todo" | "stopped";
 export type Step = { detail?: string; label: string; percent?: number; state: StepState };

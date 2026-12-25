@@ -1,14 +1,20 @@
 // Pure presentation for the Bibliotheek (Regiekamer spec 6.2): the one line under a
 // poster, the AV1 share, the reason of a codec chance and the kind of empty state.
-// The existing entry builders stay the source of every other field.
+// The existing entry builders stay the source of every other field. De plank adds the
+// views, the spines and the shelves of a page.
+import type { ShelfItem } from "../components/ui/Shelf";
+import { toArtworkProxyUrl } from "./artwork";
 import { buildFilmEntries, buildPriorityEntries, buildSeriesEntries } from "./dashboardPresentation";
-import { formatCount } from "./formatters";
+import { formatBytes, formatCodec, formatCount } from "./formatters";
 import { ownReasons } from "./priorityReasons";
-import type { DashboardItem, DashboardStatus, SeriesLibrarySummary } from "./types";
+import { chunkShelves } from "./spine";
+import type { DashboardFilters, DashboardItem, DashboardStatus, SeriesLibrarySummary } from "./types";
 
 export type Av1Share = { done: number; percent: number; total: number };
 export type LibraryLineTone = "ok" | "unknown";
 export type LibraryCard = ReturnType<typeof buildFilmEntries>[number] & {
+  /** The real file size; null when it is not known (a series has none). */
+  bytes?: number | null;
   /** The whole accessible name of the card, where the generic one (codec, resolution, size) does not fit: a series. */
   accessibleName?: string;
   /** `null`: no badge on the poster, because the numbers it would show are missing. */
@@ -28,6 +34,12 @@ export function av1Share(done: number | null | undefined, total: number | null |
   return { done, percent: Math.round((done / total) * 100), total };
 }
 
+/** Use the original counts for geometry and filtering, never a rounded display percentage. */
+export function getAv1Share(series: Pick<SeriesLibrarySummary, "av1Count" | "episodeCount">): number | null {
+  const share = av1Share(series.av1Count, series.episodeCount);
+  return share === null ? null : share.done / share.total;
+}
+
 const STATUS_LINE: Record<DashboardStatus, string> = { av1: "AV1", "non-av1": "Niet-AV1", unknown: "Codec onbekend" };
 const statusTone = (status: DashboardStatus): LibraryLineTone | undefined => (status === "av1" ? "ok" : status === "unknown" ? "unknown" : undefined);
 
@@ -42,7 +54,14 @@ function fileCards(entries: ReturnType<typeof buildFilmEntries>, items: Dashboar
     const reason = mixed ? ownReasons(items[index]?.status, items[index]?.priorityReasons)[0] : undefined;
     return {
       ...entry,
-      line: mixed ? `${entry.kind ?? "Media"} · ${STATUS_LINE[entry.status]}` : STATUS_LINE[entry.status],
+      bytes: items[index]?.sizeBytes ?? null,
+      // Hybride v3: a file that is not AV1 names its codec ("HEVC · 48,2 GB"), as the mockup does; the status word
+      // stays when the codec is not known.
+      line: (() => {
+        const codec = entry.status === "non-av1" && items[index]?.codecNormalized ? formatCodec(items[index]!.codecNormalized!) : null;
+        const word = codec ?? STATUS_LINE[entry.status];
+        return mixed ? `${entry.kind ?? "Media"} · ${word}` : word;
+      })(),
       lineTone: statusTone(entry.status),
       ...(reason ? { reason } : {}),
       // One file is AV1 or it is not: a state, never a bar.
@@ -105,4 +124,83 @@ export function commonReason(items: ReadonlyArray<{ reason?: string }>): CommonR
 export function emptyKind({ hasFilters, synced }: { hasFilters: boolean; synced: boolean }): LibraryEmptyKind {
   if (hasFilters) return "filters";
   return synced ? "none" : "unsynced";
+}
+
+/** How a library route shows its titles: on shelves by size or by title, as covers, or as a list. */
+export type LibraryView = "size" | "title" | "covers" | "list";
+export const LIBRARY_VIEW_KEY = "media-fidelity:library-view";
+/** Hybride v3: films and codec chances open on the 5-column poster grid (Covers); list and shelves stay one click away. */
+export const FILE_VIEWS: readonly LibraryView[] = ["covers", "list", "size", "title"];
+/** The API has no total size per series, so a series list has no shelves: covers first. */
+export const SERIES_VIEWS: readonly LibraryView[] = ["covers", "list"];
+const OLD_VIEWS: Readonly<Record<string, LibraryView>> = { lijst: "list", posters: "covers" };
+export const LIBRARY_VIEW_LABELS: Readonly<Record<LibraryView, string>> = { covers: "Covers", list: "Lijst", size: "Op grootte", title: "Op titel" };
+
+/** The stored view, read for one route: old values are mapped, anything the route does not offer falls back. */
+export function normalizeLibraryView(value: string | null | undefined, views: readonly LibraryView[], fallback: LibraryView = views[0]!): LibraryView {
+  const view = value == null ? null : OLD_VIEWS[value] ?? value;
+  return views.find((option) => option === view) ?? fallback;
+}
+
+export const isShelfView = (view: LibraryView): boolean => view === "size" || view === "title";
+
+/**
+ * The order the shelves need, asked of the server: largest first, or by title. A sort the operator chose in the
+ * filters wins; the view is not a filter, so it never shows up as one.
+ */
+export function withViewSort(filters: DashboardFilters, view: LibraryView): DashboardFilters {
+  if (filters.sort !== "default") return filters;
+  if (view === "size") return { ...filters, direction: "desc", sort: "size" };
+  if (view === "title") return { ...filters, direction: "asc", sort: "title" };
+  return filters;
+}
+
+/** One page of the library, as the server sends it. */
+export const LIBRARY_PAGE = 100;
+
+/**
+ * The shelves of a list: every page is chunked on its own, so "Meer laden" adds shelves and never moves a title
+ * of a shelf that is already there.
+ */
+export function libraryShelves<T>(items: readonly T[], available: number, page: number = LIBRARY_PAGE): T[][] {
+  const shelves: T[][] = [];
+  for (let start = 0; start < items.length; start += page) shelves.push(...chunkShelves(items.slice(start, start + page), available));
+  return shelves;
+}
+
+const isKnownBytes = (bytes: number | null | undefined): bytes is number => bytes != null && Number.isFinite(bytes) && bytes > 0;
+
+/**
+ * The range of one shelf in words, largest first, with the unit on both sizes and what one spine is: "71 GB tot
+ * 23,9 GB per film". Every shelf has its own scale, so it says its range.
+ */
+export function shelfRange(items: ReadonlyArray<{ bytes?: number | null }>, per?: string): string {
+  const known = items.map((item) => item.bytes).filter(isKnownBytes);
+  if (known.length === 0) return "grootte onbekend";
+  const high = formatBytes(Math.max(...known));
+  const low = formatBytes(Math.min(...known));
+  if (high === low) return high;
+  return per ? `${high} tot ${low} per ${per}` : `${high} tot ${low}`;
+}
+
+/** What a spine says after its size: "al AV1", the codec still to convert, or that the codec is unknown. */
+export function spineDetail(status: DashboardStatus, codec: string | null | undefined): string {
+  if (status === "av1") return "al AV1";
+  if (status === "unknown") return "codec onbekend";
+  return codec && codec !== "Onbekend" && codec !== "unknown" ? formatCodec(codec) : "niet-AV1";
+}
+
+/**
+ * A title as a spine. The list holds only the current size: of a film that is AV1 already the source size is not
+ * known here, so it is a full spine without open space, dimmed.
+ */
+export function entrySpine(entry: { bytes?: number | null; codec?: string; id: number | string; imageUrl?: string | null; status: DashboardStatus; title: string }): ShelfItem {
+  return {
+    bytes: entry.bytes ?? null,
+    detail: spineDetail(entry.status, entry.codec),
+    dimmed: entry.status === "av1",
+    key: String(entry.id),
+    posterUrl: toArtworkProxyUrl(entry.imageUrl ?? null, "thumb"),
+    title: entry.title,
+  };
 }
